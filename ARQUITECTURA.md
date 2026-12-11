@@ -115,8 +115,8 @@ ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 - [x] Definición de arquitectura y sintaxis v0.1 (`ARQUITECTURA.md`)
 - [x] Fase 0: Configuración inicial del proyecto (`package.json`, `tsconfig.json`, `tsx`)
 - [x] Fase 1: Lexer (Tokenización completa + pruebas)
-- [ ] Fase 2: Parser y AST (Expresiones, variables, funciones, control de flujo)
-- [ ] Fase 3: TypeChecker (Tabla de símbolos, ámbitos/scopes y verificación de tipos)
+- [x] Fase 2: Parser y AST (Expresiones, variables, funciones, control de flujo)
+- [x] Fase 3: TypeChecker (Tabla de símbolos, ámbitos/scopes y verificación de tipos)
 - [ ] Fase 4: Codegen / Emitter (Transpilación a JS + ejecución en Node/Navegador)
 - [ ] Fase 5: CLI básico (`craftc run` / `craftc build`)
 - [ ] Futuro (v0.2+): Módulos (`import`/`export`), `struct`/`interface`, bucles `for`, Source Maps, extensión de sintaxis para VS Code.

@@ -1,0 +1,606 @@
+import {
+  BlockStmt,
+  Expression,
+  FnDeclStmt,
+  IfStmt,
+  Program,
+  Statement,
+} from '../parser/ast.js';
+import { CraftError } from '../utils/errors.js';
+import {
+  areTypesEqual,
+  BOOLEAN_TYPE,
+  CraftType,
+  EMPTY_ARRAY_TYPE,
+  isAssignable,
+  NUMBER_TYPE,
+  resolveTypeNode,
+  STRING_TYPE,
+  typeToString,
+  VOID_TYPE,
+} from './types.js';
+
+interface SymbolInfo {
+  type: CraftType;
+  isConst: boolean;
+  line: number;
+  column: number;
+}
+
+class Scope {
+  private symbols = new Map<string, SymbolInfo>();
+
+  constructor(public readonly parent?: Scope) {}
+
+  public define(name: string, info: SymbolInfo): void {
+    if (this.symbols.has(name)) {
+      throw new CraftError(
+        'TypeChecker',
+        `'${name}' ya fue declarado en este ámbito`,
+        info.line,
+        info.column
+      );
+    }
+    this.symbols.set(name, info);
+  }
+
+  public lookup(name: string, line: number, column: number): SymbolInfo {
+    const found = this.symbols.get(name);
+    if (found) return found;
+    if (this.parent) return this.parent.lookup(name, line, column);
+
+    throw new CraftError('TypeChecker', `'${name}' no está declarado`, line, column);
+  }
+}
+
+export class TypeChecker {
+  private currentScope = new Scope();
+  private currentReturnType: CraftType | null = null;
+
+  public check(program: Program): void {
+    this.checkStatements(program.body);
+  }
+
+  private checkStatements(statements: Statement[]): void {
+    // 1. Pre-registro de funciones para permitir llamadas antes de su declaración y recursión
+    for (const stmt of statements) {
+      if (stmt.kind === 'FnDecl') {
+        this.registerFunctionSignature(stmt);
+      }
+    }
+
+    // 2. Validación de cada sentencia en orden
+    for (const stmt of statements) {
+      this.checkStatement(stmt);
+    }
+  }
+
+  private registerFunctionSignature(stmt: FnDeclStmt): void {
+    const paramTypes: CraftType[] = [];
+    const seenParams = new Set<string>();
+
+    for (const param of stmt.params) {
+      if (seenParams.has(param.name)) {
+        throw new CraftError(
+          'TypeChecker',
+          `Parámetro duplicado '${param.name}' en la función '${stmt.name}'`,
+          param.line,
+          param.column
+        );
+      }
+      seenParams.add(param.name);
+
+      const paramType = resolveTypeNode(param.typeAnnotation);
+      if (areTypesEqual(paramType, VOID_TYPE)) {
+        throw new CraftError(
+          'TypeChecker',
+          `El parámetro '${param.name}' no puede ser de tipo 'void'`,
+          param.line,
+          param.column
+        );
+      }
+      paramTypes.push(paramType);
+    }
+
+    const returnType = stmt.returnType ? resolveTypeNode(stmt.returnType) : VOID_TYPE;
+
+    this.currentScope.define(stmt.name, {
+      type: {
+        kind: 'function',
+        params: paramTypes,
+        returnType,
+      },
+      isConst: true,
+      line: stmt.line,
+      column: stmt.column,
+    });
+  }
+
+  private checkStatement(stmt: Statement): void {
+    switch (stmt.kind) {
+      case 'VarDecl': {
+        const initType = this.checkExpression(stmt.initializer);
+
+        if (areTypesEqual(initType, VOID_TYPE)) {
+          throw new CraftError(
+            'TypeChecker',
+            `No se puede asignar un valor de tipo 'void' a '${stmt.name}'`,
+            stmt.line,
+            stmt.column
+          );
+        }
+
+        let finalType: CraftType;
+
+        if (stmt.typeAnnotation) {
+          const declaredType = resolveTypeNode(stmt.typeAnnotation);
+          if (areTypesEqual(declaredType, VOID_TYPE)) {
+            throw new CraftError(
+              'TypeChecker',
+              `La variable '${stmt.name}' no puede tener tipo 'void'`,
+              stmt.line,
+              stmt.column
+            );
+          }
+
+          if (!isAssignable(declaredType, initType)) {
+            throw new CraftError(
+              'TypeChecker',
+              `No se puede asignar tipo '${typeToString(initType)}' a '${stmt.name}' de tipo '${typeToString(declaredType)}'`,
+              stmt.line,
+              stmt.column
+            );
+          }
+          finalType = declaredType;
+        } else {
+          if (initType.kind === 'emptyArray') {
+            throw new CraftError(
+              'TypeChecker',
+              `No se puede inferir el tipo de un arreglo vacío '[]' en '${stmt.name}'. Añade una anotación de tipo (ej: number[])`,
+              stmt.line,
+              stmt.column
+            );
+          }
+          finalType = initType;
+        }
+
+        this.currentScope.define(stmt.name, {
+          type: finalType,
+          isConst: stmt.isConst,
+          line: stmt.line,
+          column: stmt.column,
+        });
+        break;
+      }
+
+      case 'FnDecl': {
+        const fnSymbol = this.currentScope.lookup(stmt.name, stmt.line, stmt.column);
+        if (fnSymbol.type.kind !== 'function') break;
+
+        const previousScope = this.currentScope;
+        const previousReturnType = this.currentReturnType;
+
+        this.currentScope = new Scope(previousScope);
+        this.currentReturnType = fnSymbol.type.returnType;
+
+        stmt.params.forEach((param, idx) => {
+          const paramType =
+            fnSymbol.type.kind === 'function' ? fnSymbol.type.params[idx] : VOID_TYPE;
+          this.currentScope.define(param.name, {
+            type: paramType,
+            isConst: false,
+            line: param.line,
+            column: param.column,
+          });
+        });
+
+        try {
+          this.checkStatements(stmt.body.statements);
+        } finally {
+          this.currentScope = previousScope;
+          this.currentReturnType = previousReturnType;
+        }
+
+        if (!areTypesEqual(fnSymbol.type.returnType, VOID_TYPE) && !this.definitelyReturns(stmt.body)) {
+          throw new CraftError(
+            'TypeChecker',
+            `La función '${stmt.name}' debe devolver un valor de tipo '${typeToString(fnSymbol.type.returnType)}' en todas sus rutas`,
+            stmt.line,
+            stmt.column
+          );
+        }
+        break;
+      }
+
+      case 'Block':
+        this.checkBlock(stmt);
+        break;
+
+      case 'If':
+        this.checkIf(stmt);
+        break;
+
+      case 'While': {
+        const condType = this.checkExpression(stmt.condition);
+        if (!areTypesEqual(condType, BOOLEAN_TYPE)) {
+          throw new CraftError(
+            'TypeChecker',
+            `La condición del 'while' debe ser 'boolean', se encontró '${typeToString(condType)}'`,
+            stmt.condition.line,
+            stmt.condition.column
+          );
+        }
+        this.checkBlock(stmt.body);
+        break;
+      }
+
+      case 'Return': {
+        if (this.currentReturnType === null) {
+          throw new CraftError(
+            'TypeChecker',
+            "'return' solo puede usarse dentro de una función",
+            stmt.line,
+            stmt.column
+          );
+        }
+
+        if (!stmt.value) {
+          if (!areTypesEqual(this.currentReturnType, VOID_TYPE)) {
+            throw new CraftError(
+              'TypeChecker',
+              `Se esperaba retornar un valor de tipo '${typeToString(this.currentReturnType)}'`,
+              stmt.line,
+              stmt.column
+            );
+          }
+        } else {
+          if (areTypesEqual(this.currentReturnType, VOID_TYPE)) {
+            throw new CraftError(
+              'TypeChecker',
+              "Una función 'void' no puede retornar un valor",
+              stmt.line,
+              stmt.line ? stmt.column : 1
+            );
+          }
+          const valueType = this.checkExpression(stmt.value);
+          if (!isAssignable(this.currentReturnType, valueType)) {
+            throw new CraftError(
+              'TypeChecker',
+              `Tipo de retorno incompatible: se esperaba '${typeToString(this.currentReturnType)}', se encontró '${typeToString(valueType)}'`,
+              stmt.value.line,
+              stmt.value.column
+            );
+          }
+        }
+        break;
+      }
+
+      case 'Print': {
+        const exprType = this.checkExpression(stmt.expression);
+        if (areTypesEqual(exprType, VOID_TYPE)) {
+          throw new CraftError(
+            'TypeChecker',
+            "No se puede imprimir una expresión de tipo 'void'",
+            stmt.expression.line,
+            stmt.expression.column
+          );
+        }
+        break;
+      }
+
+      case 'ExprStmt':
+        this.checkExpression(stmt.expression);
+        break;
+    }
+  }
+
+  private checkBlock(block: BlockStmt): void {
+    const previousScope = this.currentScope;
+    this.currentScope = new Scope(previousScope);
+    try {
+      this.checkStatements(block.statements);
+    } finally {
+      this.currentScope = previousScope;
+    }
+  }
+
+  private checkIf(stmt: IfStmt): void {
+    const condType = this.checkExpression(stmt.condition);
+    if (!areTypesEqual(condType, BOOLEAN_TYPE)) {
+      throw new CraftError(
+        'TypeChecker',
+        `La condición del 'if' debe ser 'boolean', se encontró '${typeToString(condType)}'`,
+        stmt.condition.line,
+        stmt.condition.column
+      );
+    }
+
+    this.checkBlock(stmt.thenBranch);
+    if (stmt.elseBranch) {
+      if (stmt.elseBranch.kind === 'If') {
+        this.checkIf(stmt.elseBranch);
+      } else {
+        this.checkBlock(stmt.elseBranch);
+      }
+    }
+  }
+
+  private checkExpression(expr: Expression): CraftType {
+    switch (expr.kind) {
+      case 'Literal':
+        if (expr.valueType === 'number') return NUMBER_TYPE;
+        if (expr.valueType === 'string') return STRING_TYPE;
+        return BOOLEAN_TYPE;
+
+      case 'Identifier':
+        return this.currentScope.lookup(expr.name, expr.line, expr.column).type;
+
+      case 'Grouping':
+        return this.checkExpression(expr.expression);
+
+      case 'ArrayLiteral': {
+        if (expr.elements.length === 0) {
+          return EMPTY_ARRAY_TYPE;
+        }
+
+        const firstType = this.checkExpression(expr.elements[0]);
+        if (areTypesEqual(firstType, VOID_TYPE)) {
+          throw new CraftError(
+            'TypeChecker',
+            "Un arreglo no puede contener elementos de tipo 'void'",
+            expr.elements[0].line,
+            expr.elements[0].column
+          );
+        }
+
+        for (let i = 1; i < expr.elements.length; i++) {
+          const elem = expr.elements[i];
+          const elemType = this.checkExpression(elem);
+          if (!isAssignable(firstType, elemType)) {
+            throw new CraftError(
+              'TypeChecker',
+              `Todos los elementos del arreglo deben ser de tipo '${typeToString(firstType)}', se encontró '${typeToString(elemType)}'`,
+              elem.line,
+              elem.column
+            );
+          }
+        }
+
+        return { kind: 'array', elementType: firstType };
+      }
+
+      case 'Index': {
+        const objType = this.checkExpression(expr.object);
+        if (objType.kind !== 'array') {
+          throw new CraftError(
+            'TypeChecker',
+            `Solo se puede indexar un arreglo, se encontró '${typeToString(objType)}'`,
+            expr.object.line,
+            expr.object.column
+          );
+        }
+
+        const indexType = this.checkExpression(expr.index);
+        if (!areTypesEqual(indexType, NUMBER_TYPE)) {
+          throw new CraftError(
+            'TypeChecker',
+            `El índice de un arreglo debe ser 'number', se encontró '${typeToString(indexType)}'`,
+            expr.index.line,
+            expr.index.column
+          );
+        }
+
+        return objType.elementType;
+      }
+
+      case 'Assign': {
+        const valueType = this.checkExpression(expr.value);
+
+        if (expr.target.kind === 'Identifier') {
+          const symbol = this.currentScope.lookup(
+            expr.target.name,
+            expr.target.line,
+            expr.target.column
+          );
+
+          if (symbol.isConst) {
+            throw new CraftError(
+              'TypeChecker',
+              `No se puede reasignar la constante '${expr.target.name}'`,
+              expr.line,
+              expr.column
+            );
+          }
+
+          if (!isAssignable(symbol.type, valueType)) {
+            throw new CraftError(
+              'TypeChecker',
+              `No se puede asignar tipo '${typeToString(valueType)}' a '${expr.target.name}' de tipo '${typeToString(symbol.type)}'`,
+              expr.line,
+              expr.column
+            );
+          }
+          return symbol.type;
+        } else {
+          // Asignación a posición de arreglo: arr[i] = valor
+          const elemType = this.checkExpression(expr.target);
+          if (!isAssignable(elemType, valueType)) {
+            throw new CraftError(
+              'TypeChecker',
+              `No se puede asignar tipo '${typeToString(valueType)}' a un elemento de tipo '${typeToString(elemType)}'`,
+              expr.line,
+              expr.column
+            );
+          }
+          return elemType;
+        }
+      }
+
+      case 'Unary': {
+        const operandType = this.checkExpression(expr.operand);
+        if (expr.operator === '!') {
+          if (!areTypesEqual(operandType, BOOLEAN_TYPE)) {
+            throw new CraftError(
+              'TypeChecker',
+              `El operador '!' requiere 'boolean', se encontró '${typeToString(operandType)}'`,
+              expr.line,
+              expr.column
+            );
+          }
+          return BOOLEAN_TYPE;
+        }
+
+        // Operador '-'
+        if (!areTypesEqual(operandType, NUMBER_TYPE)) {
+          throw new CraftError(
+            'TypeChecker',
+            `El operador '-' unario requiere 'number', se encontró '${typeToString(operandType)}'`,
+            expr.line,
+            expr.column
+          );
+        }
+        return NUMBER_TYPE;
+      }
+
+      case 'Binary': {
+        const left = this.checkExpression(expr.left);
+        const right = this.checkExpression(expr.right);
+
+        switch (expr.operator) {
+          case '+': {
+            if (areTypesEqual(left, NUMBER_TYPE) && areTypesEqual(right, NUMBER_TYPE)) {
+              return NUMBER_TYPE;
+            }
+            // Permitimos concatenación cuando alguno de los lados es string (y el otro primitivo no-void)
+            const isConcatable = (t: CraftType) =>
+              t.kind === 'primitive' && t.name !== 'void';
+            if (
+              (areTypesEqual(left, STRING_TYPE) && isConcatable(right)) ||
+              (areTypesEqual(right, STRING_TYPE) && isConcatable(left))
+            ) {
+              return STRING_TYPE;
+            }
+            throw new CraftError(
+              'TypeChecker',
+              `No se puede aplicar '+' entre '${typeToString(left)}' y '${typeToString(right)}'`,
+              expr.line,
+              expr.column
+            );
+          }
+
+          case '-':
+          case '*':
+          case '/':
+            if (!areTypesEqual(left, NUMBER_TYPE) || !areTypesEqual(right, NUMBER_TYPE)) {
+              throw new CraftError(
+                'TypeChecker',
+                `El operador '${expr.operator}' requiere operandos 'number', se encontró '${typeToString(left)}' y '${typeToString(right)}'`,
+                expr.line,
+                expr.column
+              );
+            }
+            return NUMBER_TYPE;
+
+          case '<':
+          case '<=':
+          case '>':
+          case '>=':
+            if (!areTypesEqual(left, NUMBER_TYPE) || !areTypesEqual(right, NUMBER_TYPE)) {
+              throw new CraftError(
+                'TypeChecker',
+                `El operador '${expr.operator}' requiere operandos 'number', se encontró '${typeToString(left)}' y '${typeToString(right)}'`,
+                expr.line,
+                expr.column
+              );
+            }
+            return BOOLEAN_TYPE;
+
+          case '==':
+          case '!=':
+            if (areTypesEqual(left, VOID_TYPE) || areTypesEqual(right, VOID_TYPE)) {
+              throw new CraftError(
+                'TypeChecker',
+                `No se pueden comparar valores de tipo 'void'`,
+                expr.line,
+                expr.column
+              );
+            }
+            if (!areTypesEqual(left, right)) {
+              throw new CraftError(
+                'TypeChecker',
+                `No se puede comparar '${typeToString(left)}' con '${typeToString(right)}'`,
+                expr.line,
+                expr.column
+              );
+            }
+            return BOOLEAN_TYPE;
+
+          case '&&':
+          case '||':
+            if (!areTypesEqual(left, BOOLEAN_TYPE) || !areTypesEqual(right, BOOLEAN_TYPE)) {
+              throw new CraftError(
+                'TypeChecker',
+                `El operador '${expr.operator}' requiere operandos 'boolean', se encontró '${typeToString(left)}' y '${typeToString(right)}'`,
+                expr.line,
+                expr.column
+              );
+            }
+            return BOOLEAN_TYPE;
+        }
+      }
+
+      case 'Call': {
+        const calleeType = this.checkExpression(expr.callee);
+        if (calleeType.kind !== 'function') {
+          throw new CraftError(
+            'TypeChecker',
+            `El valor de tipo '${typeToString(calleeType)}' no es invocable como función`,
+            expr.callee.line,
+            expr.callee.column
+          );
+        }
+
+        if (expr.args.length !== calleeType.params.length) {
+          throw new CraftError(
+            'TypeChecker',
+            `Se esperaban ${calleeType.params.length} argumento(s), pero se recibieron ${expr.args.length}`,
+            expr.line,
+            expr.column
+          );
+        }
+
+        expr.args.forEach((arg, idx) => {
+          const argType = this.checkExpression(arg);
+          const expectedType = calleeType.params[idx];
+          if (!isAssignable(expectedType, argType)) {
+            throw new CraftError(
+              'TypeChecker',
+              `Argumento ${idx + 1} incompatible: se esperaba '${typeToString(expectedType)}', se recibió '${typeToString(argType)}'`,
+              arg.line,
+              arg.column
+            );
+          }
+        });
+
+        return calleeType.returnType;
+      }
+    }
+  }
+
+  private definitelyReturns(stmt: Statement): boolean {
+    switch (stmt.kind) {
+      case 'Return':
+        return true;
+      case 'Block':
+        return stmt.statements.some((s) => this.definitelyReturns(s));
+      case 'If':
+        return (
+          stmt.elseBranch !== undefined &&
+          this.definitelyReturns(stmt.thenBranch) &&
+          this.definitelyReturns(stmt.elseBranch)
+        );
+      default:
+        return false;
+    }
+  }
+}

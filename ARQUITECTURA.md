@@ -37,6 +37,7 @@ craftscript/
 ├── dist/                  # Salida generada (JS transpilado)
 └── src/
     ├── cli.ts             # Punto de entrada CLI (craftc archivo.csc)
+    ├── compiler.ts        # Orquestador multiarchivo (módulos, ciclos y caché)
     ├── lexer/
     │   ├── token.ts       # Definición de TokenType y Token
     │   └── lexer.ts       # Tokenizador
@@ -64,12 +65,16 @@ craftscript/
 - `T[]`: Arreglos homogéneos de tipo `T`.
 
 ### 4.2 Palabras Reservadas
-`let`, `const`, `fn`, `return`, `if`, `else`, `while`, `true`, `false`, `void`, `number`, `string`, `boolean`, `print`.
+`let`, `const`, `fn`, `return`, `if`, `else`, `while`, `true`, `false`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`.
 
 ### 4.3 Gramática Formal Inicial (EBNF simplificada)
 
 ```ebnf
 Program        := Statement* EOF ;
+
+ImportStmt     := "import" "{" ImportSpec ("," ImportSpec)* ","? "}" "from" STRING ";" ;
+ImportSpec     := IDENTIFIER ("as" IDENTIFIER)? ;
+ExportStmt     := "export" (VarDecl | FnDecl) ;
 
 Statement      := VarDecl
                 | FnDecl
@@ -118,5 +123,6 @@ ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 - [x] Fase 2: Parser y AST (Expresiones, variables, funciones, control de flujo)
 - [x] Fase 3: TypeChecker (Tabla de símbolos, ámbitos/scopes y verificación de tipos)
 - [x] Fase 4: Codegen / Emitter (Transpilación a JS + ejecución en Node/Navegador)
-- [x] Fase 5: CLI básico (`craftc run` / `craftc build`)
-- [ ] Futuro (v0.2+): Módulos (`import`/`export`), `struct`/`interface`, bucles `for`, Source Maps, extensión de sintaxis para VS Code.
+- [x] Fase 5: CLI básico (`craftc run` / `craftc build` / `craftc check`)
+- [x] v0.2: Módulos (`import` / `export` con alias y validación multiarchivo)
+- [ ] Futuro (v0.2+): `struct`/`interface`, bucles `for`, métodos nativos de arrays, Source Maps, extensión para VS Code.

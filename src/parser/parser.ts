@@ -3,9 +3,12 @@ import { CraftError } from '../utils/errors.js';
 import {
   BinaryOp,
   BlockStmt,
+  ExportStmt,
   Expression,
   FnDeclStmt,
   IfStmt,
+  ImportSpecifier,
+  ImportStmt,
   Param,
   PrintStmt,
   Program,
@@ -25,13 +28,27 @@ export class Parser {
   public parse(): Program {
     const body: Statement[] = [];
     while (!this.isAtEnd()) {
-      body.push(this.statement());
+      body.push(this.statement(true));
     }
     return { kind: 'Program', body };
   }
 
   // --- Sentencias ---
-  private statement(): Statement {
+  private statement(isTopLevel = false): Statement {
+    if (this.match(TokenType.IMPORT)) {
+      if (!isTopLevel) {
+        const t = this.previous();
+        throw new CraftError('Parser', "'import' solo puede usarse en el nivel superior del archivo", t.line, t.column);
+      }
+      return this.importStatement();
+    }
+    if (this.match(TokenType.EXPORT)) {
+      if (!isTopLevel) {
+        const t = this.previous();
+        throw new CraftError('Parser', "'export' solo puede usarse en el nivel superior del archivo", t.line, t.column);
+      }
+      return this.exportStatement();
+    }
     if (this.match(TokenType.LET, TokenType.CONST)) {
       return this.varDeclaration(this.previous().type === TokenType.CONST);
     }
@@ -54,6 +71,81 @@ export class Parser {
       return this.blockStatement();
     }
     return this.expressionStatement();
+  }
+
+  private importStatement(): ImportStmt {
+    const importToken = this.previous();
+    this.consume(TokenType.LBRACE, "Se esperaba '{' después de 'import'");
+
+    const specifiers: ImportSpecifier[] = [];
+    if (!this.check(TokenType.RBRACE)) {
+      do {
+        if (this.check(TokenType.RBRACE)) break; // Permite coma final opcional
+        const importedToken = this.consume(TokenType.IDENTIFIER, 'Se esperaba un nombre a importar');
+        let localName = importedToken.lexeme;
+
+        if (this.match(TokenType.AS)) {
+          const aliasToken = this.consume(TokenType.IDENTIFIER, "Se esperaba un alias después de 'as'");
+          localName = aliasToken.lexeme;
+        }
+
+        specifiers.push({
+          imported: importedToken.lexeme,
+          local: localName,
+          line: importedToken.line,
+          column: importedToken.column,
+        });
+      } while (this.match(TokenType.COMMA));
+    }
+
+    if (specifiers.length === 0) {
+      throw new CraftError('Parser', "La lista de 'import' no puede estar vacía", importToken.line, importToken.column);
+    }
+
+    this.consume(TokenType.RBRACE, "Se esperaba '}' al final de los elementos importados");
+    this.consume(TokenType.FROM, "Se esperaba 'from' después de '}'");
+    const sourceToken = this.consume(TokenType.STRING, 'Se esperaba la ruta del módulo entre comillas');
+    this.consume(TokenType.SEMICOLON, "Se esperaba ';' al final del 'import'");
+
+    return {
+      kind: 'Import',
+      specifiers,
+      source: String(sourceToken.literal ?? ''),
+      line: importToken.line,
+      column: importToken.column,
+    };
+  }
+
+  private exportStatement(): ExportStmt {
+    const exportToken = this.previous();
+
+    if (this.match(TokenType.LET, TokenType.CONST)) {
+      const decl = this.varDeclaration(this.previous().type === TokenType.CONST);
+      return {
+        kind: 'Export',
+        declaration: decl,
+        line: exportToken.line,
+        column: exportToken.column,
+      };
+    }
+
+    if (this.match(TokenType.FN)) {
+      const decl = this.fnDeclaration();
+      return {
+        kind: 'Export',
+        declaration: decl,
+        line: exportToken.line,
+        column: exportToken.column,
+      };
+    }
+
+    const unexpected = this.peek();
+    throw new CraftError(
+      'Parser',
+      "Solo se pueden exportar declaraciones 'let', 'const' o 'fn'",
+      unexpected.line,
+      unexpected.column
+    );
   }
 
   private varDeclaration(isConst: boolean): VarDeclStmt {

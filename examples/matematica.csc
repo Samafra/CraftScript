@@ -1,0 +1,6 @@
+// Archivo: examples/matematica.csc
+export const PI: number = 3.14159;
+
+export fn sumar(a: number, b: number): number {
+    return a + b;
+}

@@ -1,0 +1,124 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve, sep } from 'node:path';
+import { ExportedSymbol, TypeChecker } from './checker/checker.js';
+import { Emitter } from './codegen/emitter.js';
+import { Lexer } from './lexer/lexer.js';
+import { Program } from './parser/ast.js';
+import { Parser } from './parser/parser.js';
+import { CraftError } from './utils/errors.js';
+
+export interface CompiledModule {
+  filePath: string;
+  ast: Program;
+  jsCode: string;
+  exports: Map<string, ExportedSymbol>;
+}
+
+export interface CompiledProject {
+  entryPath: string;
+  commonRoot: string;
+  modules: Map<string, CompiledModule>;
+}
+
+function getCommonRoot(paths: string[]): string {
+  if (paths.length === 0) return process.cwd();
+  const splitPaths = paths.map((p) => dirname(p).split(sep));
+  const minLen = Math.min(...splitPaths.map((parts) => parts.length));
+  const commonParts: string[] = [];
+
+  for (let i = 0; i < minLen; i++) {
+    const segment = splitPaths[0][i];
+    if (splitPaths.every((parts) => parts[i] === segment)) {
+      commonParts.push(segment);
+    } else {
+      break;
+    }
+  }
+
+  return commonParts.join(sep) || sep;
+}
+
+export function compileProject(entryFile: string): CompiledProject {
+  const entryPath = resolve(entryFile);
+  if (!existsSync(entryPath)) {
+    throw new Error(`No se encontró el archivo: '${entryFile}'`);
+  }
+
+  const modules = new Map<string, CompiledModule>();
+  const visiting = new Set<string>();
+
+  function compileFile(absPath: string): CompiledModule {
+    const cached = modules.get(absPath);
+    if (cached) return cached;
+
+    if (visiting.has(absPath)) {
+      throw new Error(`Dependencia circular detectada en '${absPath}'`);
+    }
+
+    visiting.add(absPath);
+
+    try {
+      const source = readFileSync(absPath, 'utf-8');
+      const lexer = new Lexer(source);
+      const tokens = lexer.tokenize();
+
+      const parser = new Parser(tokens);
+      const ast = parser.parse();
+
+      const checker = new TypeChecker((importSource, line, column) => {
+        if (!importSource.startsWith('./') && !importSource.startsWith('../')) {
+          throw new CraftError(
+            'TypeChecker',
+            `Las rutas de importación deben ser relativas ('./' o '../'): '${importSource}'`,
+            line,
+            column
+          );
+        }
+
+        const withExt = importSource.endsWith('.csc') ? importSource : `${importSource}.csc`;
+        const depAbsPath = resolve(dirname(absPath), withExt);
+
+        if (!existsSync(depAbsPath)) {
+          throw new CraftError(
+            'TypeChecker',
+            `No se encontró el módulo importado: '${importSource}'`,
+            line,
+            column
+          );
+        }
+
+        if (visiting.has(depAbsPath)) {
+          throw new CraftError(
+            'TypeChecker',
+            `Dependencia circular detectada al importar '${importSource}'`,
+            line,
+            column
+          );
+        }
+
+        const depModule = compileFile(depAbsPath);
+        return depModule.exports;
+      });
+
+      const exports = checker.check(ast);
+      const emitter = new Emitter();
+      const jsCode = emitter.emit(ast);
+
+      const compiled: CompiledModule = {
+        filePath: absPath,
+        ast,
+        jsCode,
+        exports,
+      };
+      modules.set(absPath, compiled);
+      return compiled;
+    } finally {
+      visiting.delete(absPath);
+    }
+  }
+
+  compileFile(entryPath);
+
+  const commonRoot = getCommonRoot(Array.from(modules.keys()));
+  return { entryPath, commonRoot, modules };
+}

@@ -2,63 +2,38 @@
 
 import { spawnSync } from 'node:child_process';
 import {
-  existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
-import { TypeChecker } from './checker/checker.js';
-import { Emitter } from './codegen/emitter.js';
-import { Lexer } from './lexer/lexer.js';
-import { Program } from './parser/ast.js';
-import { Parser } from './parser/parser.js';
+import { dirname, join, relative, resolve } from 'node:path';
+import { compileProject } from './compiler.js';
 import { CraftError } from './utils/errors.js';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0-dev';
 
 function printHelp(): void {
   console.log(`
 CraftScript Compiler (craftc) v${VERSION}
 
 Uso:
-  craftc run <archivo.csc> [--ast]              Compila en memoria y ejecuta el programa
-  craftc build <archivo.csc> [-o <salida.js>]   Transpila el archivo .csc a JavaScript
-  craftc check <archivo.csc>                    Valida sintaxis y tipos sin generar archivos
+  craftc run <archivo.csc> [--ast]              Compila módulos y ejecuta el programa
+  craftc build <archivo.csc> [-o <salida>]      Transpila todos los módulos a JavaScript
+  craftc check <archivo.csc>                    Valida sintaxis y tipos de todo el árbol
 
 Opciones:
-  -o, --out <ruta>   Ruta de salida para 'build' (por defecto: dist/<nombre>.js)
-  --ast              Muestra el AST generado en consola
+  -o, --out <ruta>   Ruta o carpeta de salida para 'build' (por defecto: dist/)
+  --ast              Muestra el AST del archivo de entrada en consola
   -h, --help         Muestra esta ayuda
   -v, --version      Muestra la versión
 `);
 }
 
-function compileSource(source: string): { ast: Program; jsCode: string } {
-  const lexer = new Lexer(source);
-  const tokens = lexer.tokenize();
-
-  const parser = new Parser(tokens);
-  const ast = parser.parse();
-
-  const checker = new TypeChecker();
-  checker.check(ast);
-
-  const emitter = new Emitter();
-  const jsCode = emitter.emit(ast);
-
-  return { ast, jsCode };
-}
-
-function readSourceFile(filePath: string): string {
-  const fullPath = resolve(filePath);
-  if (!existsSync(fullPath)) {
-    throw new Error(`No se encontró el archivo: '${filePath}'`);
-  }
-  return readFileSync(fullPath, 'utf-8');
+function toJsRelativePath(commonRoot: string, filePath: string): string {
+  const rel = relative(commonRoot, filePath);
+  return rel.endsWith('.csc') ? rel.slice(0, -4) + '.js' : `${rel}.js`;
 }
 
 function main(): void {
@@ -113,35 +88,66 @@ function main(): void {
   }
 
   try {
-    const source = readSourceFile(filePath);
-    const { ast, jsCode } = compileSource(source);
+    const project = compileProject(filePath);
+    const entryModule = project.modules.get(project.entryPath)!;
 
     if (showAst) {
-      console.log('=== AST ===');
-      console.log(JSON.stringify(ast, null, 2));
+      console.log('=== AST (archivo de entrada) ===');
+      console.log(JSON.stringify(entryModule.ast, null, 2));
       console.log('');
     }
 
     if (command === 'check') {
-      console.log(`✓ '${filePath}' es válido (0 errores).`);
+      console.log(
+        `✓ '${filePath}' validado correctamente (${project.modules.size} módulo(s), 0 errores).`
+      );
       return;
     }
 
     if (command === 'build') {
-      const defaultOut = join('dist', `${basename(filePath, '.csc')}.js`);
-      const targetPath = resolve(outOption ?? defaultOut);
-      mkdirSync(dirname(targetPath), { recursive: true });
-      writeFileSync(targetPath, jsCode, 'utf-8');
-      console.log(`✓ Compilado con éxito: ${filePath} -> ${outOption ?? defaultOut}`);
+      if (project.modules.size === 1 && outOption && outOption.endsWith('.js')) {
+        const targetPath = resolve(outOption);
+        mkdirSync(dirname(targetPath), { recursive: true });
+        writeFileSync(targetPath, entryModule.jsCode, 'utf-8');
+        console.log(`✓ Compilado con éxito: ${filePath} -> ${outOption}`);
+        return;
+      }
+
+      const outBaseDir = outOption
+        ? outOption.endsWith('.js')
+          ? dirname(resolve(outOption))
+          : resolve(outOption)
+        : resolve('dist');
+
+      for (const mod of project.modules.values()) {
+        const relJs = toJsRelativePath(project.commonRoot, mod.filePath);
+        const targetPath = join(outBaseDir, relJs);
+        mkdirSync(dirname(targetPath), { recursive: true });
+        writeFileSync(targetPath, mod.jsCode, 'utf-8');
+      }
+
+      console.log(
+        `✓ Compilado con éxito: ${project.modules.size} módulo(s) generados en '${outOption ?? 'dist/'}'`
+      );
       return;
     }
 
     if (command === 'run') {
       const tempDir = mkdtempSync(join(tmpdir(), 'craftscript-'));
-      const tempFile = join(tempDir, 'main.mjs');
       try {
-        writeFileSync(tempFile, jsCode, 'utf-8');
-        const result = spawnSync(process.execPath, [tempFile], { stdio: 'inherit' });
+        writeFileSync(join(tempDir, 'package.json'), '{"type":"module"}', 'utf-8');
+
+        for (const mod of project.modules.values()) {
+          const relJs = toJsRelativePath(project.commonRoot, mod.filePath);
+          const targetPath = join(tempDir, relJs);
+          mkdirSync(dirname(targetPath), { recursive: true });
+          writeFileSync(targetPath, mod.jsCode, 'utf-8');
+        }
+
+        const entryRelJs = toJsRelativePath(project.commonRoot, project.entryPath);
+        const entryTempPath = join(tempDir, entryRelJs);
+
+        const result = spawnSync(process.execPath, [entryTempPath], { stdio: 'inherit' });
         if (result.status !== 0) {
           process.exit(result.status ?? 1);
         }

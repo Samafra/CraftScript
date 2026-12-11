@@ -20,6 +20,17 @@ import {
   VOID_TYPE,
 } from './types.js';
 
+export interface ExportedSymbol {
+  type: CraftType;
+  isConst: boolean;
+}
+
+export type ImportResolver = (
+  sourcePath: string,
+  line: number,
+  column: number
+) => Map<string, ExportedSymbol>;
+
 interface SymbolInfo {
   type: CraftType;
   isConst: boolean;
@@ -56,22 +67,73 @@ class Scope {
 export class TypeChecker {
   private currentScope = new Scope();
   private currentReturnType: CraftType | null = null;
+  private exports = new Map<string, ExportedSymbol>();
 
-  public check(program: Program): void {
-    this.checkStatements(program.body);
+  constructor(private readonly resolveImport?: ImportResolver) {}
+
+  public check(program: Program): Map<string, ExportedSymbol> {
+    this.exports = new Map<string, ExportedSymbol>();
+    this.checkStatements(program.body, true);
+    return this.exports;
   }
 
-  private checkStatements(statements: Statement[]): void {
-    // 1. Pre-registro de funciones para permitir llamadas antes de su declaración y recursión
-    for (const stmt of statements) {
-      if (stmt.kind === 'FnDecl') {
-        this.registerFunctionSignature(stmt);
+  private checkStatements(statements: Statement[], isTopLevel = false): void {
+    // 1. Resolver imports primero (solo en nivel superior)
+    if (isTopLevel) {
+      for (const stmt of statements) {
+        if (stmt.kind === 'Import') {
+          this.checkImport(stmt);
+        }
       }
     }
 
-    // 2. Validación de cada sentencia en orden
+    // 2. Pre-registro de funciones (normales y exportadas)
     for (const stmt of statements) {
-      this.checkStatement(stmt);
+      if (stmt.kind === 'FnDecl') {
+        this.registerFunctionSignature(stmt);
+      } else if (stmt.kind === 'Export' && stmt.declaration.kind === 'FnDecl') {
+        this.registerFunctionSignature(stmt.declaration);
+      }
+    }
+
+    // 3. Validación de sentencias en orden
+    for (const stmt of statements) {
+      if (stmt.kind !== 'Import') {
+        this.checkStatement(stmt);
+      }
+    }
+  }
+
+  private checkImport(stmt: Extract<Statement, { kind: 'Import' }>): void {
+    if (!this.resolveImport) {
+      throw new CraftError(
+        'TypeChecker',
+        'No hay un resolvedor de módulos configurado para procesar importaciones',
+        stmt.line,
+        stmt.column
+      );
+    }
+
+    const moduleExports = this.resolveImport(stmt.source, stmt.line, stmt.column);
+
+    for (const spec of stmt.specifiers) {
+      const exported = moduleExports.get(spec.imported);
+      if (!exported) {
+        throw new CraftError(
+          'TypeChecker',
+          `El módulo '${stmt.source}' no exporta '${spec.imported}'`,
+          spec.line,
+          spec.column
+        );
+      }
+
+      // Los símbolos importados son de solo lectura en el módulo consumidor (como en ESM)
+      this.currentScope.define(spec.local, {
+        type: exported.type,
+        isConst: true,
+        line: spec.line,
+        column: spec.column,
+      });
     }
   }
 
@@ -118,6 +180,25 @@ export class TypeChecker {
 
   private checkStatement(stmt: Statement): void {
     switch (stmt.kind) {
+      case 'Import':
+        // Ya procesado en checkStatements
+        break;
+
+      case 'Export': {
+        this.checkStatement(stmt.declaration);
+        const exportedName = stmt.declaration.name;
+        const symbol = this.currentScope.lookup(
+          exportedName,
+          stmt.declaration.line,
+          stmt.declaration.column
+        );
+        this.exports.set(exportedName, {
+          type: symbol.type,
+          isConst: symbol.isConst,
+        });
+        break;
+      }
+
       case 'VarDecl': {
         const initType = this.checkExpression(stmt.initializer);
 
@@ -259,7 +340,7 @@ export class TypeChecker {
               'TypeChecker',
               "Una función 'void' no puede retornar un valor",
               stmt.line,
-              stmt.line ? stmt.column : 1
+              stmt.column
             );
           }
           const valueType = this.checkExpression(stmt.value);
@@ -422,7 +503,6 @@ export class TypeChecker {
           }
           return symbol.type;
         } else {
-          // Asignación a posición de arreglo: arr[i] = valor
           const elemType = this.checkExpression(expr.target);
           if (!isAssignable(elemType, valueType)) {
             throw new CraftError(
@@ -450,7 +530,6 @@ export class TypeChecker {
           return BOOLEAN_TYPE;
         }
 
-        // Operador '-'
         if (!areTypesEqual(operandType, NUMBER_TYPE)) {
           throw new CraftError(
             'TypeChecker',
@@ -471,7 +550,6 @@ export class TypeChecker {
             if (areTypesEqual(left, NUMBER_TYPE) && areTypesEqual(right, NUMBER_TYPE)) {
               return NUMBER_TYPE;
             }
-            // Permitimos concatenación cuando alguno de los lados es string (y el otro primitivo no-void)
             const isConcatable = (t: CraftType) =>
               t.kind === 'primitive' && t.name !== 'void';
             if (

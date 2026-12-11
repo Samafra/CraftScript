@@ -14,6 +14,10 @@ export enum TokenType {
   STRING_TYPE = 'STRING_TYPE',
   BOOLEAN_TYPE = 'BOOLEAN_TYPE',
   PRINT = 'PRINT',
+  IMPORT = 'IMPORT',
+  EXPORT = 'EXPORT',
+  FROM = 'FROM',
+  AS = 'AS',
 
   // Identificadores y Literales
   IDENTIFIER = 'IDENTIFIER',
@@ -75,4 +79,8 @@ export const KEYWORDS = new Map<string, TokenType>([
   ['string', TokenType.STRING_TYPE],
   ['boolean', TokenType.BOOLEAN_TYPE],
   ['print', TokenType.PRINT],
+  ['import', TokenType.IMPORT],
+  ['export', TokenType.EXPORT],
+  ['from', TokenType.FROM],
+  ['as', TokenType.AS],
 ]);

@@ -24,6 +24,8 @@ export interface Program {
 
 // --- Sentencias (Statements) ---
 export type Statement =
+  | ImportStmt
+  | ExportStmt
   | VarDeclStmt
   | FnDeclStmt
   | BlockStmt
@@ -32,6 +34,22 @@ export type Statement =
   | ReturnStmt
   | PrintStmt
   | ExprStmt;
+
+  export interface ImportSpecifier extends Position {
+  imported: string;
+  local: string;
+}
+
+export interface ImportStmt extends Position {
+  kind: 'Import';
+  specifiers: ImportSpecifier[];
+  source: string;
+}
+
+export interface ExportStmt extends Position {
+  kind: 'Export';
+  declaration: VarDeclStmt | FnDeclStmt;
+}
 
 export interface VarDeclStmt extends Position {
   kind: 'VarDecl';

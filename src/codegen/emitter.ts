@@ -10,7 +10,7 @@ export class Emitter {
   private indentLevel = 0;
 
   public emit(program: Program): string {
-    const lines: string[] = ['// Generado automáticamente por CraftScript v0.1', ''];
+    const lines: string[] = ['// Generado automáticamente por CraftScript v0.2', ''];
 
     for (const stmt of program.body) {
       lines.push(this.emitStatement(stmt));
@@ -25,6 +25,27 @@ export class Emitter {
 
   private emitStatement(stmt: Statement): string {
     switch (stmt.kind) {
+      case 'Import': {
+        const specs = stmt.specifiers
+          .map((s) => (s.imported === s.local ? s.imported : `${s.imported} as ${s.local}`))
+          .join(', ');
+
+        // Reescribir extensión .csc -> .js para que funcione en Node y navegador
+        let jsSource = stmt.source;
+        if (jsSource.endsWith('.csc')) {
+          jsSource = jsSource.slice(0, -4) + '.js';
+        } else if (!jsSource.endsWith('.js')) {
+          jsSource += '.js';
+        }
+
+        return `${this.indent()}import { ${specs} } from ${JSON.stringify(jsSource)};`;
+      }
+
+      case 'Export': {
+        const emittedDecl = this.emitStatement(stmt.declaration).trimStart();
+        return `${this.indent()}export ${emittedDecl}`;
+      }
+
       case 'VarDecl': {
         const keyword = stmt.isConst ? 'const' : 'let';
         const value = this.emitExpression(stmt.initializer);

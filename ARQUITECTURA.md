@@ -117,6 +117,6 @@ ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 - [x] Fase 1: Lexer (Tokenización completa + pruebas)
 - [x] Fase 2: Parser y AST (Expresiones, variables, funciones, control de flujo)
 - [x] Fase 3: TypeChecker (Tabla de símbolos, ámbitos/scopes y verificación de tipos)
-- [ ] Fase 4: Codegen / Emitter (Transpilación a JS + ejecución en Node/Navegador)
-- [ ] Fase 5: CLI básico (`craftc run` / `craftc build`)
+- [x] Fase 4: Codegen / Emitter (Transpilación a JS + ejecución en Node/Navegador)
+- [x] Fase 5: CLI básico (`craftc run` / `craftc build`)
 - [ ] Futuro (v0.2+): Módulos (`import`/`export`), `struct`/`interface`, bucles `for`, Source Maps, extensión de sintaxis para VS Code.

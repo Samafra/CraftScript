@@ -2,9 +2,8 @@
   "name": "craftscript",
   "version": "1.1.0",
   "description": "",
-  "main": "index.js",
-  "directories": {
-    "example": "examples"
+  "bin": {
+    "craftc": "./build/cli.js"
   },
   "scripts": {
     "dev": "tsx src/cli.ts",

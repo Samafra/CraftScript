@@ -10,6 +10,7 @@
 - **Extensión:** `.csc`
 - **Implementación del transpilador:** TypeScript + Node.js v20 LTS (`tsx`)
 - **Salida generada:** JavaScript estándar (`.js`)
+- **Flujo de trabajo Git:** Desarrollo continuo en `develop`, entregas estables en `main`.
 
 ---
 
@@ -49,3 +50,73 @@ craftscript/
     │   └── emitter.ts     # Generador de código JavaScript
     └── utils/
         └── errors.ts      # Formateo de errores con línea/columna
+```
+
+---
+
+## 4. Especificación del Lenguaje (v0.1 - MVP)
+
+### 4.1 Tipos Primitivos y Compuestos
+- `number`: Números enteros y flotantes (mapea a `number` en JS).
+- `string`: Cadenas de texto entre comillas dobles `""` o simples `''`.
+- `boolean`: `true` | `false`.
+- `void`: Ausencia de valor de retorno en funciones.
+- `T[]`: Arreglos homogéneos de tipo `T`.
+
+### 4.2 Palabras Reservadas
+`let`, `const`, `fn`, `return`, `if`, `else`, `while`, `true`, `false`, `void`, `number`, `string`, `boolean`, `print`.
+
+### 4.3 Gramática Formal Inicial (EBNF simplificada)
+
+```ebnf
+Program        := Statement* EOF ;
+
+Statement      := VarDecl
+                | FnDecl
+                | IfStmt
+                | WhileStmt
+                | ReturnStmt
+                | PrintStmt
+                | ExprStmt
+                | Block ;
+
+VarDecl        := ("let" | "const") IDENTIFIER (":" Type)? "=" Expression ";" ;
+FnDecl         := "fn" IDENTIFIER "(" ParamList? ")" (":" Type)? Block ;
+ParamList      := Param ("," Param)* ;
+Param          := IDENTIFIER ":" Type ;
+
+IfStmt         := "if" "(" Expression ")" Block ("else" (Block | IfStmt))? ;
+WhileStmt      := "while" "(" Expression ")" Block ;
+ReturnStmt     := "return" Expression? ";" ;
+PrintStmt      := "print" "(" Expression ")" ";" ;
+ExprStmt       := Expression ";" ;
+Block          := "{" Statement* "}" ;
+
+Type           := ("number" | "string" | "boolean" | "void") ("[" "]")* ;
+
+Expression     := Assignment ;
+Assignment     := (IDENTIFIER | Call "[" Expression "]") "=" Assignment | LogicOr ;
+LogicOr        := LogicAnd ("||" LogicAnd)* ;
+LogicAnd       := Equality ("&&" Equality)* ;
+Equality       := Comparison (("==" | "!=") Comparison)* ;
+Comparison     := Term (("<" | "<=" | ">" | ">=") Term)* ;
+Term           := Factor (("+" | "-") Factor)* ;
+Factor         := Unary (("*" | "/") Unary)* ;
+Unary          := ("!" | "-") Unary | Call ;
+Call           := Primary ("(" ArgList? ")" | "[" Expression "]")* ;
+Primary        := NUMBER | STRING | "true" | "false" | IDENTIFIER | ArrayLiteral | "(" Expression ")" ;
+ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
+```
+
+---
+
+## 5. Hoja de Ruta y Progreso
+
+- [x] Definición de arquitectura y sintaxis v0.1 (`ARQUITECTURA.md`)
+- [x] Fase 0: Configuración inicial del proyecto (`package.json`, `tsconfig.json`, `tsx`)
+- [x] Fase 1: Lexer (Tokenización completa + pruebas)
+- [ ] Fase 2: Parser y AST (Expresiones, variables, funciones, control de flujo)
+- [ ] Fase 3: TypeChecker (Tabla de símbolos, ámbitos/scopes y verificación de tipos)
+- [ ] Fase 4: Codegen / Emitter (Transpilación a JS + ejecución en Node/Navegador)
+- [ ] Fase 5: CLI básico (`craftc run` / `craftc build`)
+- [ ] Futuro (v0.2+): Módulos (`import`/`export`), `struct`/`interface`, bucles `for`, Source Maps, extensión de sintaxis para VS Code.

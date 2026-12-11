@@ -35,6 +35,7 @@ craftscript/
 ├── examples/              # Scripts de prueba en .csc
 │   └── hola.csc
 ├── dist/                  # Salida generada (JS transpilado)
+├── tests/                 # Añadida batería de tests unitarios y E2E con node:test
 └── src/
     ├── cli.ts             # Punto de entrada CLI (craftc archivo.csc)
     ├── compiler.ts        # Orquestador multiarchivo (módulos, ciclos y caché)
@@ -149,4 +150,5 @@ StructLiteral  := IDENTIFIER "{" (IDENTIFIER ":" Expression ("," IDENTIFIER ":" 
 - [x] v0.2: Propiedades y métodos nativos (`.length`, `.push()`, `.split()`, etc.)
 - [x] v0.2: `struct` / objetos tipados (declaración, instanciación, mutación y exportación)
 - [x] v0.2: Source Maps v3 (`.js.map` y `--enable-source-maps` en `craftc run`)
-- [ ] Futuro (v0.2+): Tests automatizados, extensión para VS Code.
+- [x] v0.2: Tests automatizados (`node:test` en Lexer, Parser, TypeChecker, E2E y Source Maps)
+- [ ] Futuro (v0.2+): Extensión de resaltado de sintaxis para VS Code.

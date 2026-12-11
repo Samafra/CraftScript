@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { TypeChecker } from '../src/checker/checker.js';
+import { Lexer } from '../src/lexer/lexer.js';
+import { Parser } from '../src/parser/parser.js';
+import { CraftError } from '../src/utils/errors.js';
+
+function check(code: string) {
+  const tokens = new Lexer(code).tokenize();
+  const ast = new Parser(tokens).parse();
+  return new TypeChecker().check(ast);
+}
+
+describe('TypeChecker', () => {
+  it('valida inferencia de tipos, ámbitos, funciones y structs', () => {
+    assert.doesNotThrow(() =>
+      check(`
+        struct User { nombre: string; edad: number; }
+        fn doble(n: number): number { return n * 2; }
+        const u = User { nombre: "Ada", edad: doble(14) };
+        u.edad = 29;
+        let lista: number[] = [];
+        lista.push(u.edad);
+      `)
+    );
+  });
+
+  it('bloquea errores de tipo, constantes reasignadas y retornos faltantes', () => {
+    assert.throws(
+      () => check('let x: number = "texto";'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('const c = 1; c = 2;'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('fn f(a: boolean): number { if (a) { return 1; } }'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+  });
+
+  it('valida break/continue fuera de bucles y campos obligatorios de struct', () => {
+    assert.throws(
+      () => check('for (let i = 0; i < 2; i = i + 1) { fn f(): void { break; } }'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('struct P { x: number; y: number; } const p = P { x: 1 };'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('let arr: number[] = [1]; arr.push("mal");'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+  });
+});

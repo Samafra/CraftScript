@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, relative, sep } from 'node:path';
+import { describe, it } from 'node:test';
+import { compileProject } from '../src/compiler.js';
+import { CraftError } from '../src/utils/errors.js';
+
+function runCraftFiles(files: Record<string, string>, entryName: string) {
+  const tempDir = mkdtempSync(join(tmpdir(), 'craft-test-'));
+  try {
+    writeFileSync(join(tempDir, 'package.json'), '{"type":"module"}', 'utf-8');
+    for (const [name, content] of Object.entries(files)) {
+      writeFileSync(join(tempDir, name), content, 'utf-8');
+    }
+
+    const entryPath = join(tempDir, entryName);
+    const project = compileProject(entryPath);
+
+    for (const mod of project.modules.values()) {
+      const rel = relative(project.commonRoot, mod.filePath).replace(/\.csc$/, '.js');
+      const outJs = join(tempDir, rel);
+      const mapName = `${basename(outJs)}.map`;
+      const mapPayload = {
+        ...mod.sourceMap,
+        file: basename(outJs),
+        sources: [relative(dirname(outJs), mod.filePath).split(sep).join('/')],
+      };
+
+      writeFileSync(outJs, `${mod.jsCode}\n//# sourceMappingURL=${mapName}\n`, 'utf-8');
+      writeFileSync(`${outJs}.map`, JSON.stringify(mapPayload), 'utf-8');
+    }
+
+    const entryJs = join(
+      tempDir,
+      relative(project.commonRoot, project.entryPath).replace(/\.csc$/, '.js')
+    );
+
+    return spawnSync(process.execPath, ['--enable-source-maps', entryJs], {
+      encoding: 'utf-8',
+    });
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+}
+
+describe('End-to-End (Compilación, Módulos, Ejecución y Source Maps)', () => {
+  it('compila y ejecuta módulos con export struct, alias, bucles y métodos nativos', () => {
+    const res = runCraftFiles(
+      {
+        'modelos.csc': `
+          export struct Item { nombre: string; precio: number; }
+          export fn formatear(it: Item): string {
+            return it.nombre.trim().toUpperCase() + ":" + it.precio.toString();
+          }
+        `,
+        'app.csc': `
+          import { Item, formatear as fmt } from "./modelos.csc";
+          let lista: Item[] = [];
+          lista.push(Item { nombre: "  libro ", precio: 20 });
+          for (const it in lista) {
+            print(fmt(it));
+          }
+        `,
+      },
+      'app.csc'
+    );
+
+    assert.equal(res.status, 0);
+    assert.equal(res.stdout.trim(), 'LIBRO:20');
+  });
+
+  it('detecta dependencias circulares entre módulos', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'craft-cycle-'));
+    try {
+      writeFileSync(join(tempDir, 'a.csc'), 'import { b } from "./b.csc"; export const a = 1;');
+      writeFileSync(join(tempDir, 'b.csc'), 'import { a } from "./a.csc"; export const b = 2;');
+
+      assert.throws(
+        () => compileProject(join(tempDir, 'a.csc')),
+        (err: unknown) => err instanceof CraftError && /circular/i.test(err.message)
+      );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('mapea errores de ejecución a la línea original del archivo .csc', () => {
+    const res = runCraftFiles(
+      {
+        'fallo.csc': [
+          'fn explotar(): void {',
+          '  let arr: string[] = [];',
+          '  print(arr[0].toUpperCase());',
+          '}',
+          'explotar();',
+        ].join('\n'),
+      },
+      'fallo.csc'
+    );
+
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /fallo\.csc:3/);
+  });
+});

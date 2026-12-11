@@ -7,8 +7,9 @@
   },
   "scripts": {
     "dev": "tsx src/cli.ts",
-    "typecheck": "tsc --noEmit",
-    "build": "tsc"
+    "typecheck": "tsc --noEmit && tsc -p tests/tsconfig.json --noEmit",
+    "build": "tsc",
+    "test": "tsx --test tests/*.test.ts"
   },
   "keywords": [],
   "author": "",

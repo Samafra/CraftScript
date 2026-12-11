@@ -116,10 +116,19 @@ Comparison     := Term (("<" | "<=" | ">" | ">=") Term)* ;
 Term           := Factor (("+" | "-") Factor)* ;
 Factor         := Unary (("*" | "/") Unary)* ;
 Unary          := ("!" | "-") Unary | Call ;
-Call           := Primary ("(" ArgList? ")" | "[" Expression "]")* ;
+Call           := Primary ("(" ArgList? ")" | "[" Expression "]" | "." IDENTIFIER)* ;
 Primary        := NUMBER | STRING | "true" | "false" | IDENTIFIER | ArrayLiteral | "(" Expression ")" ;
 ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 ```
+### 4.4 Propiedades y Métodos Nativos
+- **Arreglos (`T[]`):**
+  - Propiedades: `.length` (`number`)
+  - Métodos: `.push(item: T)`, `.pop()`, `.includes(item: T)`, `.indexOf(item: T)`, `.join(sep: string)`, `.slice(inicio: number, fin?: number)`
+- **Cadenas (`string`):**
+  - Propiedades: `.length` (`number`)
+  - Métodos: `.toUpperCase()`, `.toLowerCase()`, `.trim()`, `.includes(sub)`, `.startsWith(sub)`, `.endsWith(sub)`, `.indexOf(sub)`, `.split(sep)`, `.replace(a, b)`, `.replaceAll(a, b)`, `.slice(inicio, fin?)`
+- **Números y booleanos (`number` / `boolean`):**
+  - Métodos: `.toString()`
 
 ---
 
@@ -134,4 +143,5 @@ ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 - [x] Fase 5: CLI básico (`craftc run` / `craftc build` / `craftc check`)
 - [x] v0.2: Módulos (`import` / `export` con alias y validación multiarchivo)
 - [x] v0.2: Bucles `for`, `for ... in`, `break` y `continue`
-- [ ] Futuro (v0.2+): `struct`/`interface`, métodos nativos de arrays/strings, Source Maps, tests automatizados, extensión para VS Code.
+- [x] v0.2: Propiedades y métodos nativos (`.length`, `.push()`, `.split()`, etc.)
+- [ ] Futuro (v0.2+): `struct`/`interface`, Source Maps, tests automatizados, extensión para VS Code.

@@ -633,6 +633,18 @@ export class Parser {
           line: expr.line,
           column: expr.column,
         };
+      } else if (this.match(TokenType.DOT)) {
+        const propToken = this.consume(
+          TokenType.IDENTIFIER,
+          "Se esperaba un nombre de propiedad o método después de '.'"
+        );
+        expr = {
+          kind: 'Member',
+          object: expr,
+          property: propToken.lexeme,
+          line: propToken.line,
+          column: propToken.column,
+        };
       } else {
         break;
       }

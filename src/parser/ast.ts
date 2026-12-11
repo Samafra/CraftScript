@@ -141,6 +141,7 @@ export type Expression =
   | UnaryExpr
   | CallExpr
   | IndexExpr
+  | MemberExpr
   | ArrayLiteralExpr
   | GroupingExpr
   | IdentifierExpr
@@ -191,6 +192,12 @@ export interface IndexExpr extends Position {
   kind: 'Index';
   object: Expression;
   index: Expression;
+}
+
+export interface MemberExpr extends Position {
+  kind: 'Member';
+  object: Expression;
+  property: string;
 }
 
 export interface ArrayLiteralExpr extends Position {

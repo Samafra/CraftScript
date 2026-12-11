@@ -28,6 +28,7 @@ export class Lexer {
         case ',': this.addToken(TokenType.COMMA, ',', startLine, startColumn); break;
         case ':': this.addToken(TokenType.COLON, ':', startLine, startColumn); break;
         case ';': this.addToken(TokenType.SEMICOLON, ';', startLine, startColumn); break;
+        case '.': this.addToken(TokenType.DOT, '.', startLine, startColumn); break;
         case '+': this.addToken(TokenType.PLUS, '+', startLine, startColumn); break;
         case '-': this.addToken(TokenType.MINUS, '-', startLine, startColumn); break;
         case '*': this.addToken(TokenType.STAR, '*', startLine, startColumn); break;

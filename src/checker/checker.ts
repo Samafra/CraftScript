@@ -5,6 +5,7 @@ import {
   ForInStmt,
   ForStmt,
   IfStmt,
+  MemberExpr,
   Program,
   Statement,
 } from '../parser/ast.js';
@@ -615,6 +616,9 @@ export class TypeChecker {
         return objType.elementType;
       }
 
+      case 'Member':
+        return this.checkMemberProperty(expr);
+
       case 'Assign': {
         const valueType = this.checkExpression(expr.value);
 
@@ -769,6 +773,10 @@ export class TypeChecker {
       }
 
       case 'Call': {
+        if (expr.callee.kind === 'Member') {
+          return this.checkMethodCall(expr.callee, expr.args, expr.line, expr.column);
+        }
+
         const calleeType = this.checkExpression(expr.callee);
         if (calleeType.kind !== 'function') {
           throw new CraftError(
@@ -804,6 +812,152 @@ export class TypeChecker {
         return calleeType.returnType;
       }
     }
+  }
+
+  private checkMemberProperty(expr: MemberExpr): CraftType {
+    const objType = this.checkExpression(expr.object);
+
+    if (objType.kind === 'array' || objType.kind === 'emptyArray') {
+      if (expr.property === 'length') return NUMBER_TYPE;
+    }
+
+    if (areTypesEqual(objType, STRING_TYPE)) {
+      if (expr.property === 'length') return NUMBER_TYPE;
+    }
+
+    throw new CraftError(
+      'TypeChecker',
+      `El tipo '${typeToString(objType)}' no tiene la propiedad '${expr.property}' (si es un método, invócalo con '()')`,
+      expr.line,
+      expr.column
+    );
+  }
+
+  private checkMethodCall(
+    member: MemberExpr,
+    args: Expression[],
+    callLine: number,
+    callColumn: number
+  ): CraftType {
+    const objType = this.checkExpression(member.object);
+    const method = member.property;
+
+    const assertArgCount = (min: number, max: number = min) => {
+      if (args.length < min || args.length > max) {
+        const expected = min === max ? `${min}` : `entre ${min} y ${max}`;
+        throw new CraftError(
+          'TypeChecker',
+          `El método '${method}' espera ${expected} argumento(s), pero se recibieron ${args.length}`,
+          callLine,
+          callColumn
+        );
+      }
+    };
+
+    const assertArgType = (idx: number, expected: CraftType) => {
+      const arg = args[idx];
+      const argType = this.checkExpression(arg);
+      if (!isAssignable(expected, argType)) {
+        throw new CraftError(
+          'TypeChecker',
+          `Argumento ${idx + 1} de '${method}' incompatible: se esperaba '${typeToString(expected)}', se recibió '${typeToString(argType)}'`,
+          arg.line,
+          arg.column
+        );
+      }
+    };
+
+    // --- Métodos de Arreglos (T[]) ---
+    if (objType.kind === 'array') {
+      const elemType = objType.elementType;
+
+      switch (method) {
+        case 'push':
+          assertArgCount(1);
+          assertArgType(0, elemType);
+          return NUMBER_TYPE;
+        case 'pop':
+          assertArgCount(0);
+          return elemType;
+        case 'includes':
+          assertArgCount(1);
+          assertArgType(0, elemType);
+          return BOOLEAN_TYPE;
+        case 'indexOf':
+          assertArgCount(1);
+          assertArgType(0, elemType);
+          return NUMBER_TYPE;
+        case 'join':
+          assertArgCount(1);
+          assertArgType(0, STRING_TYPE);
+          return STRING_TYPE;
+        case 'slice':
+          assertArgCount(1, 2);
+          assertArgType(0, NUMBER_TYPE);
+          if (args.length === 2) assertArgType(1, NUMBER_TYPE);
+          return objType;
+      }
+    }
+
+    if (objType.kind === 'emptyArray') {
+      throw new CraftError(
+        'TypeChecker',
+        `No se puede invocar '${method}' sobre un arreglo vacío '[]' sin tipo definido`,
+        member.line,
+        member.column
+      );
+    }
+
+    // --- Métodos de Cadenas (string) ---
+    if (areTypesEqual(objType, STRING_TYPE)) {
+      switch (method) {
+        case 'toUpperCase':
+        case 'toLowerCase':
+        case 'trim':
+          assertArgCount(0);
+          return STRING_TYPE;
+        case 'includes':
+        case 'startsWith':
+        case 'endsWith':
+          assertArgCount(1);
+          assertArgType(0, STRING_TYPE);
+          return BOOLEAN_TYPE;
+        case 'indexOf':
+          assertArgCount(1);
+          assertArgType(0, STRING_TYPE);
+          return NUMBER_TYPE;
+        case 'split':
+          assertArgCount(1);
+          assertArgType(0, STRING_TYPE);
+          return { kind: 'array', elementType: STRING_TYPE };
+        case 'replace':
+        case 'replaceAll':
+          assertArgCount(2);
+          assertArgType(0, STRING_TYPE);
+          assertArgType(1, STRING_TYPE);
+          return STRING_TYPE;
+        case 'slice':
+          assertArgCount(1, 2);
+          assertArgType(0, NUMBER_TYPE);
+          if (args.length === 2) assertArgType(1, NUMBER_TYPE);
+          return STRING_TYPE;
+      }
+    }
+
+    // --- Métodos comunes en number / boolean ---
+    if (areTypesEqual(objType, NUMBER_TYPE) || areTypesEqual(objType, BOOLEAN_TYPE)) {
+      if (method === 'toString') {
+        assertArgCount(0);
+        return STRING_TYPE;
+      }
+    }
+
+    throw new CraftError(
+      'TypeChecker',
+      `El tipo '${typeToString(objType)}' no tiene el método '${method}'`,
+      member.line,
+      member.column
+    );
   }
 
   private definitelyReturns(stmt: Statement): boolean {

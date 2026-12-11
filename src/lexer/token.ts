@@ -56,6 +56,7 @@ export enum TokenType {
   COMMA = 'COMMA',       // ,
   COLON = 'COLON',       // :
   SEMICOLON = 'SEMICOLON', // ;
+  DOT = 'DOT',           // .
 
   EOF = 'EOF'
 }

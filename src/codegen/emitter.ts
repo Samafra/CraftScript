@@ -184,6 +184,14 @@ export class Emitter {
         const args = expr.args.map((a) => this.emitExpression(a)).join(', ');
         return `${this.emitExpression(expr.callee)}(${args})`;
       }
+
+      case 'Member': {
+        const obj = this.emitExpression(expr.object);
+        if (expr.object.kind === 'Literal' && expr.object.valueType === 'number') {
+          return `(${obj}).${expr.property}`;
+        }
+        return `${obj}.${expr.property}`;
+      }
     }
   }
 }

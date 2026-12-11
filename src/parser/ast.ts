@@ -31,9 +31,38 @@ export type Statement =
   | BlockStmt
   | IfStmt
   | WhileStmt
+  | ForStmt
+  | ForInStmt
+  | BreakStmt
+  | ContinueStmt
   | ReturnStmt
   | PrintStmt
   | ExprStmt;
+
+  export interface ForStmt extends Position {
+    kind: 'For';
+    initializer?: VarDeclStmt | ExprStmt;
+    condition?: Expression;
+    increment?: Expression;
+    body: BlockStmt;
+  }
+
+  export interface ForInStmt extends Position {
+    kind: 'ForIn';
+    isConst: boolean;
+    variable: string;
+    typeAnnotation?: TypeNode;
+    iterable: Expression;
+    body: BlockStmt;
+  }
+
+  export interface BreakStmt extends Position {
+    kind: 'Break';
+  }
+
+  export interface ContinueStmt extends Position {
+    kind: 'Continue';
+  }
 
   export interface ImportSpecifier extends Position {
   imported: string;

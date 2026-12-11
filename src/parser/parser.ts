@@ -3,9 +3,14 @@ import { CraftError } from '../utils/errors.js';
 import {
   BinaryOp,
   BlockStmt,
+  BreakStmt,
+  ContinueStmt,
   ExportStmt,
   Expression,
+  ExprStmt,
   FnDeclStmt,
+  ForInStmt,
+  ForStmt,
   IfStmt,
   ImportSpecifier,
   ImportStmt,
@@ -60,6 +65,15 @@ export class Parser {
     }
     if (this.match(TokenType.WHILE)) {
       return this.whileStatement();
+    }
+    if (this.match(TokenType.FOR)) {
+      return this.forStatement();
+    }
+    if (this.match(TokenType.BREAK)) {
+      return this.breakStatement();
+    }
+    if (this.match(TokenType.CONTINUE)) {
+      return this.continueStatement();
     }
     if (this.match(TokenType.RETURN)) {
       return this.returnStatement();
@@ -254,6 +268,101 @@ export class Parser {
     };
   }
 
+  private forStatement(): ForStmt | ForInStmt {
+    const forToken = this.previous();
+    this.consume(TokenType.LPAREN, "Se esperaba '(' después de 'for'");
+
+    let initializer: VarDeclStmt | ExprStmt | undefined;
+
+    if (this.match(TokenType.LET, TokenType.CONST)) {
+      const varKeyword = this.previous();
+      const isConst = varKeyword.type === TokenType.CONST;
+      const nameToken = this.consume(TokenType.IDENTIFIER, 'Se esperaba un nombre de variable');
+
+      let typeAnnotation: TypeNode | undefined;
+      if (this.match(TokenType.COLON)) {
+        typeAnnotation = this.parseType();
+      }
+
+      // Si aparece 'in', es un bucle for (const item in lista)
+      if (this.match(TokenType.IN)) {
+        const iterable = this.expression();
+        this.consume(TokenType.RPAREN, "Se esperaba ')' después de la expresión en 'for ... in'");
+        const body = this.blockStatement();
+        return {
+          kind: 'ForIn',
+          isConst,
+          variable: nameToken.lexeme,
+          typeAnnotation,
+          iterable,
+          body,
+          line: forToken.line,
+          column: forToken.column,
+        };
+      }
+
+      // Si no hay 'in', es un for clásico: for (let i = 0; ...)
+      this.consume(TokenType.ASSIGN, "Se esperaba '=' o 'in' en la cabecera del 'for'");
+      const initExpr = this.expression();
+      this.consume(TokenType.SEMICOLON, "Se esperaba ';' después de la inicialización del 'for'");
+
+      initializer = {
+        kind: 'VarDecl',
+        isConst,
+        name: nameToken.lexeme,
+        typeAnnotation,
+        initializer: initExpr,
+        line: varKeyword.line,
+        column: varKeyword.column,
+      };
+    } else if (!this.match(TokenType.SEMICOLON)) {
+      const expr = this.expression();
+      this.consume(TokenType.SEMICOLON, "Se esperaba ';' después de la inicialización del 'for'");
+      initializer = {
+        kind: 'ExprStmt',
+        expression: expr,
+        line: expr.line,
+        column: expr.column,
+      };
+    }
+
+    let condition: Expression | undefined;
+    if (!this.check(TokenType.SEMICOLON)) {
+      condition = this.expression();
+    }
+    this.consume(TokenType.SEMICOLON, "Se esperaba ';' después de la condición del 'for'");
+
+    let increment: Expression | undefined;
+    if (!this.check(TokenType.RPAREN)) {
+      increment = this.expression();
+    }
+    this.consume(TokenType.RPAREN, "Se esperaba ')' al final de la cabecera del 'for'");
+
+    const body = this.blockStatement();
+
+    return {
+      kind: 'For',
+      initializer,
+      condition,
+      increment,
+      body,
+      line: forToken.line,
+      column: forToken.column,
+    };
+  }
+
+  private breakStatement(): BreakStmt {
+    const token = this.previous();
+    this.consume(TokenType.SEMICOLON, "Se esperaba ';' después de 'break'");
+    return { kind: 'Break', line: token.line, column: token.column };
+  }
+
+  private continueStatement(): ContinueStmt {
+    const token = this.previous();
+    this.consume(TokenType.SEMICOLON, "Se esperaba ';' después de 'continue'");
+    return { kind: 'Continue', line: token.line, column: token.column };
+  }
+  
   private returnStatement(): ReturnStmt {
     const returnToken = this.previous();
     let value: Expression | undefined;

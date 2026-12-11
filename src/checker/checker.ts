@@ -2,6 +2,8 @@ import {
   BlockStmt,
   Expression,
   FnDeclStmt,
+  ForInStmt,
+  ForStmt,
   IfStmt,
   Program,
   Statement,
@@ -67,6 +69,7 @@ class Scope {
 export class TypeChecker {
   private currentScope = new Scope();
   private currentReturnType: CraftType | null = null;
+  private loopDepth = 0;
   private exports = new Map<string, ExportedSymbol>();
 
   constructor(private readonly resolveImport?: ImportResolver) {}
@@ -78,7 +81,6 @@ export class TypeChecker {
   }
 
   private checkStatements(statements: Statement[], isTopLevel = false): void {
-    // 1. Resolver imports primero (solo en nivel superior)
     if (isTopLevel) {
       for (const stmt of statements) {
         if (stmt.kind === 'Import') {
@@ -87,7 +89,6 @@ export class TypeChecker {
       }
     }
 
-    // 2. Pre-registro de funciones (normales y exportadas)
     for (const stmt of statements) {
       if (stmt.kind === 'FnDecl') {
         this.registerFunctionSignature(stmt);
@@ -96,7 +97,6 @@ export class TypeChecker {
       }
     }
 
-    // 3. Validación de sentencias en orden
     for (const stmt of statements) {
       if (stmt.kind !== 'Import') {
         this.checkStatement(stmt);
@@ -127,7 +127,6 @@ export class TypeChecker {
         );
       }
 
-      // Los símbolos importados son de solo lectura en el módulo consumidor (como en ESM)
       this.currentScope.define(spec.local, {
         type: exported.type,
         isConst: true,
@@ -181,7 +180,6 @@ export class TypeChecker {
   private checkStatement(stmt: Statement): void {
     switch (stmt.kind) {
       case 'Import':
-        // Ya procesado en checkStatements
         break;
 
       case 'Export': {
@@ -260,9 +258,11 @@ export class TypeChecker {
 
         const previousScope = this.currentScope;
         const previousReturnType = this.currentReturnType;
+        const previousLoopDepth = this.loopDepth;
 
         this.currentScope = new Scope(previousScope);
         this.currentReturnType = fnSymbol.type.returnType;
+        this.loopDepth = 0;
 
         stmt.params.forEach((param, idx) => {
           const paramType =
@@ -280,6 +280,7 @@ export class TypeChecker {
         } finally {
           this.currentScope = previousScope;
           this.currentReturnType = previousReturnType;
+          this.loopDepth = previousLoopDepth;
         }
 
         if (!areTypesEqual(fnSymbol.type.returnType, VOID_TYPE) && !this.definitelyReturns(stmt.body)) {
@@ -311,9 +312,44 @@ export class TypeChecker {
             stmt.condition.column
           );
         }
-        this.checkBlock(stmt.body);
+        this.loopDepth++;
+        try {
+          this.checkBlock(stmt.body);
+        } finally {
+          this.loopDepth--;
+        }
         break;
       }
+
+      case 'For':
+        this.checkFor(stmt);
+        break;
+
+      case 'ForIn':
+        this.checkForIn(stmt);
+        break;
+
+      case 'Break':
+        if (this.loopDepth === 0) {
+          throw new CraftError(
+            'TypeChecker',
+            "'break' solo puede usarse dentro de un bucle ('for' o 'while')",
+            stmt.line,
+            stmt.column
+          );
+        }
+        break;
+
+      case 'Continue':
+        if (this.loopDepth === 0) {
+          throw new CraftError(
+            'TypeChecker',
+            "'continue' solo puede usarse dentro de un bucle ('for' o 'while')",
+            stmt.line,
+            stmt.column
+          );
+        }
+        break;
 
       case 'Return': {
         if (this.currentReturnType === null) {
@@ -372,6 +408,111 @@ export class TypeChecker {
       case 'ExprStmt':
         this.checkExpression(stmt.expression);
         break;
+    }
+  }
+
+  private checkFor(stmt: ForStmt): void {
+    const previousScope = this.currentScope;
+    this.currentScope = new Scope(previousScope);
+
+    try {
+      if (stmt.initializer) {
+        this.checkStatement(stmt.initializer);
+      }
+
+      if (stmt.condition) {
+        const condType = this.checkExpression(stmt.condition);
+        if (!areTypesEqual(condType, BOOLEAN_TYPE)) {
+          throw new CraftError(
+            'TypeChecker',
+            `La condición del 'for' debe ser 'boolean', se encontró '${typeToString(condType)}'`,
+            stmt.condition.line,
+            stmt.condition.column
+          );
+        }
+      }
+
+      if (stmt.increment) {
+        this.checkExpression(stmt.increment);
+      }
+
+      this.loopDepth++;
+      try {
+        this.checkBlock(stmt.body);
+      } finally {
+        this.loopDepth--;
+      }
+    } finally {
+      this.currentScope = previousScope;
+    }
+  }
+
+  private checkForIn(stmt: ForInStmt): void {
+    const iterableType = this.checkExpression(stmt.iterable);
+
+    let elementType: CraftType;
+    if (iterableType.kind === 'array') {
+      elementType = iterableType.elementType;
+    } else if (iterableType.kind === 'emptyArray') {
+      if (!stmt.typeAnnotation) {
+        throw new CraftError(
+          'TypeChecker',
+          "No se puede inferir el tipo de elemento al iterar un arreglo vacío '[]'",
+          stmt.iterable.line,
+          stmt.iterable.column
+        );
+      }
+      elementType = resolveTypeNode(stmt.typeAnnotation);
+    } else {
+      throw new CraftError(
+        'TypeChecker',
+        `Solo se pueden iterar arreglos con 'for ... in', se encontró '${typeToString(iterableType)}'`,
+        stmt.iterable.line,
+        stmt.iterable.column
+      );
+    }
+
+    let finalVarType = elementType;
+    if (stmt.typeAnnotation) {
+      const declaredType = resolveTypeNode(stmt.typeAnnotation);
+      if (areTypesEqual(declaredType, VOID_TYPE)) {
+        throw new CraftError(
+          'TypeChecker',
+          `La variable '${stmt.variable}' no puede ser de tipo 'void'`,
+          stmt.line,
+          stmt.column
+        );
+      }
+      if (!isAssignable(declaredType, elementType)) {
+        throw new CraftError(
+          'TypeChecker',
+          `Tipo incompatible en 'for ... in': los elementos son '${typeToString(elementType)}', no '${typeToString(declaredType)}'`,
+          stmt.line,
+          stmt.column
+        );
+      }
+      finalVarType = declaredType;
+    }
+
+    const previousScope = this.currentScope;
+    this.currentScope = new Scope(previousScope);
+
+    try {
+      this.currentScope.define(stmt.variable, {
+        type: finalVarType,
+        isConst: stmt.isConst,
+        line: stmt.line,
+        column: stmt.column,
+      });
+
+      this.loopDepth++;
+      try {
+        this.checkBlock(stmt.body);
+      } finally {
+        this.loopDepth--;
+      }
+    } finally {
+      this.currentScope = previousScope;
     }
   }
 

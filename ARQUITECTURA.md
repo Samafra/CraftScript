@@ -65,12 +65,12 @@ craftscript/
 - `T[]`: Arreglos homogéneos de tipo `T`.
 
 ### 4.2 Palabras Reservadas
-`let`, `const`, `fn`, `return`, `if`, `else`, `while`, `true`, `false`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`.
+`let`, `const`, `fn`, `return`, `if`, `else`, `while`, `true`, `false`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`, `for`, `in`, `break`, `continue`.
 
 ### 4.3 Gramática Formal Inicial (EBNF simplificada)
 
 ```ebnf
-Program        := Statement* EOF ;
+Program        := (ImportStmt | ExportStmt | Statement)* EOF ;
 
 ImportStmt     := "import" "{" ImportSpec ("," ImportSpec)* ","? "}" "from" STRING ";" ;
 ImportSpec     := IDENTIFIER ("as" IDENTIFIER)? ;
@@ -80,6 +80,10 @@ Statement      := VarDecl
                 | FnDecl
                 | IfStmt
                 | WhileStmt
+                | ForStmt
+                | ForInStmt
+                | BreakStmt
+                | ContinueStmt
                 | ReturnStmt
                 | PrintStmt
                 | ExprStmt
@@ -92,6 +96,10 @@ Param          := IDENTIFIER ":" Type ;
 
 IfStmt         := "if" "(" Expression ")" Block ("else" (Block | IfStmt))? ;
 WhileStmt      := "while" "(" Expression ")" Block ;
+ForStmt        := "for" "(" (VarDecl | ExprStmt | ";") Expression? ";" Expression? ")" Block ;
+ForInStmt      := "for" "(" ("let" | "const") IDENTIFIER (":" Type)? "in" Expression ")" Block ;
+BreakStmt      := "break" ";" ;
+ContinueStmt   := "continue" ";" ;
 ReturnStmt     := "return" Expression? ";" ;
 PrintStmt      := "print" "(" Expression ")" ";" ;
 ExprStmt       := Expression ";" ;
@@ -125,4 +133,5 @@ ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 - [x] Fase 4: Codegen / Emitter (Transpilación a JS + ejecución en Node/Navegador)
 - [x] Fase 5: CLI básico (`craftc run` / `craftc build` / `craftc check`)
 - [x] v0.2: Módulos (`import` / `export` con alias y validación multiarchivo)
-- [ ] Futuro (v0.2+): `struct`/`interface`, bucles `for`, métodos nativos de arrays, Source Maps, extensión para VS Code.
+- [x] v0.2: Bucles `for`, `for ... in`, `break` y `continue`
+- [ ] Futuro (v0.2+): `struct`/`interface`, métodos nativos de arrays/strings, Source Maps, tests automatizados, extensión para VS Code.

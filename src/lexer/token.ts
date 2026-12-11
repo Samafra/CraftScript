@@ -18,6 +18,10 @@ export enum TokenType {
   EXPORT = 'EXPORT',
   FROM = 'FROM',
   AS = 'AS',
+  FOR = 'FOR',
+  IN = 'IN',
+  BREAK = 'BREAK',
+  CONTINUE = 'CONTINUE',
 
   // Identificadores y Literales
   IDENTIFIER = 'IDENTIFIER',
@@ -83,4 +87,8 @@ export const KEYWORDS = new Map<string, TokenType>([
   ['export', TokenType.EXPORT],
   ['from', TokenType.FROM],
   ['as', TokenType.AS],
+  ['for', TokenType.FOR],
+  ['in', TokenType.IN],
+  ['break', TokenType.BREAK],
+  ['continue', TokenType.CONTINUE],
 ]);

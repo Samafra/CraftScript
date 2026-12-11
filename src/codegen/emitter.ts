@@ -82,6 +82,35 @@ export class Emitter {
 
       case 'ExprStmt':
         return `${this.indent()}${this.emitExpression(stmt.expression)};`;
+        
+      case 'For': {
+        let init = '';
+        if (stmt.initializer) {
+          if (stmt.initializer.kind === 'VarDecl') {
+            const kw = stmt.initializer.isConst ? 'const' : 'let';
+            init = `${kw} ${stmt.initializer.name} = ${this.emitExpression(stmt.initializer.initializer)}`;
+          } else {
+            init = this.emitExpression(stmt.initializer.expression);
+          }
+        }
+        const cond = stmt.condition ? this.emitExpression(stmt.condition) : '';
+        const inc = stmt.increment ? this.emitExpression(stmt.increment) : '';
+        const body = this.emitBlock(stmt.body);
+        return `${this.indent()}for (${init}; ${cond}; ${inc}) ${body}`;
+      }
+
+      case 'ForIn': {
+        const kw = stmt.isConst ? 'const' : 'let';
+        const iterable = this.emitExpression(stmt.iterable);
+        const body = this.emitBlock(stmt.body);
+        return `${this.indent()}for (${kw} ${stmt.variable} of ${iterable}) ${body}`;
+      }
+
+      case 'Break':
+        return `${this.indent()}break;`;
+
+      case 'Continue':
+        return `${this.indent()}continue;`;
     }
   }
 

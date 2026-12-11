@@ -13,7 +13,10 @@ export class Emitter {
     const lines: string[] = ['// Generado automáticamente por CraftScript v0.2', ''];
 
     for (const stmt of program.body) {
-      lines.push(this.emitStatement(stmt));
+      const emitted = this.emitStatement(stmt);
+      if (emitted !== '') {
+        lines.push(emitted);
+      }
     }
 
     return lines.join('\n') + '\n';
@@ -26,11 +29,15 @@ export class Emitter {
   private emitStatement(stmt: Statement): string {
     switch (stmt.kind) {
       case 'Import': {
-        const specs = stmt.specifiers
+        const runtimeSpecs = stmt.specifiers.filter((s) => !s.isTypeOnly);
+        if (runtimeSpecs.length === 0) {
+          return '';
+        }
+
+        const specs = runtimeSpecs
           .map((s) => (s.imported === s.local ? s.imported : `${s.imported} as ${s.local}`))
           .join(', ');
 
-        // Reescribir extensión .csc -> .js para que funcione en Node y navegador
         let jsSource = stmt.source;
         if (jsSource.endsWith('.csc')) {
           jsSource = jsSource.slice(0, -4) + '.js';
@@ -41,7 +48,13 @@ export class Emitter {
         return `${this.indent()}import { ${specs} } from ${JSON.stringify(jsSource)};`;
       }
 
+      case 'StructDecl':
+        return '';
+
       case 'Export': {
+        if (stmt.declaration.kind === 'StructDecl') {
+          return '';
+        }
         const emittedDecl = this.emitStatement(stmt.declaration).trimStart();
         return `${this.indent()}export ${emittedDecl}`;
       }
@@ -70,19 +83,6 @@ export class Emitter {
         return `${this.indent()}while (${cond}) ${body}`;
       }
 
-      case 'Return': {
-        if (!stmt.value) {
-          return `${this.indent()}return;`;
-        }
-        return `${this.indent()}return ${this.emitExpression(stmt.value)};`;
-      }
-
-      case 'Print':
-        return `${this.indent()}console.log(${this.emitExpression(stmt.expression)});`;
-
-      case 'ExprStmt':
-        return `${this.indent()}${this.emitExpression(stmt.expression)};`;
-        
       case 'For': {
         let init = '';
         if (stmt.initializer) {
@@ -111,6 +111,22 @@ export class Emitter {
 
       case 'Continue':
         return `${this.indent()}continue;`;
+
+      case 'Return': {
+        if (!stmt.value) {
+          return `${this.indent()}return;`;
+        }
+        return `${this.indent()}return ${this.emitExpression(stmt.value)};`;
+      }
+
+      case 'Print':
+        return `${this.indent()}console.log(${this.emitExpression(stmt.expression)});`;
+
+      case 'ExprStmt':
+        if (stmt.expression.kind === 'StructLiteral') {
+          return `${this.indent()}(${this.emitExpression(stmt.expression)});`;
+        }
+        return `${this.indent()}${this.emitExpression(stmt.expression)};`;
     }
   }
 
@@ -135,7 +151,9 @@ export class Emitter {
     }
 
     this.indentLevel++;
-    const bodyLines = block.statements.map((s) => this.emitStatement(s));
+    const bodyLines = block.statements
+      .map((s) => this.emitStatement(s))
+      .filter((line) => line !== '');
     this.indentLevel--;
 
     return `{\n${bodyLines.join('\n')}\n${this.indent()}}`;
@@ -155,6 +173,13 @@ export class Emitter {
       case 'Grouping':
         return `(${this.emitExpression(expr.expression)})`;
 
+      case 'StructLiteral': {
+        const fields = expr.fields
+          .map((f) => `${f.name}: ${this.emitExpression(f.value)}`)
+          .join(', ');
+        return `{ ${fields} }`;
+      }
+
       case 'ArrayLiteral': {
         const elems = expr.elements.map((e) => this.emitExpression(e)).join(', ');
         return `[${elems}]`;
@@ -162,6 +187,14 @@ export class Emitter {
 
       case 'Index':
         return `${this.emitExpression(expr.object)}[${this.emitExpression(expr.index)}]`;
+
+      case 'Member': {
+        const obj = this.emitExpression(expr.object);
+        if (expr.object.kind === 'Literal' && expr.object.valueType === 'number') {
+          return `(${obj}).${expr.property}`;
+        }
+        return `${obj}.${expr.property}`;
+      }
 
       case 'Assign':
         return `${this.emitExpression(expr.target)} = ${this.emitExpression(expr.value)}`;
@@ -183,14 +216,6 @@ export class Emitter {
       case 'Call': {
         const args = expr.args.map((a) => this.emitExpression(a)).join(', ');
         return `${this.emitExpression(expr.callee)}(${args})`;
-      }
-
-      case 'Member': {
-        const obj = this.emitExpression(expr.object);
-        if (expr.object.kind === 'Literal' && expr.object.valueType === 'number') {
-          return `(${obj}).${expr.property}`;
-        }
-        return `${obj}.${expr.property}`;
       }
     }
   }

@@ -65,16 +65,16 @@ craftscript/
 - `T[]`: Arreglos homogéneos de tipo `T`.
 
 ### 4.2 Palabras Reservadas
-`let`, `const`, `fn`, `return`, `if`, `else`, `while`, `true`, `false`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`, `for`, `in`, `break`, `continue`.
+`let`, `const`, `fn`, `return`, `if`, `else`, `while`, `true`, `false`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`, `for`, `in`, `break`, `continue`, `struct`.
 
 ### 4.3 Gramática Formal Inicial (EBNF simplificada)
 
 ```ebnf
-Program        := (ImportStmt | ExportStmt | Statement)* EOF ;
+Program        := (ImportStmt | ExportStmt | StructDecl | Statement)* EOF ;
 
 ImportStmt     := "import" "{" ImportSpec ("," ImportSpec)* ","? "}" "from" STRING ";" ;
 ImportSpec     := IDENTIFIER ("as" IDENTIFIER)? ;
-ExportStmt     := "export" (VarDecl | FnDecl) ;
+ExportStmt     := "export" (VarDecl | FnDecl | StructDecl) ;
 
 Statement      := VarDecl
                 | FnDecl
@@ -104,11 +104,12 @@ ReturnStmt     := "return" Expression? ";" ;
 PrintStmt      := "print" "(" Expression ")" ";" ;
 ExprStmt       := Expression ";" ;
 Block          := "{" Statement* "}" ;
+StructDecl     := "struct" IDENTIFIER "{" (IDENTIFIER ":" Type ";")* "}" ;
 
-Type           := ("number" | "string" | "boolean" | "void") ("[" "]")* ;
+Type           := ("number" | "string" | "boolean" | "void" | IDENTIFIER) ("[" "]")* ;
 
 Expression     := Assignment ;
-Assignment     := (IDENTIFIER | Call "[" Expression "]") "=" Assignment | LogicOr ;
+Assignment     := (IDENTIFIER | Call "[" Expression "]" | Call "." IDENTIFIER) "=" Assignment | LogicOr ;
 LogicOr        := LogicAnd ("||" LogicAnd)* ;
 LogicAnd       := Equality ("&&" Equality)* ;
 Equality       := Comparison (("==" | "!=") Comparison)* ;
@@ -117,8 +118,9 @@ Term           := Factor (("+" | "-") Factor)* ;
 Factor         := Unary (("*" | "/") Unary)* ;
 Unary          := ("!" | "-") Unary | Call ;
 Call           := Primary ("(" ArgList? ")" | "[" Expression "]" | "." IDENTIFIER)* ;
-Primary        := NUMBER | STRING | "true" | "false" | IDENTIFIER | ArrayLiteral | "(" Expression ")" ;
+Primary        := NUMBER | STRING | "true" | "false" | IDENTIFIER | StructLiteral | ArrayLiteral | "(" Expression ")" ;
 ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
+StructLiteral  := IDENTIFIER "{" (IDENTIFIER ":" Expression ("," IDENTIFIER ":" Expression)* ","?)? "}" ;
 ```
 ### 4.4 Propiedades y Métodos Nativos
 - **Arreglos (`T[]`):**
@@ -144,4 +146,5 @@ ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 - [x] v0.2: Módulos (`import` / `export` con alias y validación multiarchivo)
 - [x] v0.2: Bucles `for`, `for ... in`, `break` y `continue`
 - [x] v0.2: Propiedades y métodos nativos (`.length`, `.push()`, `.split()`, etc.)
-- [ ] Futuro (v0.2+): `struct`/`interface`, Source Maps, tests automatizados, extensión para VS Code.
+- [x] v0.2: `struct` / objetos tipados (declaración, instanciación, mutación y exportación)
+- [ ] Futuro (v0.2+): Source Maps, tests automatizados, extensión para VS Code.

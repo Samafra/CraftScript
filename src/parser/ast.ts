@@ -4,7 +4,12 @@ export interface Position {
 }
 
 // --- Tipos ---
-export type TypeNode = PrimitiveTypeNode | ArrayTypeNode;
+export type TypeNode = PrimitiveTypeNode | ArrayTypeNode | StructTypeNode;
+
+export interface StructTypeNode extends Position {
+  kind: 'StructType';
+  name: string;
+}
 
 export interface PrimitiveTypeNode extends Position {
   kind: 'PrimitiveType';
@@ -26,6 +31,7 @@ export interface Program {
 export type Statement =
   | ImportStmt
   | ExportStmt
+  | StructDeclStmt
   | VarDeclStmt
   | FnDeclStmt
   | BlockStmt
@@ -67,6 +73,7 @@ export type Statement =
   export interface ImportSpecifier extends Position {
   imported: string;
   local: string;
+  isTypeOnly?: boolean;
 }
 
 export interface ImportStmt extends Position {
@@ -77,7 +84,18 @@ export interface ImportStmt extends Position {
 
 export interface ExportStmt extends Position {
   kind: 'Export';
-  declaration: VarDeclStmt | FnDeclStmt;
+  declaration: VarDeclStmt | FnDeclStmt | StructDeclStmt;
+}
+
+export interface StructField extends Position {
+  name: string;
+  typeAnnotation: TypeNode;
+}
+
+export interface StructDeclStmt extends Position {
+  kind: 'StructDecl';
+  name: string;
+  fields: StructField[];
 }
 
 export interface VarDeclStmt extends Position {
@@ -142,6 +160,7 @@ export type Expression =
   | CallExpr
   | IndexExpr
   | MemberExpr
+  | StructLiteralExpr
   | ArrayLiteralExpr
   | GroupingExpr
   | IdentifierExpr
@@ -149,8 +168,19 @@ export type Expression =
 
 export interface AssignExpr extends Position {
   kind: 'Assign';
-  target: IdentifierExpr | IndexExpr;
+  target: IdentifierExpr | IndexExpr | MemberExpr;
   value: Expression;
+}
+
+export interface StructFieldInit extends Position {
+  name: string;
+  value: Expression;
+}
+
+export interface StructLiteralExpr extends Position {
+  kind: 'StructLiteral';
+  structName: string;
+  fields: StructFieldInit[];
 }
 
 export type BinaryOp =

@@ -19,6 +19,10 @@ import {
   Program,
   ReturnStmt,
   Statement,
+  StructDeclStmt,
+  StructField,
+  StructFieldInit,
+  StructLiteralExpr,
   TypeNode,
   UnaryOp,
   VarDeclStmt,
@@ -53,6 +57,13 @@ export class Parser {
         throw new CraftError('Parser', "'export' solo puede usarse en el nivel superior del archivo", t.line, t.column);
       }
       return this.exportStatement();
+    }
+    if (this.match(TokenType.STRUCT)) {
+      if (!isTopLevel) {
+        const t = this.previous();
+        throw new CraftError('Parser', "'struct' solo puede declararse en el nivel superior del archivo", t.line, t.column);
+      }
+      return this.structDeclaration();
     }
     if (this.match(TokenType.LET, TokenType.CONST)) {
       return this.varDeclaration(this.previous().type === TokenType.CONST);
@@ -94,7 +105,7 @@ export class Parser {
     const specifiers: ImportSpecifier[] = [];
     if (!this.check(TokenType.RBRACE)) {
       do {
-        if (this.check(TokenType.RBRACE)) break; // Permite coma final opcional
+        if (this.check(TokenType.RBRACE)) break;
         const importedToken = this.consume(TokenType.IDENTIFIER, 'Se esperaba un nombre a importar');
         let localName = importedToken.lexeme;
 
@@ -153,13 +164,53 @@ export class Parser {
       };
     }
 
+    if (this.match(TokenType.STRUCT)) {
+      const decl = this.structDeclaration();
+      return {
+        kind: 'Export',
+        declaration: decl,
+        line: exportToken.line,
+        column: exportToken.column,
+      };
+    }
+
     const unexpected = this.peek();
     throw new CraftError(
       'Parser',
-      "Solo se pueden exportar declaraciones 'let', 'const' o 'fn'",
+      "Solo se pueden exportar declaraciones 'let', 'const', 'fn' o 'struct'",
       unexpected.line,
       unexpected.column
     );
+  }
+
+  private structDeclaration(): StructDeclStmt {
+    const structToken = this.previous();
+    const nameToken = this.consume(TokenType.IDENTIFIER, "Se esperaba un nombre para el 'struct'");
+    this.consume(TokenType.LBRACE, "Se esperaba '{' después del nombre del 'struct'");
+
+    const fields: StructField[] = [];
+    while (!this.check(TokenType.RBRACE) && !this.isAtEnd()) {
+      const fieldName = this.consume(TokenType.IDENTIFIER, 'Se esperaba un nombre de campo');
+      this.consume(TokenType.COLON, "Se esperaba ':' después del nombre del campo");
+      const typeAnnotation = this.parseType();
+      this.consume(TokenType.SEMICOLON, "Se esperaba ';' después del tipo del campo");
+      fields.push({
+        name: fieldName.lexeme,
+        typeAnnotation,
+        line: fieldName.line,
+        column: fieldName.column,
+      });
+    }
+
+    this.consume(TokenType.RBRACE, "Se esperaba '}' al final del 'struct'");
+
+    return {
+      kind: 'StructDecl',
+      name: nameToken.lexeme,
+      fields,
+      line: structToken.line,
+      column: structToken.column,
+    };
   }
 
   private varDeclaration(isConst: boolean): VarDeclStmt {
@@ -284,7 +335,6 @@ export class Parser {
         typeAnnotation = this.parseType();
       }
 
-      // Si aparece 'in', es un bucle for (const item in lista)
       if (this.match(TokenType.IN)) {
         const iterable = this.expression();
         this.consume(TokenType.RPAREN, "Se esperaba ')' después de la expresión en 'for ... in'");
@@ -301,7 +351,6 @@ export class Parser {
         };
       }
 
-      // Si no hay 'in', es un for clásico: for (let i = 0; ...)
       this.consume(TokenType.ASSIGN, "Se esperaba '=' o 'in' en la cabecera del 'for'");
       const initExpr = this.expression();
       this.consume(TokenType.SEMICOLON, "Se esperaba ';' después de la inicialización del 'for'");
@@ -362,7 +411,7 @@ export class Parser {
     this.consume(TokenType.SEMICOLON, "Se esperaba ';' después de 'continue'");
     return { kind: 'Continue', line: token.line, column: token.column };
   }
-  
+
   private returnStatement(): ReturnStmt {
     const returnToken = this.previous();
     let value: Expression | undefined;
@@ -436,10 +485,12 @@ export class Parser {
       baseType = { kind: 'PrimitiveType', name: 'boolean', line: token.line, column: token.column };
     } else if (this.match(TokenType.VOID)) {
       baseType = { kind: 'PrimitiveType', name: 'void', line: token.line, column: token.column };
+    } else if (this.match(TokenType.IDENTIFIER)) {
+      baseType = { kind: 'StructType', name: token.lexeme, line: token.line, column: token.column };
     } else {
       throw new CraftError(
         'Parser',
-        `Se esperaba un tipo válido ('number', 'string', 'boolean', 'void'), se encontró '${token.lexeme}'`,
+        `Se esperaba un tipo válido ('number', 'string', 'boolean', 'void' o nombre de struct), se encontró '${token.lexeme}'`,
         token.line,
         token.column
       );
@@ -471,7 +522,7 @@ export class Parser {
       const equalsToken = this.previous();
       const value = this.assignment();
 
-      if (expr.kind === 'Identifier' || expr.kind === 'Index') {
+      if (expr.kind === 'Identifier' || expr.kind === 'Index' || expr.kind === 'Member') {
         return {
           kind: 'Assign',
           target: expr,
@@ -689,6 +740,9 @@ export class Parser {
 
     if (this.match(TokenType.IDENTIFIER)) {
       const t = this.previous();
+      if (this.match(TokenType.LBRACE)) {
+        return this.structLiteral(t);
+      }
       return {
         kind: 'Identifier',
         name: t.lexeme,
@@ -733,6 +787,34 @@ export class Parser {
       unexpected.line,
       unexpected.column
     );
+  }
+
+  private structLiteral(nameToken: Token): StructLiteralExpr {
+    const fields: StructFieldInit[] = [];
+    if (!this.check(TokenType.RBRACE)) {
+      do {
+        if (this.check(TokenType.RBRACE)) break;
+        const fieldName = this.consume(TokenType.IDENTIFIER, 'Se esperaba el nombre del campo');
+        this.consume(TokenType.COLON, "Se esperaba ':' después del nombre del campo");
+        const value = this.expression();
+        fields.push({
+          name: fieldName.lexeme,
+          value,
+          line: fieldName.line,
+          column: fieldName.column,
+        });
+      } while (this.match(TokenType.COMMA));
+    }
+
+    this.consume(TokenType.RBRACE, "Se esperaba '}' al final de la instancia del 'struct'");
+
+    return {
+      kind: 'StructLiteral',
+      structName: nameToken.lexeme,
+      fields,
+      line: nameToken.line,
+      column: nameToken.column,
+    };
   }
 
   // --- Utilidades del Parser ---

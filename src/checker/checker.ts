@@ -8,6 +8,8 @@ import {
   MemberExpr,
   Program,
   Statement,
+  StructDeclStmt,
+  TypeNode,
 } from '../parser/ast.js';
 import { CraftError } from '../utils/errors.js';
 import {
@@ -17,7 +19,6 @@ import {
   EMPTY_ARRAY_TYPE,
   isAssignable,
   NUMBER_TYPE,
-  resolveTypeNode,
   STRING_TYPE,
   typeToString,
   VOID_TYPE,
@@ -26,6 +27,7 @@ import {
 export interface ExportedSymbol {
   type: CraftType;
   isConst: boolean;
+  isType: boolean;
 }
 
 export type ImportResolver = (
@@ -37,6 +39,7 @@ export type ImportResolver = (
 interface SymbolInfo {
   type: CraftType;
   isConst: boolean;
+  isType: boolean;
   line: number;
   column: number;
 }
@@ -81,11 +84,50 @@ export class TypeChecker {
     return this.exports;
   }
 
+  private resolveType(node: TypeNode): CraftType {
+    switch (node.kind) {
+      case 'PrimitiveType':
+        return { kind: 'primitive', name: node.name };
+      case 'ArrayType':
+        return { kind: 'array', elementType: this.resolveType(node.elementType) };
+      case 'StructType': {
+        const symbol = this.currentScope.lookup(node.name, node.line, node.column);
+        if (!symbol.isType || symbol.type.kind !== 'struct') {
+          throw new CraftError(
+            'TypeChecker',
+            `'${node.name}' es un valor, no un tipo 'struct'`,
+            node.line,
+            node.column
+          );
+        }
+        return symbol.type;
+      }
+    }
+  }
+
   private checkStatements(statements: Statement[], isTopLevel = false): void {
     if (isTopLevel) {
       for (const stmt of statements) {
         if (stmt.kind === 'Import') {
           this.checkImport(stmt);
+        }
+      }
+
+      // Pre-registro de nombres de structs (permite orden libre y auto-referencias)
+      for (const stmt of statements) {
+        if (stmt.kind === 'StructDecl') {
+          this.registerStructShell(stmt);
+        } else if (stmt.kind === 'Export' && stmt.declaration.kind === 'StructDecl') {
+          this.registerStructShell(stmt.declaration);
+        }
+      }
+
+      // Resolución de campos de cada struct
+      for (const stmt of statements) {
+        if (stmt.kind === 'StructDecl') {
+          this.resolveStructFields(stmt);
+        } else if (stmt.kind === 'Export' && stmt.declaration.kind === 'StructDecl') {
+          this.resolveStructFields(stmt.declaration);
         }
       }
     }
@@ -102,6 +144,48 @@ export class TypeChecker {
       if (stmt.kind !== 'Import') {
         this.checkStatement(stmt);
       }
+    }
+  }
+
+  private registerStructShell(stmt: StructDeclStmt): void {
+    this.currentScope.define(stmt.name, {
+      type: {
+        kind: 'struct',
+        name: stmt.name,
+        fields: new Map<string, CraftType>(),
+      },
+      isConst: true,
+      isType: true,
+      line: stmt.line,
+      column: stmt.column,
+    });
+  }
+
+  private resolveStructFields(stmt: StructDeclStmt): void {
+    const symbol = this.currentScope.lookup(stmt.name, stmt.line, stmt.column);
+    if (symbol.type.kind !== 'struct') return;
+
+    for (const field of stmt.fields) {
+      if (symbol.type.fields.has(field.name)) {
+        throw new CraftError(
+          'TypeChecker',
+          `Campo duplicado '${field.name}' en el struct '${stmt.name}'`,
+          field.line,
+          field.column
+        );
+      }
+
+      const fieldType = this.resolveType(field.typeAnnotation);
+      if (areTypesEqual(fieldType, VOID_TYPE)) {
+        throw new CraftError(
+          'TypeChecker',
+          `El campo '${field.name}' del struct '${stmt.name}' no puede ser de tipo 'void'`,
+          field.line,
+          field.column
+        );
+      }
+
+      symbol.type.fields.set(field.name, fieldType);
     }
   }
 
@@ -128,9 +212,14 @@ export class TypeChecker {
         );
       }
 
+      if (exported.isType) {
+        spec.isTypeOnly = true;
+      }
+
       this.currentScope.define(spec.local, {
         type: exported.type,
         isConst: true,
+        isType: exported.isType,
         line: spec.line,
         column: spec.column,
       });
@@ -152,7 +241,7 @@ export class TypeChecker {
       }
       seenParams.add(param.name);
 
-      const paramType = resolveTypeNode(param.typeAnnotation);
+      const paramType = this.resolveType(param.typeAnnotation);
       if (areTypesEqual(paramType, VOID_TYPE)) {
         throw new CraftError(
           'TypeChecker',
@@ -164,7 +253,7 @@ export class TypeChecker {
       paramTypes.push(paramType);
     }
 
-    const returnType = stmt.returnType ? resolveTypeNode(stmt.returnType) : VOID_TYPE;
+    const returnType = stmt.returnType ? this.resolveType(stmt.returnType) : VOID_TYPE;
 
     this.currentScope.define(stmt.name, {
       type: {
@@ -173,6 +262,7 @@ export class TypeChecker {
         returnType,
       },
       isConst: true,
+      isType: false,
       line: stmt.line,
       column: stmt.column,
     });
@@ -181,6 +271,7 @@ export class TypeChecker {
   private checkStatement(stmt: Statement): void {
     switch (stmt.kind) {
       case 'Import':
+      case 'StructDecl':
         break;
 
       case 'Export': {
@@ -194,6 +285,7 @@ export class TypeChecker {
         this.exports.set(exportedName, {
           type: symbol.type,
           isConst: symbol.isConst,
+          isType: symbol.isType,
         });
         break;
       }
@@ -213,7 +305,7 @@ export class TypeChecker {
         let finalType: CraftType;
 
         if (stmt.typeAnnotation) {
-          const declaredType = resolveTypeNode(stmt.typeAnnotation);
+          const declaredType = this.resolveType(stmt.typeAnnotation);
           if (areTypesEqual(declaredType, VOID_TYPE)) {
             throw new CraftError(
               'TypeChecker',
@@ -247,6 +339,7 @@ export class TypeChecker {
         this.currentScope.define(stmt.name, {
           type: finalType,
           isConst: stmt.isConst,
+          isType: false,
           line: stmt.line,
           column: stmt.column,
         });
@@ -271,6 +364,7 @@ export class TypeChecker {
           this.currentScope.define(param.name, {
             type: paramType,
             isConst: false,
+            isType: false,
             line: param.line,
             column: param.column,
           });
@@ -463,7 +557,7 @@ export class TypeChecker {
           stmt.iterable.column
         );
       }
-      elementType = resolveTypeNode(stmt.typeAnnotation);
+      elementType = this.resolveType(stmt.typeAnnotation);
     } else {
       throw new CraftError(
         'TypeChecker',
@@ -475,7 +569,7 @@ export class TypeChecker {
 
     let finalVarType = elementType;
     if (stmt.typeAnnotation) {
-      const declaredType = resolveTypeNode(stmt.typeAnnotation);
+      const declaredType = this.resolveType(stmt.typeAnnotation);
       if (areTypesEqual(declaredType, VOID_TYPE)) {
         throw new CraftError(
           'TypeChecker',
@@ -502,6 +596,7 @@ export class TypeChecker {
       this.currentScope.define(stmt.variable, {
         type: finalVarType,
         isConst: stmt.isConst,
+        isType: false,
         line: stmt.line,
         column: stmt.column,
       });
@@ -555,11 +650,82 @@ export class TypeChecker {
         if (expr.valueType === 'string') return STRING_TYPE;
         return BOOLEAN_TYPE;
 
-      case 'Identifier':
-        return this.currentScope.lookup(expr.name, expr.line, expr.column).type;
+      case 'Identifier': {
+        const symbol = this.currentScope.lookup(expr.name, expr.line, expr.column);
+        if (symbol.isType) {
+          throw new CraftError(
+            'TypeChecker',
+            `El struct '${expr.name}' es un tipo y no puede usarse como valor`,
+            expr.line,
+            expr.column
+          );
+        }
+        return symbol.type;
+      }
 
       case 'Grouping':
         return this.checkExpression(expr.expression);
+
+      case 'StructLiteral': {
+        const symbol = this.currentScope.lookup(expr.structName, expr.line, expr.column);
+        if (!symbol.isType || symbol.type.kind !== 'struct') {
+          throw new CraftError(
+            'TypeChecker',
+            `'${expr.structName}' no es un 'struct'`,
+            expr.line,
+            expr.column
+          );
+        }
+
+        const structType = symbol.type;
+        const providedFields = new Set<string>();
+
+        for (const fieldInit of expr.fields) {
+          if (providedFields.has(fieldInit.name)) {
+            throw new CraftError(
+              'TypeChecker',
+              `Campo duplicado '${fieldInit.name}' al instanciar '${expr.structName}'`,
+              fieldInit.line,
+              fieldInit.column
+            );
+          }
+
+          const expectedType = structType.fields.get(fieldInit.name);
+          if (!expectedType) {
+            throw new CraftError(
+              'TypeChecker',
+              `El struct '${expr.structName}' no tiene el campo '${fieldInit.name}'`,
+              fieldInit.line,
+              fieldInit.column
+            );
+          }
+
+          const actualType = this.checkExpression(fieldInit.value);
+          if (!isAssignable(expectedType, actualType)) {
+            throw new CraftError(
+              'TypeChecker',
+              `Campo '${fieldInit.name}' incompatible: se esperaba '${typeToString(expectedType)}', se recibió '${typeToString(actualType)}'`,
+              fieldInit.value.line,
+              fieldInit.value.column
+            );
+          }
+
+          providedFields.add(fieldInit.name);
+        }
+
+        for (const requiredField of structType.fields.keys()) {
+          if (!providedFields.has(requiredField)) {
+            throw new CraftError(
+              'TypeChecker',
+              `Falta el campo obligatorio '${requiredField}' al instanciar '${expr.structName}'`,
+              expr.line,
+              expr.column
+            );
+          }
+        }
+
+        return structType;
+      }
 
       case 'ArrayLiteral': {
         if (expr.elements.length === 0) {
@@ -629,6 +795,15 @@ export class TypeChecker {
             expr.target.column
           );
 
+          if (symbol.isType) {
+            throw new CraftError(
+              'TypeChecker',
+              `No se puede asignar un valor al tipo '${expr.target.name}'`,
+              expr.line,
+              expr.column
+            );
+          }
+
           if (symbol.isConst) {
             throw new CraftError(
               'TypeChecker',
@@ -647,18 +822,51 @@ export class TypeChecker {
             );
           }
           return symbol.type;
-        } else {
-          const elemType = this.checkExpression(expr.target);
-          if (!isAssignable(elemType, valueType)) {
+        }
+
+        if (expr.target.kind === 'Member') {
+          const objType = this.checkExpression(expr.target.object);
+          if (objType.kind !== 'struct') {
             throw new CraftError(
               'TypeChecker',
-              `No se puede asignar tipo '${typeToString(valueType)}' a un elemento de tipo '${typeToString(elemType)}'`,
+              `La propiedad '${expr.target.property}' de '${typeToString(objType)}' es de solo lectura`,
+              expr.target.line,
+              expr.target.column
+            );
+          }
+
+          const fieldType = objType.fields.get(expr.target.property);
+          if (!fieldType) {
+            throw new CraftError(
+              'TypeChecker',
+              `El struct '${objType.name}' no tiene el campo '${expr.target.property}'`,
+              expr.target.line,
+              expr.target.column
+            );
+          }
+
+          if (!isAssignable(fieldType, valueType)) {
+            throw new CraftError(
+              'TypeChecker',
+              `No se puede asignar tipo '${typeToString(valueType)}' al campo '${expr.target.property}' de tipo '${typeToString(fieldType)}'`,
               expr.line,
               expr.column
             );
           }
-          return elemType;
+          return fieldType;
         }
+
+        // Asignación a posición de arreglo: arr[i] = valor
+        const elemType = this.checkExpression(expr.target);
+        if (!isAssignable(elemType, valueType)) {
+          throw new CraftError(
+            'TypeChecker',
+            `No se puede asignar tipo '${typeToString(valueType)}' a un elemento de tipo '${typeToString(elemType)}'`,
+            expr.line,
+            expr.column
+          );
+        }
+        return elemType;
       }
 
       case 'Unary': {
@@ -817,6 +1025,17 @@ export class TypeChecker {
   private checkMemberProperty(expr: MemberExpr): CraftType {
     const objType = this.checkExpression(expr.object);
 
+    if (objType.kind === 'struct') {
+      const fieldType = objType.fields.get(expr.property);
+      if (fieldType) return fieldType;
+      throw new CraftError(
+        'TypeChecker',
+        `El struct '${objType.name}' no tiene el campo '${expr.property}'`,
+        expr.line,
+        expr.column
+      );
+    }
+
     if (objType.kind === 'array' || objType.kind === 'emptyArray') {
       if (expr.property === 'length') return NUMBER_TYPE;
     }
@@ -867,7 +1086,6 @@ export class TypeChecker {
       }
     };
 
-    // --- Métodos de Arreglos (T[]) ---
     if (objType.kind === 'array') {
       const elemType = objType.elementType;
 
@@ -908,7 +1126,6 @@ export class TypeChecker {
       );
     }
 
-    // --- Métodos de Cadenas (string) ---
     if (areTypesEqual(objType, STRING_TYPE)) {
       switch (method) {
         case 'toUpperCase':
@@ -944,7 +1161,6 @@ export class TypeChecker {
       }
     }
 
-    // --- Métodos comunes en number / boolean ---
     if (areTypesEqual(objType, NUMBER_TYPE) || areTypesEqual(objType, BOOLEAN_TYPE)) {
       if (method === 'toString') {
         assertArgCount(0);

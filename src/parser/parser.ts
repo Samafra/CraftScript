@@ -1,0 +1,563 @@
+import { Token, TokenType } from '../lexer/token.js';
+import { CraftError } from '../utils/errors.js';
+import {
+  BinaryOp,
+  BlockStmt,
+  Expression,
+  FnDeclStmt,
+  IfStmt,
+  Param,
+  PrintStmt,
+  Program,
+  ReturnStmt,
+  Statement,
+  TypeNode,
+  UnaryOp,
+  VarDeclStmt,
+  WhileStmt,
+} from './ast.js';
+
+export class Parser {
+  private current = 0;
+
+  constructor(private readonly tokens: Token[]) {}
+
+  public parse(): Program {
+    const body: Statement[] = [];
+    while (!this.isAtEnd()) {
+      body.push(this.statement());
+    }
+    return { kind: 'Program', body };
+  }
+
+  // --- Sentencias ---
+  private statement(): Statement {
+    if (this.match(TokenType.LET, TokenType.CONST)) {
+      return this.varDeclaration(this.previous().type === TokenType.CONST);
+    }
+    if (this.match(TokenType.FN)) {
+      return this.fnDeclaration();
+    }
+    if (this.match(TokenType.IF)) {
+      return this.ifStatement();
+    }
+    if (this.match(TokenType.WHILE)) {
+      return this.whileStatement();
+    }
+    if (this.match(TokenType.RETURN)) {
+      return this.returnStatement();
+    }
+    if (this.match(TokenType.PRINT)) {
+      return this.printStatement();
+    }
+    if (this.check(TokenType.LBRACE)) {
+      return this.blockStatement();
+    }
+    return this.expressionStatement();
+  }
+
+  private varDeclaration(isConst: boolean): VarDeclStmt {
+    const keywordToken = this.previous();
+    const nameToken = this.consume(TokenType.IDENTIFIER, 'Se esperaba un nombre de variable');
+
+    let typeAnnotation: TypeNode | undefined;
+    if (this.match(TokenType.COLON)) {
+      typeAnnotation = this.parseType();
+    }
+
+    this.consume(TokenType.ASSIGN, "Se esperaba '=' en la declaración de variable");
+    const initializer = this.expression();
+    this.consume(TokenType.SEMICOLON, "Se esperaba ';' después de la declaración");
+
+    return {
+      kind: 'VarDecl',
+      isConst,
+      name: nameToken.lexeme,
+      typeAnnotation,
+      initializer,
+      line: keywordToken.line,
+      column: keywordToken.column,
+    };
+  }
+
+  private fnDeclaration(): FnDeclStmt {
+    const fnToken = this.previous();
+    const nameToken = this.consume(TokenType.IDENTIFIER, 'Se esperaba el nombre de la función');
+
+    this.consume(TokenType.LPAREN, "Se esperaba '(' después del nombre de la función");
+    const params: Param[] = [];
+    if (!this.check(TokenType.RPAREN)) {
+      do {
+        const paramName = this.consume(TokenType.IDENTIFIER, 'Se esperaba nombre de parámetro');
+        this.consume(TokenType.COLON, "Se esperaba ':' después del nombre del parámetro");
+        const paramType = this.parseType();
+        params.push({
+          name: paramName.lexeme,
+          typeAnnotation: paramType,
+          line: paramName.line,
+          column: paramName.column,
+        });
+      } while (this.match(TokenType.COMMA));
+    }
+    this.consume(TokenType.RPAREN, "Se esperaba ')' después de los parámetros");
+
+    let returnType: TypeNode | undefined;
+    if (this.match(TokenType.COLON)) {
+      returnType = this.parseType();
+    }
+
+    const body = this.blockStatement();
+
+    return {
+      kind: 'FnDecl',
+      name: nameToken.lexeme,
+      params,
+      returnType,
+      body,
+      line: fnToken.line,
+      column: fnToken.column,
+    };
+  }
+
+  private ifStatement(): IfStmt {
+    const ifToken = this.previous();
+    this.consume(TokenType.LPAREN, "Se esperaba '(' después de 'if'");
+    const condition = this.expression();
+    this.consume(TokenType.RPAREN, "Se esperaba ')' después de la condición del 'if'");
+
+    const thenBranch = this.blockStatement();
+    let elseBranch: BlockStmt | IfStmt | undefined;
+
+    if (this.match(TokenType.ELSE)) {
+      if (this.match(TokenType.IF)) {
+        elseBranch = this.ifStatement();
+      } else {
+        elseBranch = this.blockStatement();
+      }
+    }
+
+    return {
+      kind: 'If',
+      condition,
+      thenBranch,
+      elseBranch,
+      line: ifToken.line,
+      column: ifToken.column,
+    };
+  }
+
+  private whileStatement(): WhileStmt {
+    const whileToken = this.previous();
+    this.consume(TokenType.LPAREN, "Se esperaba '(' después de 'while'");
+    const condition = this.expression();
+    this.consume(TokenType.RPAREN, "Se esperaba ')' después de la condición del 'while'");
+    const body = this.blockStatement();
+
+    return {
+      kind: 'While',
+      condition,
+      body,
+      line: whileToken.line,
+      column: whileToken.column,
+    };
+  }
+
+  private returnStatement(): ReturnStmt {
+    const returnToken = this.previous();
+    let value: Expression | undefined;
+    if (!this.check(TokenType.SEMICOLON)) {
+      value = this.expression();
+    }
+    this.consume(TokenType.SEMICOLON, "Se esperaba ';' después de 'return'");
+
+    return {
+      kind: 'Return',
+      value,
+      line: returnToken.line,
+      column: returnToken.column,
+    };
+  }
+
+  private printStatement(): PrintStmt {
+    const printToken = this.previous();
+    this.consume(TokenType.LPAREN, "Se esperaba '(' después de 'print'");
+    const expression = this.expression();
+    this.consume(TokenType.RPAREN, "Se esperaba ')' después del argumento de 'print'");
+    this.consume(TokenType.SEMICOLON, "Se esperaba ';' después de 'print(...)'");
+
+    return {
+      kind: 'Print',
+      expression,
+      line: printToken.line,
+      column: printToken.column,
+    };
+  }
+
+  private blockStatement(): BlockStmt {
+    const openBrace = this.consume(TokenType.LBRACE, "Se esperaba '{' al inicio del bloque");
+    const statements: Statement[] = [];
+
+    while (!this.check(TokenType.RBRACE) && !this.isAtEnd()) {
+      statements.push(this.statement());
+    }
+
+    this.consume(TokenType.RBRACE, "Se esperaba '}' al final del bloque");
+
+    return {
+      kind: 'Block',
+      statements,
+      line: openBrace.line,
+      column: openBrace.column,
+    };
+  }
+
+  private expressionStatement(): Statement {
+    const expr = this.expression();
+    this.consume(TokenType.SEMICOLON, "Se esperaba ';' después de la expresión");
+    return {
+      kind: 'ExprStmt',
+      expression: expr,
+      line: expr.line,
+      column: expr.column,
+    };
+  }
+
+  // --- Tipos ---
+  private parseType(): TypeNode {
+    const token = this.peek();
+    let baseType: TypeNode;
+
+    if (this.match(TokenType.NUMBER_TYPE)) {
+      baseType = { kind: 'PrimitiveType', name: 'number', line: token.line, column: token.column };
+    } else if (this.match(TokenType.STRING_TYPE)) {
+      baseType = { kind: 'PrimitiveType', name: 'string', line: token.line, column: token.column };
+    } else if (this.match(TokenType.BOOLEAN_TYPE)) {
+      baseType = { kind: 'PrimitiveType', name: 'boolean', line: token.line, column: token.column };
+    } else if (this.match(TokenType.VOID)) {
+      baseType = { kind: 'PrimitiveType', name: 'void', line: token.line, column: token.column };
+    } else {
+      throw new CraftError(
+        'Parser',
+        `Se esperaba un tipo válido ('number', 'string', 'boolean', 'void'), se encontró '${token.lexeme}'`,
+        token.line,
+        token.column
+      );
+    }
+
+    while (this.match(TokenType.LBRACKET)) {
+      const bracket = this.previous();
+      this.consume(TokenType.RBRACKET, "Se esperaba ']' en la declaración de tipo arreglo");
+      baseType = {
+        kind: 'ArrayType',
+        elementType: baseType,
+        line: bracket.line,
+        column: bracket.column,
+      };
+    }
+
+    return baseType;
+  }
+
+  // --- Expresiones (por precedencia) ---
+  private expression(): Expression {
+    return this.assignment();
+  }
+
+  private assignment(): Expression {
+    const expr = this.logicOr();
+
+    if (this.match(TokenType.ASSIGN)) {
+      const equalsToken = this.previous();
+      const value = this.assignment();
+
+      if (expr.kind === 'Identifier' || expr.kind === 'Index') {
+        return {
+          kind: 'Assign',
+          target: expr,
+          value,
+          line: equalsToken.line,
+          column: equalsToken.column,
+        };
+      }
+
+      throw new CraftError('Parser', 'Objetivo de asignación inválido', equalsToken.line, equalsToken.column);
+    }
+
+    return expr;
+  }
+
+  private logicOr(): Expression {
+    let expr = this.logicAnd();
+    while (this.match(TokenType.OR)) {
+      const opToken = this.previous();
+      const right = this.logicAnd();
+      expr = {
+        kind: 'Binary',
+        operator: '||',
+        left: expr,
+        right,
+        line: opToken.line,
+        column: opToken.column,
+      };
+    }
+    return expr;
+  }
+
+  private logicAnd(): Expression {
+    let expr = this.equality();
+    while (this.match(TokenType.AND)) {
+      const opToken = this.previous();
+      const right = this.equality();
+      expr = {
+        kind: 'Binary',
+        operator: '&&',
+        left: expr,
+        right,
+        line: opToken.line,
+        column: opToken.column,
+      };
+    }
+    return expr;
+  }
+
+  private equality(): Expression {
+    let expr = this.comparison();
+    while (this.match(TokenType.EQ, TokenType.NEQ)) {
+      const opToken = this.previous();
+      const right = this.comparison();
+      expr = {
+        kind: 'Binary',
+        operator: opToken.lexeme as BinaryOp,
+        left: expr,
+        right,
+        line: opToken.line,
+        column: opToken.column,
+      };
+    }
+    return expr;
+  }
+
+  private comparison(): Expression {
+    let expr = this.term();
+    while (this.match(TokenType.LT, TokenType.LTE, TokenType.GT, TokenType.GTE)) {
+      const opToken = this.previous();
+      const right = this.term();
+      expr = {
+        kind: 'Binary',
+        operator: opToken.lexeme as BinaryOp,
+        left: expr,
+        right,
+        line: opToken.line,
+        column: opToken.column,
+      };
+    }
+    return expr;
+  }
+
+  private term(): Expression {
+    let expr = this.factor();
+    while (this.match(TokenType.PLUS, TokenType.MINUS)) {
+      const opToken = this.previous();
+      const right = this.factor();
+      expr = {
+        kind: 'Binary',
+        operator: opToken.lexeme as BinaryOp,
+        left: expr,
+        right,
+        line: opToken.line,
+        column: opToken.column,
+      };
+    }
+    return expr;
+  }
+
+  private factor(): Expression {
+    let expr = this.unary();
+    while (this.match(TokenType.STAR, TokenType.SLASH)) {
+      const opToken = this.previous();
+      const right = this.unary();
+      expr = {
+        kind: 'Binary',
+        operator: opToken.lexeme as BinaryOp,
+        left: expr,
+        right,
+        line: opToken.line,
+        column: opToken.column,
+      };
+    }
+    return expr;
+  }
+
+  private unary(): Expression {
+    if (this.match(TokenType.BANG, TokenType.MINUS)) {
+      const opToken = this.previous();
+      const operand = this.unary();
+      return {
+        kind: 'Unary',
+        operator: opToken.lexeme as UnaryOp,
+        operand,
+        line: opToken.line,
+        column: opToken.column,
+      };
+    }
+    return this.call();
+  }
+
+  private call(): Expression {
+    let expr = this.primary();
+
+    while (true) {
+      if (this.match(TokenType.LPAREN)) {
+        const args: Expression[] = [];
+        if (!this.check(TokenType.RPAREN)) {
+          do {
+            args.push(this.expression());
+          } while (this.match(TokenType.COMMA));
+        }
+        this.consume(TokenType.RPAREN, "Se esperaba ')' después de los argumentos");
+        expr = {
+          kind: 'Call',
+          callee: expr,
+          args,
+          line: expr.line,
+          column: expr.column,
+        };
+      } else if (this.match(TokenType.LBRACKET)) {
+        const index = this.expression();
+        this.consume(TokenType.RBRACKET, "Se esperaba ']' después del índice");
+        expr = {
+          kind: 'Index',
+          object: expr,
+          index,
+          line: expr.line,
+          column: expr.column,
+        };
+      } else {
+        break;
+      }
+    }
+
+    return expr;
+  }
+
+  private primary(): Expression {
+    if (this.match(TokenType.NUMBER)) {
+      const t = this.previous();
+      return {
+        kind: 'Literal',
+        valueType: 'number',
+        value: Number(t.literal),
+        line: t.line,
+        column: t.column,
+      };
+    }
+
+    if (this.match(TokenType.STRING)) {
+      const t = this.previous();
+      return {
+        kind: 'Literal',
+        valueType: 'string',
+        value: String(t.literal ?? ''),
+        line: t.line,
+        column: t.column,
+      };
+    }
+
+    if (this.match(TokenType.TRUE, TokenType.FALSE)) {
+      const t = this.previous();
+      return {
+        kind: 'Literal',
+        valueType: 'boolean',
+        value: t.type === TokenType.TRUE,
+        line: t.line,
+        column: t.column,
+      };
+    }
+
+    if (this.match(TokenType.IDENTIFIER)) {
+      const t = this.previous();
+      return {
+        kind: 'Identifier',
+        name: t.lexeme,
+        line: t.line,
+        column: t.column,
+      };
+    }
+
+    if (this.match(TokenType.LBRACKET)) {
+      const bracket = this.previous();
+      const elements: Expression[] = [];
+      if (!this.check(TokenType.RBRACKET)) {
+        do {
+          elements.push(this.expression());
+        } while (this.match(TokenType.COMMA));
+      }
+      this.consume(TokenType.RBRACKET, "Se esperaba ']' al final del arreglo");
+      return {
+        kind: 'ArrayLiteral',
+        elements,
+        line: bracket.line,
+        column: bracket.column,
+      };
+    }
+
+    if (this.match(TokenType.LPAREN)) {
+      const lparen = this.previous();
+      const expr = this.expression();
+      this.consume(TokenType.RPAREN, "Se esperaba ')' después de la expresión");
+      return {
+        kind: 'Grouping',
+        expression: expr,
+        line: lparen.line,
+        column: lparen.column,
+      };
+    }
+
+    const unexpected = this.peek();
+    throw new CraftError(
+      'Parser',
+      `Se esperaba una expresión, se encontró '${unexpected.lexeme || 'EOF'}'`,
+      unexpected.line,
+      unexpected.column
+    );
+  }
+
+  // --- Utilidades del Parser ---
+  private match(...types: TokenType[]): boolean {
+    for (const type of types) {
+      if (this.check(type)) {
+        this.advance();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private consume(type: TokenType, message: string): Token {
+    if (this.check(type)) return this.advance();
+    const token = this.peek();
+    throw new CraftError('Parser', message, token.line, token.column);
+  }
+
+  private check(type: TokenType): boolean {
+    if (this.isAtEnd()) return false;
+    return this.peek().type === type;
+  }
+
+  private advance(): Token {
+    if (!this.isAtEnd()) this.current++;
+    return this.previous();
+  }
+
+  private isAtEnd(): boolean {
+    return this.peek().type === TokenType.EOF;
+  }
+
+  private peek(): Token {
+    return this.tokens[this.current];
+  }
+
+  private previous(): Token {
+    return this.tokens[this.current - 1];
+  }
+}

@@ -1,0 +1,167 @@
+export interface Position {
+  line: number;
+  column: number;
+}
+
+// --- Tipos ---
+export type TypeNode = PrimitiveTypeNode | ArrayTypeNode;
+
+export interface PrimitiveTypeNode extends Position {
+  kind: 'PrimitiveType';
+  name: 'number' | 'string' | 'boolean' | 'void';
+}
+
+export interface ArrayTypeNode extends Position {
+  kind: 'ArrayType';
+  elementType: TypeNode;
+}
+
+// --- Programa raíz ---
+export interface Program {
+  kind: 'Program';
+  body: Statement[];
+}
+
+// --- Sentencias (Statements) ---
+export type Statement =
+  | VarDeclStmt
+  | FnDeclStmt
+  | BlockStmt
+  | IfStmt
+  | WhileStmt
+  | ReturnStmt
+  | PrintStmt
+  | ExprStmt;
+
+export interface VarDeclStmt extends Position {
+  kind: 'VarDecl';
+  isConst: boolean;
+  name: string;
+  typeAnnotation?: TypeNode;
+  initializer: Expression;
+}
+
+export interface Param extends Position {
+  name: string;
+  typeAnnotation: TypeNode;
+}
+
+export interface FnDeclStmt extends Position {
+  kind: 'FnDecl';
+  name: string;
+  params: Param[];
+  returnType?: TypeNode;
+  body: BlockStmt;
+}
+
+export interface BlockStmt extends Position {
+  kind: 'Block';
+  statements: Statement[];
+}
+
+export interface IfStmt extends Position {
+  kind: 'If';
+  condition: Expression;
+  thenBranch: BlockStmt;
+  elseBranch?: BlockStmt | IfStmt;
+}
+
+export interface WhileStmt extends Position {
+  kind: 'While';
+  condition: Expression;
+  body: BlockStmt;
+}
+
+export interface ReturnStmt extends Position {
+  kind: 'Return';
+  value?: Expression;
+}
+
+export interface PrintStmt extends Position {
+  kind: 'Print';
+  expression: Expression;
+}
+
+export interface ExprStmt extends Position {
+  kind: 'ExprStmt';
+  expression: Expression;
+}
+
+// --- Expresiones (Expressions) ---
+export type Expression =
+  | AssignExpr
+  | BinaryExpr
+  | UnaryExpr
+  | CallExpr
+  | IndexExpr
+  | ArrayLiteralExpr
+  | GroupingExpr
+  | IdentifierExpr
+  | LiteralExpr;
+
+export interface AssignExpr extends Position {
+  kind: 'Assign';
+  target: IdentifierExpr | IndexExpr;
+  value: Expression;
+}
+
+export type BinaryOp =
+  | '+'
+  | '-'
+  | '*'
+  | '/'
+  | '=='
+  | '!='
+  | '<'
+  | '<='
+  | '>'
+  | '>='
+  | '&&'
+  | '||';
+
+export interface BinaryExpr extends Position {
+  kind: 'Binary';
+  operator: BinaryOp;
+  left: Expression;
+  right: Expression;
+}
+
+export type UnaryOp = '!' | '-';
+
+export interface UnaryExpr extends Position {
+  kind: 'Unary';
+  operator: UnaryOp;
+  operand: Expression;
+}
+
+export interface CallExpr extends Position {
+  kind: 'Call';
+  callee: Expression;
+  args: Expression[];
+}
+
+export interface IndexExpr extends Position {
+  kind: 'Index';
+  object: Expression;
+  index: Expression;
+}
+
+export interface ArrayLiteralExpr extends Position {
+  kind: 'ArrayLiteral';
+  elements: Expression[];
+}
+
+export interface GroupingExpr extends Position {
+  kind: 'Grouping';
+  expression: Expression;
+}
+
+export interface IdentifierExpr extends Position {
+  kind: 'Identifier';
+  name: string;
+}
+
+export type LiteralExpr =
+  | (Position & { kind: 'Literal'; valueType: 'number'; value: number })
+  | (Position & { kind: 'Literal'; valueType: 'string'; value: string })
+  | (Position & { kind: 'Literal'; valueType: 'boolean'; value: boolean });

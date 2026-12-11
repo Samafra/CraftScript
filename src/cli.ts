@@ -8,8 +8,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
-import { compileProject } from './compiler.js';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { CompiledModule, compileProject } from './compiler.js';
 import { CraftError } from './utils/errors.js';
 
 const VERSION = '0.2.0-dev';
@@ -19,12 +19,13 @@ function printHelp(): void {
 CraftScript Compiler (craftc) v${VERSION}
 
 Uso:
-  craftc run <archivo.csc> [--ast]              Compila módulos y ejecuta el programa
-  craftc build <archivo.csc> [-o <salida>]      Transpila todos los módulos a JavaScript
+  craftc run <archivo.csc> [--ast]              Compila y ejecuta con Source Maps activos
+  craftc build <archivo.csc> [-o <salida>]      Transpila a .js y genera .js.map
   craftc check <archivo.csc>                    Valida sintaxis y tipos de todo el árbol
 
 Opciones:
   -o, --out <ruta>   Ruta o carpeta de salida para 'build' (por defecto: dist/)
+  --no-map           No generar archivos .js.map en 'build'
   --ast              Muestra el AST del archivo de entrada en consola
   -h, --help         Muestra esta ayuda
   -v, --version      Muestra la versión
@@ -34,6 +35,29 @@ Opciones:
 function toJsRelativePath(commonRoot: string, filePath: string): string {
   const rel = relative(commonRoot, filePath);
   return rel.endsWith('.csc') ? rel.slice(0, -4) + '.js' : `${rel}.js`;
+}
+
+function writeCompiledModule(targetJsPath: string, mod: CompiledModule, includeMap: boolean): void {
+  mkdirSync(dirname(targetJsPath), { recursive: true });
+
+  if (!includeMap) {
+    writeFileSync(targetJsPath, mod.jsCode, 'utf-8');
+    return;
+  }
+
+  const jsFileName = basename(targetJsPath);
+  const mapFileName = `${jsFileName}.map`;
+  const relSource = relative(dirname(targetJsPath), mod.filePath).split(sep).join('/');
+
+  const mapPayload = {
+    ...mod.sourceMap,
+    file: jsFileName,
+    sources: [relSource],
+  };
+
+  const jsWithComment = `${mod.jsCode}\n//# sourceMappingURL=${mapFileName}\n`;
+  writeFileSync(targetJsPath, jsWithComment, 'utf-8');
+  writeFileSync(`${targetJsPath}.map`, JSON.stringify(mapPayload), 'utf-8');
 }
 
 function main(): void {
@@ -58,11 +82,14 @@ function main(): void {
   let filePath: string | undefined;
   let outOption: string | undefined;
   let showAst = false;
+  let includeMap = true;
 
   for (let i = 1; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--ast') {
       showAst = true;
+    } else if (arg === '--no-map') {
+      includeMap = false;
     } else if (arg === '-o' || arg === '--out') {
       const next = args[i + 1];
       if (!next || next.startsWith('-')) {
@@ -107,8 +134,7 @@ function main(): void {
     if (command === 'build') {
       if (project.modules.size === 1 && outOption && outOption.endsWith('.js')) {
         const targetPath = resolve(outOption);
-        mkdirSync(dirname(targetPath), { recursive: true });
-        writeFileSync(targetPath, entryModule.jsCode, 'utf-8');
+        writeCompiledModule(targetPath, entryModule, includeMap);
         console.log(`✓ Compilado con éxito: ${filePath} -> ${outOption}`);
         return;
       }
@@ -122,8 +148,7 @@ function main(): void {
       for (const mod of project.modules.values()) {
         const relJs = toJsRelativePath(project.commonRoot, mod.filePath);
         const targetPath = join(outBaseDir, relJs);
-        mkdirSync(dirname(targetPath), { recursive: true });
-        writeFileSync(targetPath, mod.jsCode, 'utf-8');
+        writeCompiledModule(targetPath, mod, includeMap);
       }
 
       console.log(
@@ -140,14 +165,17 @@ function main(): void {
         for (const mod of project.modules.values()) {
           const relJs = toJsRelativePath(project.commonRoot, mod.filePath);
           const targetPath = join(tempDir, relJs);
-          mkdirSync(dirname(targetPath), { recursive: true });
-          writeFileSync(targetPath, mod.jsCode, 'utf-8');
+          writeCompiledModule(targetPath, mod, true);
         }
 
         const entryRelJs = toJsRelativePath(project.commonRoot, project.entryPath);
         const entryTempPath = join(tempDir, entryRelJs);
 
-        const result = spawnSync(process.execPath, [entryTempPath], { stdio: 'inherit' });
+        const result = spawnSync(
+          process.execPath,
+          ['--enable-source-maps', entryTempPath],
+          { stdio: 'inherit' }
+        );
         if (result.status !== 0) {
           process.exit(result.status ?? 1);
         }

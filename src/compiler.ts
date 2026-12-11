@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, resolve, sep } from 'node:path';
+import { basename, dirname, resolve, sep } from 'node:path';
 import { ExportedSymbol, TypeChecker } from './checker/checker.js';
 import { Emitter } from './codegen/emitter.js';
+import { RawSourceMap } from './codegen/sourcemap.js';
 import { Lexer } from './lexer/lexer.js';
 import { Program } from './parser/ast.js';
 import { Parser } from './parser/parser.js';
@@ -11,6 +12,7 @@ export interface CompiledModule {
   filePath: string;
   ast: Program;
   jsCode: string;
+  sourceMap: RawSourceMap;
   exports: Map<string, ExportedSymbol>;
 }
 
@@ -102,12 +104,17 @@ export function compileProject(entryFile: string): CompiledProject {
 
       const exports = checker.check(ast);
       const emitter = new Emitter();
-      const jsCode = emitter.emit(ast);
+      const { code: jsCode, map: sourceMap } = emitter.emitWithSourceMap(ast, {
+        file: basename(absPath, '.csc') + '.js',
+        sourceFile: absPath,
+        sourceContent: source,
+      });
 
       const compiled: CompiledModule = {
         filePath: absPath,
         ast,
         jsCode,
+        sourceMap,
         exports,
       };
       modules.set(absPath, compiled);

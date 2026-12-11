@@ -48,7 +48,8 @@ craftscript/
     │   ├── types.ts       # Sistema de tipos internos
     │   └── checker.ts     # Validador semántico y de tipos
     ├── codegen/
-    │   └── emitter.ts     # Generador de código JavaScript
+    │   ├── emitter.ts     # Generador de código JavaScript
+    │   └── sourcemap.ts   # Generador de Source Maps v3 (Base64-VLQ)    
     └── utils/
         └── errors.ts      # Formateo de errores con línea/columna
 ```
@@ -147,4 +148,5 @@ StructLiteral  := IDENTIFIER "{" (IDENTIFIER ":" Expression ("," IDENTIFIER ":" 
 - [x] v0.2: Bucles `for`, `for ... in`, `break` y `continue`
 - [x] v0.2: Propiedades y métodos nativos (`.length`, `.push()`, `.split()`, etc.)
 - [x] v0.2: `struct` / objetos tipados (declaración, instanciación, mutación y exportación)
-- [ ] Futuro (v0.2+): Source Maps, tests automatizados, extensión para VS Code.
+- [x] v0.2: Source Maps v3 (`.js.map` y `--enable-source-maps` en `craftc run`)
+- [ ] Futuro (v0.2+): Tests automatizados, extensión para VS Code.

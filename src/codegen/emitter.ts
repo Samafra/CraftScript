@@ -2,41 +2,97 @@ import {
   BlockStmt,
   Expression,
   IfStmt,
+  Position,
   Program,
   Statement,
 } from '../parser/ast.js';
+import { RawSourceMap, SourceMapGenerator } from './sourcemap.js';
+
+export interface EmitOptions {
+  file: string;
+  sourceFile: string;
+  sourceContent: string;
+}
+
+export interface EmitResult {
+  code: string;
+  map: RawSourceMap;
+}
 
 export class Emitter {
   private indentLevel = 0;
+  private output = '';
+  private genLine = 0;
+  private genCol = 0;
+  private mapGen: SourceMapGenerator | null = null;
 
   public emit(program: Program): string {
-    const lines: string[] = ['// Generado automáticamente por CraftScript v0.2', ''];
+    return this.emitWithSourceMap(program, {
+      file: 'out.js',
+      sourceFile: 'source.csc',
+      sourceContent: '',
+    }).code;
+  }
+
+  public emitWithSourceMap(program: Program, options: EmitOptions): EmitResult {
+    this.indentLevel = 0;
+    this.output = '';
+    this.genLine = 0;
+    this.genCol = 0;
+    this.mapGen = new SourceMapGenerator();
+
+    this.write('// Generado automáticamente por CraftScript v0.2\n\n');
 
     for (const stmt of program.body) {
-      const emitted = this.emitStatement(stmt);
-      if (emitted !== '') {
-        lines.push(emitted);
-      }
+      if (this.isElidedStatement(stmt)) continue;
+      this.emitStatement(stmt);
+      this.write('\n');
     }
 
-    return lines.join('\n') + '\n';
+    const map = this.mapGen.toJSON(options.file, options.sourceFile, options.sourceContent);
+    this.mapGen = null;
+
+    return {
+      code: this.output,
+      map,
+    };
+  }
+
+  private isElidedStatement(stmt: Statement): boolean {
+    if (stmt.kind === 'StructDecl') return true;
+    if (stmt.kind === 'Export' && stmt.declaration.kind === 'StructDecl') return true;
+    if (stmt.kind === 'Import') {
+      return stmt.specifiers.every((s) => s.isTypeOnly);
+    }
+    return false;
   }
 
   private indent(): string {
     return '  '.repeat(this.indentLevel);
   }
 
-  private emitStatement(stmt: Statement): string {
+  private write(text: string, pos?: Position): void {
+    if (pos && this.mapGen && pos.line >= 1 && pos.column >= 1) {
+      this.mapGen.addMapping(this.genLine, this.genCol, pos.line - 1, pos.column - 1);
+    }
+
+    this.output += text;
+
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] === '\n') {
+        this.genLine++;
+        this.genCol = 0;
+      } else {
+        this.genCol++;
+      }
+    }
+  }
+
+  private emitStatement(stmt: Statement): void {
     switch (stmt.kind) {
       case 'Import': {
         const runtimeSpecs = stmt.specifiers.filter((s) => !s.isTypeOnly);
-        if (runtimeSpecs.length === 0) {
-          return '';
-        }
-
-        const specs = runtimeSpecs
-          .map((s) => (s.imported === s.local ? s.imported : `${s.imported} as ${s.local}`))
-          .join(', ');
+        if (runtimeSpecs.length === 0) return;
 
         let jsSource = stmt.source;
         if (jsSource.endsWith('.csc')) {
@@ -45,178 +101,277 @@ export class Emitter {
           jsSource += '.js';
         }
 
-        return `${this.indent()}import { ${specs} } from ${JSON.stringify(jsSource)};`;
+        this.write(this.indent());
+        this.write('import { ', stmt);
+        runtimeSpecs.forEach((s, idx) => {
+          if (idx > 0) this.write(', ');
+          if (s.imported === s.local) {
+            this.write(s.imported, s);
+          } else {
+            this.write(`${s.imported} as ${s.local}`, s);
+          }
+        });
+        this.write(` } from ${JSON.stringify(jsSource)};`);
+        break;
       }
 
       case 'StructDecl':
-        return '';
+        break;
 
       case 'Export': {
-        if (stmt.declaration.kind === 'StructDecl') {
-          return '';
-        }
-        const emittedDecl = this.emitStatement(stmt.declaration).trimStart();
-        return `${this.indent()}export ${emittedDecl}`;
+        if (stmt.declaration.kind === 'StructDecl') break;
+        this.write(this.indent());
+        this.write('export ', stmt);
+        this.emitStatementBodyWithoutIndent(stmt.declaration);
+        break;
       }
 
-      case 'VarDecl': {
-        const keyword = stmt.isConst ? 'const' : 'let';
-        const value = this.emitExpression(stmt.initializer);
-        return `${this.indent()}${keyword} ${stmt.name} = ${value};`;
-      }
-
-      case 'FnDecl': {
-        const params = stmt.params.map((p) => p.name).join(', ');
-        const body = this.emitBlock(stmt.body);
-        return `${this.indent()}function ${stmt.name}(${params}) ${body}`;
-      }
+      case 'VarDecl':
+      case 'FnDecl':
+        this.write(this.indent());
+        this.emitStatementBodyWithoutIndent(stmt);
+        break;
 
       case 'Block':
-        return `${this.indent()}${this.emitBlock(stmt)}`;
+        this.write(this.indent());
+        this.emitBlock(stmt);
+        break;
 
       case 'If':
-        return `${this.indent()}${this.emitIf(stmt)}`;
+        this.write(this.indent());
+        this.emitIf(stmt);
+        break;
 
-      case 'While': {
-        const cond = this.emitExpression(stmt.condition);
-        const body = this.emitBlock(stmt.body);
-        return `${this.indent()}while (${cond}) ${body}`;
-      }
+      case 'While':
+        this.write(this.indent());
+        this.write('while (', stmt);
+        this.emitExpression(stmt.condition);
+        this.write(') ');
+        this.emitBlock(stmt.body);
+        break;
 
-      case 'For': {
-        let init = '';
+      case 'For':
+        this.write(this.indent());
+        this.write('for (', stmt);
         if (stmt.initializer) {
           if (stmt.initializer.kind === 'VarDecl') {
             const kw = stmt.initializer.isConst ? 'const' : 'let';
-            init = `${kw} ${stmt.initializer.name} = ${this.emitExpression(stmt.initializer.initializer)}`;
+            this.write(`${kw} ${stmt.initializer.name} = `, stmt.initializer);
+            this.emitExpression(stmt.initializer.initializer);
           } else {
-            init = this.emitExpression(stmt.initializer.expression);
+            this.emitExpression(stmt.initializer.expression);
           }
         }
-        const cond = stmt.condition ? this.emitExpression(stmt.condition) : '';
-        const inc = stmt.increment ? this.emitExpression(stmt.increment) : '';
-        const body = this.emitBlock(stmt.body);
-        return `${this.indent()}for (${init}; ${cond}; ${inc}) ${body}`;
-      }
+        this.write('; ');
+        if (stmt.condition) {
+          this.emitExpression(stmt.condition);
+        }
+        this.write('; ');
+        if (stmt.increment) {
+          this.emitExpression(stmt.increment);
+        }
+        this.write(') ');
+        this.emitBlock(stmt.body);
+        break;
 
       case 'ForIn': {
         const kw = stmt.isConst ? 'const' : 'let';
-        const iterable = this.emitExpression(stmt.iterable);
-        const body = this.emitBlock(stmt.body);
-        return `${this.indent()}for (${kw} ${stmt.variable} of ${iterable}) ${body}`;
+        this.write(this.indent());
+        this.write(`for (${kw} ${stmt.variable} of `, stmt);
+        this.emitExpression(stmt.iterable);
+        this.write(') ');
+        this.emitBlock(stmt.body);
+        break;
       }
 
       case 'Break':
-        return `${this.indent()}break;`;
+        this.write(this.indent());
+        this.write('break;', stmt);
+        break;
 
       case 'Continue':
-        return `${this.indent()}continue;`;
+        this.write(this.indent());
+        this.write('continue;', stmt);
+        break;
 
-      case 'Return': {
+      case 'Return':
+        this.write(this.indent());
         if (!stmt.value) {
-          return `${this.indent()}return;`;
+          this.write('return;', stmt);
+        } else {
+          this.write('return ', stmt);
+          this.emitExpression(stmt.value);
+          this.write(';');
         }
-        return `${this.indent()}return ${this.emitExpression(stmt.value)};`;
-      }
+        break;
 
       case 'Print':
-        return `${this.indent()}console.log(${this.emitExpression(stmt.expression)});`;
+        this.write(this.indent());
+        this.write('console.log(', stmt);
+        this.emitExpression(stmt.expression);
+        this.write(');');
+        break;
 
       case 'ExprStmt':
+        this.write(this.indent());
         if (stmt.expression.kind === 'StructLiteral') {
-          return `${this.indent()}(${this.emitExpression(stmt.expression)});`;
+          this.write('(');
+          this.emitExpression(stmt.expression);
+          this.write(');');
+        } else {
+          this.emitExpression(stmt.expression);
+          this.write(';');
         }
-        return `${this.indent()}${this.emitExpression(stmt.expression)};`;
+        break;
     }
   }
 
-  private emitIf(stmt: IfStmt): string {
-    const cond = this.emitExpression(stmt.condition);
-    let result = `if (${cond}) ${this.emitBlock(stmt.thenBranch)}`;
+  private emitStatementBodyWithoutIndent(stmt: Extract<Statement, { kind: 'VarDecl' | 'FnDecl' }>): void {
+    if (stmt.kind === 'VarDecl') {
+      const keyword = stmt.isConst ? 'const' : 'let';
+      this.write(`${keyword} ${stmt.name} = `, stmt);
+      this.emitExpression(stmt.initializer);
+      this.write(';');
+      return;
+    }
+
+    this.write(`function ${stmt.name}(`, stmt);
+    stmt.params.forEach((p, idx) => {
+      if (idx > 0) this.write(', ');
+      this.write(p.name, p);
+    });
+    this.write(') ');
+    this.emitBlock(stmt.body);
+  }
+
+  private emitIf(stmt: IfStmt): void {
+    this.write('if (', stmt);
+    this.emitExpression(stmt.condition);
+    this.write(') ');
+    this.emitBlock(stmt.thenBranch);
 
     if (stmt.elseBranch) {
+      this.write(' else ');
       if (stmt.elseBranch.kind === 'If') {
-        result += ` else ${this.emitIf(stmt.elseBranch)}`;
+        this.emitIf(stmt.elseBranch);
       } else {
-        result += ` else ${this.emitBlock(stmt.elseBranch)}`;
+        this.emitBlock(stmt.elseBranch);
       }
     }
-
-    return result;
   }
 
-  private emitBlock(block: BlockStmt): string {
-    if (block.statements.length === 0) {
-      return '{}';
+  private emitBlock(block: BlockStmt): void {
+    const active = block.statements.filter((s) => !this.isElidedStatement(s));
+    if (active.length === 0) {
+      this.write('{}');
+      return;
     }
 
+    this.write('{\n');
     this.indentLevel++;
-    const bodyLines = block.statements
-      .map((s) => this.emitStatement(s))
-      .filter((line) => line !== '');
+    for (const s of active) {
+      this.emitStatement(s);
+      this.write('\n');
+    }
     this.indentLevel--;
-
-    return `{\n${bodyLines.join('\n')}\n${this.indent()}}`;
+    this.write(`${this.indent()}}`);
   }
 
-  private emitExpression(expr: Expression): string {
+  private emitExpression(expr: Expression): void {
     switch (expr.kind) {
       case 'Literal':
         if (expr.valueType === 'string') {
-          return JSON.stringify(expr.value);
+          this.write(JSON.stringify(expr.value), expr);
+        } else {
+          this.write(String(expr.value), expr);
         }
-        return String(expr.value);
+        break;
 
       case 'Identifier':
-        return expr.name;
+        this.write(expr.name, expr);
+        break;
 
       case 'Grouping':
-        return `(${this.emitExpression(expr.expression)})`;
+        this.write('(', expr);
+        this.emitExpression(expr.expression);
+        this.write(')');
+        break;
 
-      case 'StructLiteral': {
-        const fields = expr.fields
-          .map((f) => `${f.name}: ${this.emitExpression(f.value)}`)
-          .join(', ');
-        return `{ ${fields} }`;
-      }
+      case 'StructLiteral':
+        this.write('{ ', expr);
+        expr.fields.forEach((f, idx) => {
+          if (idx > 0) this.write(', ');
+          this.write(`${f.name}: `, f);
+          this.emitExpression(f.value);
+        });
+        this.write(' }');
+        break;
 
-      case 'ArrayLiteral': {
-        const elems = expr.elements.map((e) => this.emitExpression(e)).join(', ');
-        return `[${elems}]`;
-      }
+      case 'ArrayLiteral':
+        this.write('[', expr);
+        expr.elements.forEach((e, idx) => {
+          if (idx > 0) this.write(', ');
+          this.emitExpression(e);
+        });
+        this.write(']');
+        break;
 
       case 'Index':
-        return `${this.emitExpression(expr.object)}[${this.emitExpression(expr.index)}]`;
+        this.emitExpression(expr.object);
+        this.write('[', expr);
+        this.emitExpression(expr.index);
+        this.write(']');
+        break;
 
-      case 'Member': {
-        const obj = this.emitExpression(expr.object);
+      case 'Member':
         if (expr.object.kind === 'Literal' && expr.object.valueType === 'number') {
-          return `(${obj}).${expr.property}`;
+          this.write('(');
+          this.emitExpression(expr.object);
+          this.write(').');
+          this.write(expr.property, expr);
+        } else {
+          this.emitExpression(expr.object);
+          this.write('.');
+          this.write(expr.property, expr);
         }
-        return `${obj}.${expr.property}`;
-      }
+        break;
 
       case 'Assign':
-        return `${this.emitExpression(expr.target)} = ${this.emitExpression(expr.value)}`;
+        this.emitExpression(expr.target);
+        this.write(' = ', expr);
+        this.emitExpression(expr.value);
+        break;
 
-      case 'Unary': {
+      case 'Unary':
         if (expr.operator === '-' && expr.operand.kind === 'Unary' && expr.operand.operator === '-') {
-          return `-(${this.emitExpression(expr.operand)})`;
+          this.write('-(', expr);
+          this.emitExpression(expr.operand);
+          this.write(')');
+        } else {
+          this.write(expr.operator, expr);
+          this.emitExpression(expr.operand);
         }
-        return `${expr.operator}${this.emitExpression(expr.operand)}`;
-      }
+        break;
 
       case 'Binary': {
         let op: string = expr.operator;
         if (op === '==') op = '===';
         if (op === '!=') op = '!==';
-        return `${this.emitExpression(expr.left)} ${op} ${this.emitExpression(expr.right)}`;
+        this.emitExpression(expr.left);
+        this.write(` ${op} `, expr);
+        this.emitExpression(expr.right);
+        break;
       }
 
-      case 'Call': {
-        const args = expr.args.map((a) => this.emitExpression(a)).join(', ');
-        return `${this.emitExpression(expr.callee)}(${args})`;
-      }
+      case 'Call':
+        this.emitExpression(expr.callee);
+        this.write('(', expr);
+        expr.args.forEach((a, idx) => {
+          if (idx > 0) this.write(', ');
+          this.emitExpression(a);
+        });
+        this.write(')');
+        break;
     }
   }
 }

@@ -40,6 +40,7 @@ craftscript/
 └── src/
     ├── cli.ts             # Punto de entrada CLI (craftc archivo.csc)
     ├── compiler.ts        # Orquestador multiarchivo (módulos, ciclos y caché)
+    ├── lsp.ts             # Servidor de lenguaje LSP (diagnósticos en tiempo real)
     ├── lexer/
     │   ├── token.ts       # Definición de TokenType y Token
     │   └── lexer.ts       # Tokenizador
@@ -168,4 +169,4 @@ ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 - [x] v0.3: `null`, Tipos Unión (`T1 | T2`) y Type Narrowing
 - [x] v0.3: Funciones flecha (lambdas), tipos función y `.map()` / `.filter()` / `.find()`
 - [x] v0.3: Estructura de control `match`
-- [ ] v0.3: Servidor de lenguaje (LSP) para errores en tiempo real en VS Code
+- [x] v0.3: Servidor de lenguaje (LSP) para errores en tiempo real en VS Code

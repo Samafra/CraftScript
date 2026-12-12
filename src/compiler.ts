@@ -40,9 +40,12 @@ function getCommonRoot(paths: string[]): string {
   return commonParts.join(sep) || sep;
 }
 
-export function compileProject(entryFile: string): CompiledProject {
+export function compileProject(
+  entryFile: string,
+  fileOverrides?: Map<string, string>
+): CompiledProject {
   const entryPath = resolve(entryFile);
-  if (!existsSync(entryPath)) {
+  if (!existsSync(entryPath) && !fileOverrides?.has(entryPath)) {
     throw new Error(`No se encontró el archivo: '${entryFile}'`);
   }
 
@@ -60,7 +63,7 @@ export function compileProject(entryFile: string): CompiledProject {
     visiting.add(absPath);
 
     try {
-      const source = readFileSync(absPath, 'utf-8');
+      const source = fileOverrides?.get(absPath) ?? readFileSync(absPath, 'utf-8');
       const lexer = new Lexer(source);
       const tokens = lexer.tokenize();
 
@@ -80,7 +83,7 @@ export function compileProject(entryFile: string): CompiledProject {
         const withExt = importSource.endsWith('.csc') ? importSource : `${importSource}.csc`;
         const depAbsPath = resolve(dirname(absPath), withExt);
 
-        if (!existsSync(depAbsPath)) {
+        if (!existsSync(depAbsPath) && !fileOverrides?.has(depAbsPath)) {
           throw new CraftError(
             'TypeChecker',
             `No se encontró el módulo importado: '${importSource}'`,
@@ -119,6 +122,11 @@ export function compileProject(entryFile: string): CompiledProject {
       };
       modules.set(absPath, compiled);
       return compiled;
+    } catch (error) {
+      if (error instanceof CraftError && !error.filePath) {
+        error.filePath = absPath;
+      }
+      throw error;
     } finally {
       visiting.delete(absPath);
     }

@@ -1,4 +1,6 @@
 export class CraftError extends Error {
+  public filePath?: string;
+
   constructor(
     public readonly phase: 'Lexer' | 'Parser' | 'TypeChecker' | 'Codegen',
     message: string,

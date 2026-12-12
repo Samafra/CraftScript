@@ -72,7 +72,7 @@ craftscript/
 - `(T1, T2) => R`: Tipos de función para callbacks, variables y campos de struct.
 
 ### 4.2 Palabras Reservadas
-`let`, `const`, `fn`, `struct`, `return`, `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `true`, `false`, `null`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`.
+`let`, `const`, `fn`, `struct`, `return`, `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `true`, `false`, `null`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`, `match`.
 
 ### 4.3 Gramática Formal (EBNF simplificada)
 
@@ -91,6 +91,7 @@ Statement      := VarDecl
                 | ForStmt
                 | ForInStmt
                 | BreakStmt
+                | MatchStmt
                 | ContinueStmt
                 | ReturnStmt
                 | PrintStmt
@@ -112,6 +113,9 @@ ReturnStmt     := "return" Expression? ";" ;
 PrintStmt      := "print" "(" Expression ")" ";" ;
 ExprStmt       := Expression ";" ;
 Block          := "{" Statement* "}" ;
+MatchStmt      := "match" "(" Expression ")" "{" (MatchPattern "=>" (Block | Statement | Expression) ","?)* "}" ";"? ;
+MatchExpr      := "match" "(" Expression ")" "{" (MatchPattern "=>" Expression ("," | (?="}")))* "}" ;
+MatchPattern   := ("_" | "-"? NUMBER | STRING | "true" | "false" | "null") ("|" ("_" | "-"? NUMBER | STRING | "true" | "false" | "null"))* ;
 
 Type           := SingleType ("|" SingleType)* ;
 SingleType     := ("number" | "string" | "boolean" | "void" | "null" | IDENTIFIER | FunctionType | "(" Type ")") ("[" "]")* ;
@@ -127,7 +131,7 @@ Term           := Factor (("+" | "-") Factor)* ;
 Factor         := Unary (("*" | "/") Unary)* ;
 Unary          := ("!" | "-") Unary | Call ;
 Call           := Primary ("(" ArgList? ")" | "[" Expression "]" | "." IDENTIFIER)* ;
-Primary        := NUMBER | STRING | "true" | "false" | "null" | IDENTIFIER | StructLiteral | ArrowFn | ArrayLiteral | "(" Expression ")" ;
+Primary        := NUMBER | STRING | "true" | "false" | "null" | IDENTIFIER | MatchExpr | StructLiteral | ArrowFn | ArrayLiteral | "(" Expression ")" ;
 ArrowFn        := "(" (IDENTIFIER (":" Type)? ("," IDENTIFIER (":" Type)?)*)? ")" (":" Type)? "=>" (Block | Expression) ;
 StructLiteral  := IDENTIFIER "{" (IDENTIFIER ":" Expression ("," IDENTIFIER ":" Expression)* ","?)? "}" ;
 ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
@@ -163,5 +167,5 @@ ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 - [x] v0.2: Extensión de resaltado de sintaxis para VS Code (`.csc`)
 - [x] v0.3: `null`, Tipos Unión (`T1 | T2`) y Type Narrowing
 - [x] v0.3: Funciones flecha (lambdas), tipos función y `.map()` / `.filter()` / `.find()`
-- [ ] v0.3: Estructura de control `match`
+- [x] v0.3: Estructura de control `match`
 - [ ] v0.3: Servidor de lenguaje (LSP) para errores en tiempo real en VS Code

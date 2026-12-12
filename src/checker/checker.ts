@@ -6,6 +6,9 @@ import {
   ForInStmt,
   ForStmt,
   IfStmt,
+  MatchExpr,
+  MatchPattern,
+  MatchStmt,
   MemberExpr,
   Program,
   Statement,
@@ -108,6 +111,7 @@ export class TypeChecker {
   private currentReturnType: CraftType | null = null;
   private collectedReturns: CraftType[] | null = null;
   private loopDepth = 0;
+  private exhaustiveMatches = new WeakSet<MatchStmt>();
   private exports = new Map<string, ExportedSymbol>();
 
   constructor(private readonly resolveImport?: ImportResolver) {}
@@ -595,6 +599,10 @@ export class TypeChecker {
       case 'ExprStmt':
         this.checkExpression(stmt.expression);
         break;
+
+      case 'MatchStmt':
+        this.checkMatchStmt(stmt);
+        break;
     }
   }
 
@@ -755,6 +763,200 @@ export class TypeChecker {
     }
   }
 
+  private analyzeMatchPatterns(
+    subject: Expression,
+    arms: Array<{ patterns: MatchPattern[]; line: number; column: number }>,
+    matchLine: number,
+    matchColumn: number
+  ): {
+    subjectType: CraftType;
+    exhaustive: boolean;
+    armNarrowTypes: Array<CraftType | undefined>;
+  } {
+    const subjectType = this.checkExpression(subject);
+    if (areTypesEqual(subjectType, VOID_TYPE)) {
+      throw new CraftError(
+        'TypeChecker',
+        "No se puede hacer 'match' sobre un valor de tipo 'void'",
+        subject.line,
+        subject.column
+      );
+    }
+
+    if (arms.length === 0) {
+      throw new CraftError(
+        'TypeChecker',
+        "El 'match' debe tener al menos una rama",
+        matchLine,
+        matchColumn
+      );
+    }
+
+    const seenLiterals = new Set<string>();
+    let sawWildcard = false;
+    let coveredNull = false;
+    let coveredTrue = false;
+    let coveredFalse = false;
+    const armNarrowTypes: Array<CraftType | undefined> = [];
+
+    for (const arm of arms) {
+      if (sawWildcard) {
+        throw new CraftError(
+          'TypeChecker',
+          "Rama inalcanzable: no puede haber patrones después del comodín '_'",
+          arm.line,
+          arm.column
+        );
+      }
+
+      const armTypes: CraftType[] = [];
+      let armHasWildcard = false;
+
+      for (const pattern of arm.patterns) {
+        if (pattern.kind === 'WildcardPattern') {
+          if (arm.patterns.length > 1) {
+            throw new CraftError(
+              'TypeChecker',
+              "El comodín '_' debe ir solo en su rama",
+              pattern.line,
+              pattern.column
+            );
+          }
+          sawWildcard = true;
+          armHasWildcard = true;
+          continue;
+        }
+
+        const litType: CraftType =
+          pattern.valueType === 'number'
+            ? NUMBER_TYPE
+            : pattern.valueType === 'string'
+              ? STRING_TYPE
+              : pattern.valueType === 'boolean'
+                ? BOOLEAN_TYPE
+                : NULL_TYPE;
+
+        if (!isAssignable(subjectType, litType)) {
+          throw new CraftError(
+            'TypeChecker',
+            `Patrón incompatible: '${typeToString(litType)}' no coincide con '${typeToString(subjectType)}'`,
+            pattern.line,
+            pattern.column
+          );
+        }
+
+        const key = `${pattern.valueType}:${String(pattern.value)}`;
+        if (seenLiterals.has(key)) {
+          throw new CraftError(
+            'TypeChecker',
+            `Patrón duplicado en 'match': ${String(pattern.value)}`,
+            pattern.line,
+            pattern.column
+          );
+        }
+        seenLiterals.add(key);
+
+        if (pattern.valueType === 'null') coveredNull = true;
+        if (pattern.valueType === 'boolean' && pattern.value === true) coveredTrue = true;
+        if (pattern.valueType === 'boolean' && pattern.value === false) coveredFalse = true;
+
+        armTypes.push(litType);
+      }
+
+      if (subject.kind === 'Identifier') {
+        if (armHasWildcard) {
+          armNarrowTypes.push(coveredNull && containsNull(subjectType) ? removeNull(subjectType) : undefined);
+        } else if (armTypes.length > 0) {
+          armNarrowTypes.push(makeUnion(armTypes));
+        } else {
+          armNarrowTypes.push(undefined);
+        }
+      } else {
+        armNarrowTypes.push(undefined);
+      }
+    }
+
+    const members = subjectType.kind === 'union' ? subjectType.types : [subjectType];
+    const exhaustive =
+      sawWildcard ||
+      members.every((m) => {
+        if (areTypesEqual(m, NULL_TYPE)) return coveredNull;
+        if (areTypesEqual(m, BOOLEAN_TYPE)) return coveredTrue && coveredFalse;
+        return false;
+      });
+
+    return { subjectType, exhaustive, armNarrowTypes };
+  }
+
+  private checkMatchStmt(stmt: MatchStmt): void {
+    const { exhaustive, armNarrowTypes } = this.analyzeMatchPatterns(
+      stmt.subject,
+      stmt.arms,
+      stmt.line,
+      stmt.column
+    );
+
+    if (exhaustive) {
+      this.exhaustiveMatches.add(stmt);
+    }
+
+    stmt.arms.forEach((arm, idx) => {
+      const narrowMap = new Map<string, CraftType>();
+      const narrowType = armNarrowTypes[idx];
+      if (stmt.subject.kind === 'Identifier' && narrowType) {
+        narrowMap.set(stmt.subject.name, narrowType);
+      }
+      this.withNarrowing(narrowMap, () => {
+        this.checkStatement(arm.body);
+      });
+    });
+  }
+
+  private checkMatchExpr(expr: MatchExpr, expectedType?: CraftType): CraftType {
+    const { exhaustive, armNarrowTypes } = this.analyzeMatchPatterns(
+      expr.subject,
+      expr.arms,
+      expr.line,
+      expr.column
+    );
+
+    if (!exhaustive) {
+      throw new CraftError(
+        'TypeChecker',
+        "La expresión 'match' debe ser exhaustiva (añade una rama '_' por defecto)",
+        expr.line,
+        expr.column
+      );
+    }
+
+    const resultTypes: CraftType[] = [];
+
+    expr.arms.forEach((arm, idx) => {
+      const narrowMap = new Map<string, CraftType>();
+      const narrowType = armNarrowTypes[idx];
+      if (expr.subject.kind === 'Identifier' && narrowType) {
+        narrowMap.set(expr.subject.name, narrowType);
+      }
+
+      const armType = this.withNarrowing(narrowMap, () =>
+        this.checkExpression(arm.value, expectedType)
+      );
+
+      if (areTypesEqual(armType, VOID_TYPE)) {
+        throw new CraftError(
+          'TypeChecker',
+          "Una rama de expresión 'match' no puede ser de tipo 'void'",
+          arm.value.line,
+          arm.value.column
+        );
+      }
+
+      resultTypes.push(armType);
+    });
+
+    return makeUnion(resultTypes);
+  }
+  
   private withNarrowing<T>(narrowMap: Map<string, CraftType>, fn: () => T): T {
     if (narrowMap.size === 0) return fn();
     const previousScope = this.currentScope;
@@ -1490,6 +1692,9 @@ export class TypeChecker {
 
         return calleeType.returnType;
       }
+
+      case 'MatchExpr':
+        return this.checkMatchExpr(expr, expectedType);
     }
   }
 
@@ -1777,6 +1982,11 @@ export class TypeChecker {
           this.definitelyReturns(stmt.thenBranch) &&
           this.definitelyReturns(stmt.elseBranch)
         );
+      case 'MatchStmt':
+        return (
+          this.exhaustiveMatches.has(stmt) &&
+          stmt.arms.every((arm) => this.definitelyReturns(arm.body))
+        );
       default:
         return false;
     }
@@ -1795,6 +2005,11 @@ export class TypeChecker {
           stmt.elseBranch !== undefined &&
           this.definitelyTerminates(stmt.thenBranch) &&
           this.definitelyTerminates(stmt.elseBranch)
+        );
+      case 'MatchStmt':
+        return (
+          this.exhaustiveMatches.has(stmt) &&
+          stmt.arms.every((arm) => this.definitelyTerminates(arm.body))
         );
       default:
         return false;

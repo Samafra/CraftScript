@@ -2,6 +2,9 @@ import {
   BlockStmt,
   Expression,
   IfStmt,
+  MatchExpr,
+  MatchPattern,
+  MatchStmt,
   Position,
   Program,
   Statement,
@@ -24,6 +27,7 @@ export class Emitter {
   private output = '';
   private genLine = 0;
   private genCol = 0;
+  private tempCounter = 0;
   private mapGen: SourceMapGenerator | null = null;
 
   public emit(program: Program): string {
@@ -39,6 +43,7 @@ export class Emitter {
     this.output = '';
     this.genLine = 0;
     this.genCol = 0;
+    this.tempCounter = 0;
     this.mapGen = new SourceMapGenerator();
 
     this.write('// Generado automáticamente por CraftScript v0.2\n\n');
@@ -223,6 +228,10 @@ export class Emitter {
           this.write(';');
         }
         break;
+
+      case 'MatchStmt':
+        this.emitMatchStmt(stmt);
+        break;
     }
   }
 
@@ -402,6 +411,97 @@ export class Emitter {
         });
         this.write(')');
         break;
+
+      case 'MatchExpr':
+        this.emitMatchExpr(expr);
+        break;
     }
+  }
+
+private emitMatchCondition(tempVar: string, patterns: MatchPattern[]): void {
+    patterns.forEach((p, idx) => {
+      if (idx > 0) this.write(' || ');
+      if (p.kind === 'LiteralPattern') {
+        const valStr = p.valueType === 'string' ? JSON.stringify(p.value) : String(p.value);
+        this.write(`${tempVar} === ${valStr}`, p);
+      }
+    });
+  }
+
+  private emitMatchStmt(stmt: MatchStmt): void {
+    const tempVar = `__match_${this.tempCounter++}`;
+    this.write(`${this.indent()}{\n`, stmt);
+    this.indentLevel++;
+
+    this.write(`${this.indent()}const ${tempVar} = `, stmt);
+    this.emitExpression(stmt.subject);
+    this.write(';\n');
+
+    stmt.arms.forEach((arm, idx) => {
+      const isWildcard = arm.patterns[0]?.kind === 'WildcardPattern';
+
+      if (idx === 0 && isWildcard) {
+        this.write(this.indent());
+      } else if (idx === 0) {
+        this.write(`${this.indent()}if (`, arm);
+        this.emitMatchCondition(tempVar, arm.patterns);
+        this.write(') ');
+      } else if (isWildcard) {
+        this.write(' else ');
+      } else {
+        this.write(' else if (', arm);
+        this.emitMatchCondition(tempVar, arm.patterns);
+        this.write(') ');
+      }
+
+      if (arm.body.kind === 'Block') {
+        this.emitBlock(arm.body);
+      } else if (idx === 0 && isWildcard) {
+        // Caso único '_', bloque limpio
+        this.write('{\n');
+        this.indentLevel++;
+        this.emitStatement(arm.body);
+        this.write('\n');
+        this.indentLevel--;
+        this.write(`${this.indent()}}`);
+      } else {
+        this.write('{\n');
+        this.indentLevel++;
+        this.emitStatement(arm.body);
+        this.write('\n');
+        this.indentLevel--;
+        this.write(`${this.indent()}}`);
+      }
+    });
+
+    this.write('\n');
+    this.indentLevel--;
+    this.write(`${this.indent()}}`);
+  }
+
+  private emitMatchExpr(expr: MatchExpr): void {
+    const tempVar = `__match_${this.tempCounter++}`;
+    this.write(`((${tempVar}) => {\n`, expr);
+    this.indentLevel++;
+
+    for (const arm of expr.arms) {
+      const isWildcard = arm.patterns[0]?.kind === 'WildcardPattern';
+      if (isWildcard) {
+        this.write(`${this.indent()}return `, arm);
+        this.emitExpression(arm.value);
+        this.write(';\n');
+      } else {
+        this.write(`${this.indent()}if (`, arm);
+        this.emitMatchCondition(tempVar, arm.patterns);
+        this.write(') return ');
+        this.emitExpression(arm.value);
+        this.write(';\n');
+      }
+    }
+
+    this.indentLevel--;
+    this.write(`${this.indent()}})(`);
+    this.emitExpression(expr.subject);
+    this.write(')');
   }
 }

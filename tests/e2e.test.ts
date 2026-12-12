@@ -165,4 +165,36 @@ describe('End-to-End (Compilación, Módulos, Ejecución y Source Maps)', () => 
     assert.equal(res.status, 0);
     assert.equal(res.stdout.trim(), 'TECLADO, MONITOR\ntrue');
   });
+
+  it('ejecuta match como expresión y sentencia con narrowing y múltiples patrones', () => {
+    const res = runCraftFiles(
+      {
+        'match.csc': `
+          fn estadoHttp(codigo: number): string {
+            return match (codigo) {
+              200 | 201 => "OK",
+              404 => "NOT_FOUND",
+              _ => "ERROR"
+            };
+          }
+
+          fn saludar(nombre: string | null): void {
+            match (nombre) {
+              null => print("Invitado");
+              _ => print(nombre.toUpperCase());
+            }
+          }
+
+          print(estadoHttp(201));
+          print(estadoHttp(500));
+          saludar(null);
+          saludar("samafra");
+        `,
+      },
+      'match.csc'
+    );
+
+    assert.equal(res.status, 0);
+    assert.equal(res.stdout.trim(), 'OK\nERROR\nInvitado\nSAMAFRA');
+  });
 });

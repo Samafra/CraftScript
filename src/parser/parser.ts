@@ -17,6 +17,11 @@ import {
   IfStmt,
   ImportSpecifier,
   ImportStmt,
+  MatchExpr,
+  MatchExprArm,
+  MatchPattern,
+  MatchStmt,
+  MatchStmtArm,
   Param,
   PrintStmt,
   Program,
@@ -83,6 +88,9 @@ export class Parser {
     }
     if (this.match(TokenType.FOR)) {
       return this.forStatement();
+    }
+    if (this.match(TokenType.MATCH)) {
+      return this.matchStatement();
     }
     if (this.match(TokenType.BREAK)) {
       return this.breakStatement();
@@ -865,6 +873,10 @@ private parseType(): TypeNode {
       };
     }
 
+    if (this.match(TokenType.MATCH)) {
+      return this.matchExpression();
+    }
+    
     const unexpected = this.peek();
     throw new CraftError(
       'Parser',
@@ -903,6 +915,156 @@ private parseType(): TypeNode {
   }
 
   // --- Utilidades del Parser ---
+  private parseMatchPatterns(): MatchPattern[] {
+    const patterns: MatchPattern[] = [];
+    do {
+      if (this.check(TokenType.IDENTIFIER) && this.peek().lexeme === '_') {
+        const t = this.advance();
+        patterns.push({ kind: 'WildcardPattern', line: t.line, column: t.column });
+      } else if (this.match(TokenType.NUMBER)) {
+        const t = this.previous();
+        patterns.push({
+          kind: 'LiteralPattern',
+          valueType: 'number',
+          value: Number(t.literal),
+          line: t.line,
+          column: t.column,
+        });
+      } else if (this.match(TokenType.MINUS)) {
+        const minus = this.previous();
+        const num = this.consume(
+          TokenType.NUMBER,
+          "Se esperaba un número después de '-' en el patrón de 'match'"
+        );
+        patterns.push({
+          kind: 'LiteralPattern',
+          valueType: 'number',
+          value: -Number(num.literal),
+          line: minus.line,
+          column: minus.column,
+        });
+      } else if (this.match(TokenType.STRING)) {
+        const t = this.previous();
+        patterns.push({
+          kind: 'LiteralPattern',
+          valueType: 'string',
+          value: String(t.literal ?? ''),
+          line: t.line,
+          column: t.column,
+        });
+      } else if (this.match(TokenType.TRUE, TokenType.FALSE)) {
+        const t = this.previous();
+        patterns.push({
+          kind: 'LiteralPattern',
+          valueType: 'boolean',
+          value: t.type === TokenType.TRUE,
+          line: t.line,
+          column: t.column,
+        });
+      } else if (this.match(TokenType.NULL)) {
+        const t = this.previous();
+        patterns.push({
+          kind: 'LiteralPattern',
+          valueType: 'null',
+          value: null,
+          line: t.line,
+          column: t.column,
+        });
+      } else {
+        const unexpected = this.peek();
+        throw new CraftError(
+          'Parser',
+          `Patrón inválido en 'match': se encontró '${unexpected.lexeme || 'EOF'}'`,
+          unexpected.line,
+          unexpected.column
+        );
+      }
+    } while (this.match(TokenType.PIPE));
+
+    return patterns;
+  }
+
+  private matchStatement(): MatchStmt {
+    const matchToken = this.previous();
+    this.consume(TokenType.LPAREN, "Se esperaba '(' después de 'match'");
+    const subject = this.expression();
+    this.consume(TokenType.RPAREN, "Se esperaba ')' después de la expresión del 'match'");
+    this.consume(TokenType.LBRACE, "Se esperaba '{' al inicio del 'match'");
+
+    const arms: MatchStmtArm[] = [];
+    while (!this.check(TokenType.RBRACE) && !this.isAtEnd()) {
+      const patterns = this.parseMatchPatterns();
+      const arrow = this.consume(TokenType.ARROW, "Se esperaba '=>' después del patrón");
+
+      let body: Statement;
+      if (this.check(TokenType.LBRACE)) {
+        body = this.blockStatement();
+        this.match(TokenType.COMMA);
+      } else if (this.match(TokenType.PRINT)) {
+        body = this.printStatement();
+        this.match(TokenType.COMMA);
+      } else if (this.match(TokenType.RETURN)) {
+        body = this.returnStatement();
+        this.match(TokenType.COMMA);
+      } else if (this.match(TokenType.BREAK)) {
+        body = this.breakStatement();
+        this.match(TokenType.COMMA);
+      } else if (this.match(TokenType.CONTINUE)) {
+        body = this.continueStatement();
+        this.match(TokenType.COMMA);
+      } else {
+        const expr = this.expression();
+        body = { kind: 'ExprStmt', expression: expr, line: expr.line, column: expr.column };
+        if (!this.check(TokenType.RBRACE)) {
+          this.consume(TokenType.COMMA, "Se esperaba ',' o '}' después de la rama del 'match'");
+        }
+      }
+
+      arms.push({ patterns, body, line: arrow.line, column: arrow.column });
+    }
+
+    this.consume(TokenType.RBRACE, "Se esperaba '}' al final del 'match'");
+    this.match(TokenType.SEMICOLON); // ';' opcional tras match como sentencia
+
+    return {
+      kind: 'MatchStmt',
+      subject,
+      arms,
+      line: matchToken.line,
+      column: matchToken.column,
+    };
+  }
+
+  private matchExpression(): MatchExpr {
+    const matchToken = this.previous();
+    this.consume(TokenType.LPAREN, "Se esperaba '(' después de 'match'");
+    const subject = this.expression();
+    this.consume(TokenType.RPAREN, "Se esperaba ')' después de la expresión del 'match'");
+    this.consume(TokenType.LBRACE, "Se esperaba '{' al inicio del 'match'");
+
+    const arms: MatchExprArm[] = [];
+    while (!this.check(TokenType.RBRACE) && !this.isAtEnd()) {
+      const patterns = this.parseMatchPatterns();
+      const arrow = this.consume(TokenType.ARROW, "Se esperaba '=>' después del patrón");
+      const value = this.expression();
+      arms.push({ patterns, value, line: arrow.line, column: arrow.column });
+
+      if (!this.check(TokenType.RBRACE)) {
+        this.consume(TokenType.COMMA, "Se esperaba ',' o '}' después de la rama del 'match'");
+      }
+    }
+
+    this.consume(TokenType.RBRACE, "Se esperaba '}' al final del 'match'");
+
+    return {
+      kind: 'MatchExpr',
+      subject,
+      arms,
+      line: matchToken.line,
+      column: matchToken.column,
+    };
+  }
+  
   private isArrowFunctionStart(): boolean {
     let offset = 0;
     let depth = 1;

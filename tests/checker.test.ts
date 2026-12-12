@@ -130,4 +130,51 @@ describe('TypeChecker', () => {
       (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
     );
   });
+
+  it('soporta match como expresión y sentencia con exhaustividad y narrowing', () => {
+    assert.doesNotThrow(() =>
+      check(`
+        fn codigoTexto(c: number): string {
+          return match (c) {
+            200 | 201 => "OK",
+            404 => "No encontrado",
+            _ => "Otro"
+          };
+        }
+
+        fn longitudSegura(s: string | null): number {
+          return match (s) {
+            null => 0,
+            _ => s.length
+          };
+        }
+
+        fn siNo(b: boolean): string {
+          match (b) {
+            true => { return "sí"; }
+            false => { return "no"; }
+          }
+        }
+      `)
+    );
+  });
+
+  it('detecta errores de exhaustividad, tipos y duplicados en match', () => {
+    assert.throws(
+      () => check('const x: string = match (1) { 1 => "uno" };'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('const x: string = match (1) { "mal" => "a", _ => "b" };'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('const x: string = match (1) { 1 => "a", 1 => "b", _ => "c" };'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('const x: string = match (1) { _ => "a", 1 => "b" };'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+  });
 });

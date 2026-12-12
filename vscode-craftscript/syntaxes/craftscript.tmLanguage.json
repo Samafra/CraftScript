@@ -75,7 +75,7 @@
       "patterns": [
         {
           "name": "keyword.control.craftscript",
-          "match": "\\b(if|else|while|for|in|break|continue|return|import|export|from|as)\\b"
+          "match": "\\b(if|else|while|for|in|match|break|continue|return|import|export|from|as)\\b"
         },
         {
           "name": "storage.type.craftscript",

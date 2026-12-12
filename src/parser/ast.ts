@@ -59,6 +59,7 @@ export type Statement =
   | ContinueStmt
   | ReturnStmt
   | PrintStmt
+  | MatchStmt
   | ExprStmt;
 
   export interface ForStmt extends Position {
@@ -178,10 +179,41 @@ export type Expression =
   | MemberExpr
   | StructLiteralExpr
   | ArrowFnExpr  
+  | MatchExpr
   | ArrayLiteralExpr
   | GroupingExpr
   | IdentifierExpr
   | LiteralExpr;
+
+  export type MatchPattern =
+    | (Position & { kind: 'WildcardPattern' })
+    | (Position & {
+      kind: 'LiteralPattern';
+      valueType: 'number' | 'string' | 'boolean' | 'null';
+      value: number | string | boolean | null;
+    });
+
+export interface MatchStmtArm extends Position {
+  patterns: MatchPattern[];
+  body: Statement;
+}
+
+export interface MatchStmt extends Position {
+  kind: 'MatchStmt';
+  subject: Expression;
+  arms: MatchStmtArm[];
+}
+
+export interface MatchExprArm extends Position {
+  patterns: MatchPattern[];
+  value: Expression;
+}
+
+export interface MatchExpr extends Position {
+  kind: 'MatchExpr';
+  subject: Expression;
+  arms: MatchExprArm[];
+}
 
 export interface ArrowParam extends Position {
   name: string;

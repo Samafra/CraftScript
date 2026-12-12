@@ -24,6 +24,7 @@ export enum TokenType {
   BREAK = 'BREAK',
   CONTINUE = 'CONTINUE',
   STRUCT = 'STRUCT',
+  MATCH = 'MATCH',
 
   // Identificadores y Literales
   IDENTIFIER = 'IDENTIFIER',
@@ -98,4 +99,5 @@ export const KEYWORDS = new Map<string, TokenType>([
   ['continue', TokenType.CONTINUE],
   ['struct', TokenType.STRUCT],
   ['null', TokenType.NULL],
+  ['match', TokenType.MATCH],
 ]);

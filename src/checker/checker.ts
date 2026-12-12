@@ -1,6 +1,7 @@
 import {
   ArrowFnExpr,
   AssignOp,
+  AwaitExpr,
   BlockStmt,
   Expression,
   FnDeclStmt,
@@ -120,6 +121,7 @@ export class TypeChecker {
   private collectedReturns: CraftType[] | null = null;
   private loopDepth = 0;
   private currentThisType: CraftType | null = null;
+  private currentIsAsync = false;
   private exhaustiveMatches = new WeakSet<MatchStmt>();
   private exports = new Map<string, ExportedSymbol>();
 
@@ -176,6 +178,19 @@ export class TypeChecker {
         return { kind: 'function', params, returnType };
       }
       case 'StructType': {
+        if (node.name === 'Promise') {
+          if (!node.typeArgs || node.typeArgs.length !== 1) {
+            throw new CraftError(
+              'TypeChecker',
+              "El tipo 'Promise' requiere exactamente 1 argumento de tipo (ej: Promise<string>)",
+              node.line,
+              node.column
+            );
+          }
+          const inner = this.resolveType(node.typeArgs[0]);
+          return { kind: 'promise', valueType: inner };
+        }
+
         const symbol = this.currentScope.lookup(node.name, node.line, node.column);
         if (!symbol.isType) {
           throw new CraftError(
@@ -412,9 +427,26 @@ export class TypeChecker {
           }
           paramTypes.push(pt);
         }
-        const returnType = method.returnType ? this.resolveType(method.returnType) : VOID_TYPE;
+        let returnType: CraftType;
+        if (method.isAsync) {
+          returnType = method.returnType
+            ? this.resolveType(method.returnType)
+            : { kind: 'promise', valueType: VOID_TYPE };
+          if (returnType.kind !== 'promise') {
+            throw new CraftError(
+              'TypeChecker',
+              `El método 'async' '${method.name}' debe retornar 'Promise<T>'`,
+              method.line,
+              method.column
+            );
+          }
+        } else {
+          returnType = method.returnType ? this.resolveType(method.returnType) : VOID_TYPE;
+        }
+
         structType.methods.set(method.name, {
           kind: 'function',
+          isAsync: method.isAsync,
           params: paramTypes,
           returnType,
         });
@@ -443,12 +475,14 @@ export class TypeChecker {
       const prevCollected = this.collectedReturns;
       const prevLoop = this.loopDepth;
       const prevThis = this.currentThisType;
+      const prevIsAsync = this.currentIsAsync;
 
       this.currentScope = new Scope(prevScope, true);
       this.currentReturnType = sig.returnType;
       this.collectedReturns = null;
       this.loopDepth = 0;
       this.currentThisType = thisType;
+      this.currentIsAsync = method.isAsync ?? false;
 
       if (structType.typeParams && stmt.typeParams) {
         stmt.typeParams.forEach((tp, idx) => {
@@ -480,12 +514,18 @@ export class TypeChecker {
         this.collectedReturns = prevCollected;
         this.loopDepth = prevLoop;
         this.currentThisType = prevThis;
+        this.currentIsAsync = prevIsAsync;
       }
 
-      if (!areTypesEqual(sig.returnType, VOID_TYPE) && !this.definitelyReturns(method.body)) {
+      const requiresReturn = method.isAsync
+        ? sig.returnType.kind === 'promise' &&
+          !areTypesEqual(sig.returnType.valueType, VOID_TYPE)
+        : !areTypesEqual(sig.returnType, VOID_TYPE);
+
+      if (requiresReturn && !this.definitelyReturns(method.body)) {
         throw new CraftError(
           'TypeChecker',
-          `El método '${stmt.name}.${method.name}' debe devolver '${typeToString(sig.returnType)}' en todas sus rutas`,
+          `El método '${stmt.name}.${method.name}' debe devolver un valor en todas sus rutas`,
           method.line,
           method.column
         );
@@ -585,7 +625,21 @@ export class TypeChecker {
         paramTypes.push(paramType);
       }
 
-      returnType = stmt.returnType ? this.resolveType(stmt.returnType) : VOID_TYPE;
+      if (stmt.isAsync) {
+        returnType = stmt.returnType
+          ? this.resolveType(stmt.returnType)
+          : { kind: 'promise', valueType: VOID_TYPE };
+        if (returnType.kind !== 'promise') {
+          throw new CraftError(
+            'TypeChecker',
+            `La función 'async' '${stmt.name}' debe retornar 'Promise<T>'`,
+            stmt.line,
+            stmt.column
+          );
+        }
+      } else {
+        returnType = stmt.returnType ? this.resolveType(stmt.returnType) : VOID_TYPE;
+      }
     } finally {
       this.currentScope = prevScope;
     }
@@ -593,6 +647,7 @@ export class TypeChecker {
     this.currentScope.define(stmt.name, {
       type: {
         kind: 'function',
+        isAsync: stmt.isAsync,
         typeParams,
         params: paramTypes,
         returnType,
@@ -701,8 +756,10 @@ export class TypeChecker {
         const previousCollected = this.collectedReturns;
         const previousLoopDepth = this.loopDepth;
         const previousThisType = this.currentThisType;
-        this.currentThisType = null;
+        const previousIsAsync = this.currentIsAsync;
 
+        this.currentThisType = null;
+        this.currentIsAsync = stmt.isAsync ?? false;
         this.currentScope = new Scope(previousScope, true);
         this.currentReturnType = fnSymbol.type.returnType;
         this.collectedReturns = null;
@@ -740,12 +797,20 @@ export class TypeChecker {
           this.collectedReturns = previousCollected;
           this.loopDepth = previousLoopDepth;
           this.currentThisType = previousThisType;
+          this.currentIsAsync = previousIsAsync;
         }
 
-        if (!areTypesEqual(fnSymbol.type.returnType, VOID_TYPE) && !this.definitelyReturns(stmt.body)) {
+        const requiresReturn =
+          fnSymbol.type.kind === 'function' &&
+          (stmt.isAsync
+            ? fnSymbol.type.returnType.kind === 'promise' &&
+              !areTypesEqual(fnSymbol.type.returnType.valueType, VOID_TYPE)
+            : !areTypesEqual(fnSymbol.type.returnType, VOID_TYPE));
+
+        if (requiresReturn && !this.definitelyReturns(stmt.body)) {
           throw new CraftError(
             'TypeChecker',
-            `La función '${stmt.name}' debe devolver un valor de tipo '${typeToString(fnSymbol.type.returnType)}' en todas sus rutas`,
+            `La función '${stmt.name}' debe devolver un valor en todas sus rutas`,
             stmt.line,
             stmt.column
           );
@@ -832,17 +897,22 @@ export class TypeChecker {
           );
         }
 
+        const expectedReturn =
+          this.currentIsAsync && this.currentReturnType.kind === 'promise'
+            ? this.currentReturnType.valueType
+            : this.currentReturnType;
+
         if (!stmt.value) {
-          if (!areTypesEqual(this.currentReturnType, VOID_TYPE)) {
+          if (!areTypesEqual(expectedReturn, VOID_TYPE)) {
             throw new CraftError(
               'TypeChecker',
-              `Se esperaba retornar un valor de tipo '${typeToString(this.currentReturnType)}'`,
+              `Se esperaba retornar un valor de tipo '${typeToString(expectedReturn)}'`,
               stmt.line,
               stmt.column
             );
           }
         } else {
-          if (areTypesEqual(this.currentReturnType, VOID_TYPE)) {
+          if (areTypesEqual(expectedReturn, VOID_TYPE)) {
             throw new CraftError(
               'TypeChecker',
               "Una función 'void' no puede retornar un valor",
@@ -850,11 +920,14 @@ export class TypeChecker {
               stmt.column
             );
           }
-          const valueType = this.checkExpression(stmt.value, this.currentReturnType);
-          if (!isAssignable(this.currentReturnType, valueType)) {
+          const valueType = this.checkExpression(stmt.value, expectedReturn);
+          if (
+            !isAssignable(expectedReturn, valueType) &&
+            !(this.currentIsAsync && isAssignable(this.currentReturnType, valueType))
+          ) {
             throw new CraftError(
               'TypeChecker',
-              `Tipo de retorno incompatible: se esperaba '${typeToString(this.currentReturnType)}', se encontró '${typeToString(valueType)}'`,
+              `Tipo de retorno incompatible: se esperaba '${typeToString(expectedReturn)}', se encontró '${typeToString(valueType)}'`,
               stmt.value.line,
               stmt.value.column
             );
@@ -2250,6 +2323,22 @@ export class TypeChecker {
           );
         }
         return this.currentThisType;
+
+      case 'Await': {
+        if (!this.currentIsAsync) {
+          throw new CraftError(
+            'TypeChecker',
+            "'await' solo puede usarse dentro de una función o método 'async'",
+            expr.line,
+            expr.column
+          );
+        }
+        const valType = this.checkExpression(expr.expression);
+        if (valType.kind === 'promise') {
+          return valType.valueType;
+        }
+        return valType;
+      }
     }
   }
 

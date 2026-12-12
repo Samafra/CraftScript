@@ -240,7 +240,8 @@ export class Emitter {
       return;
     }
 
-    this.write(`function ${stmt.name}(`, stmt);
+    const asyncPrefix = stmt.isAsync ? 'async ' : '';
+    this.write(`${asyncPrefix}function ${stmt.name}(`, stmt);
     stmt.params.forEach((p, idx) => {
       if (idx > 0) this.write(', ');
       this.write(p.name, p);
@@ -267,7 +268,8 @@ export class Emitter {
     }
 
     for (const method of stmt.methods) {
-      this.write(`${this.indent()}${method.name}(`, method);
+      const asyncPrefix = method.isAsync ? 'async ' : '';
+      this.write(`${this.indent()}${asyncPrefix}${method.name}(`, method);
       method.params.forEach((p, idx) => {
         if (idx > 0) this.write(', ');
         this.write(p.name, p);
@@ -349,7 +351,8 @@ export class Emitter {
         break;
 
       case 'ArrowFn': {
-        this.write('(', expr);
+        const asyncPrefix = expr.isAsync ? 'async ' : '';
+        this.write(`${asyncPrefix}(`, expr);
         expr.params.forEach((p, idx) => {
           if (idx > 0) this.write(', ');
           this.write(p.name, p);
@@ -402,6 +405,11 @@ export class Emitter {
         this.emitExpression(expr.value);
         break;
 
+      case 'Await':
+        this.write('await ', expr);
+        this.emitExpression(expr.expression);
+        break;
+        
       case 'Unary':
         if (
           expr.operator === '-' &&

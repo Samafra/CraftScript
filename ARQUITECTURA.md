@@ -72,9 +72,10 @@ craftscript/
 - `T1 | T2`: Tipos Unión (ej. `string | null`) con *Type Narrowing* automático.
 - `(T1, T2) => R`: Tipos de función para callbacks, variables y campos de struct.
 - `Genéricos`: Funciones y structs parametrizados con `<T, U...>` e inferencia automática.
+- `Promise<T>`: Tipo para operaciones asíncronas devueltas por funciones async.
 
 ### 4.2 Palabras Reservadas
-`let`, `const`, `fn`, `struct`, `return`, `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `true`, `false`, `null`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`, `match`, `this`.
+`let`, `const`, `fn`, `struct`, `return`, `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `true`, `false`, `null`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`, `match`, `this`, `async`, `await`.
 
 ### 4.3 Gramática Formal (EBNF simplificada)
 
@@ -101,7 +102,7 @@ Statement      := VarDecl
                 | Block ;
 
 VarDecl        := ("let" | "const") IDENTIFIER (":" Type)? "=" Expression ";" ;
-FnDecl         := "fn" IDENTIFIER ("<" TypeParams ">")? "(" ParamList? ")" (":" Type)? Block ;
+FnDecl         := "async"? "fn" IDENTIFIER ("<" TypeParams ">")? "(" ParamList? ")" (":" Type)? Block ;
 TypeParams     := IDENTIFIER ("," IDENTIFIER)* ;
 TypeArgs       := Type ("," Type)* ;
 ParamList      := Param ("," Param)* ;
@@ -133,7 +134,7 @@ Equality       := Comparison (("==" | "!=") Comparison)* ;
 Comparison     := Term (("<" | "<=" | ">" | ">=") Term)* ;
 Term           := Factor (("+" | "-") Factor)* ;
 Factor         := Unary (("*" | "/") Unary)* ;
-Unary          := ("!" | "-" | "++" | "--") Unary | Call ;
+Unary          := ("!" | "-" | "++" | "--" | "await") Unary | Call ;
 Call           := Primary ("<" TypeArgs ">")? ("(" ArgList? ")" | "[" Expression "]" | "." IDENTIFIER)* ("++" | "--")? ;
 Primary        := NUMBER | STRING | TEMPLATE | "true" | "false" | "null" | "this" | IDENTIFIER | StructLiteral | ArrowFn | MatchExpr | ArrayLiteral | "(" Expression ")" ;
 ArrowFn        := "(" (IDENTIFIER (":" Type)? ("," IDENTIFIER (":" Type)?)*)? ")" (":" Type)? "=>" (Block | Expression) ;
@@ -176,5 +177,5 @@ ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 - [x] v0.4: Template Strings (`` `Hola ${x}` ``) y operadores compuestos (`+=`, `-=`, `*=`, `/=`, `++`, `--`)
 - [x] v0.4: Métodos dentro de `struct` (`this`)
 - [x] v0.4: Genéricos (`<T>`) en funciones y `struct`
-- [ ] v0.4: Asincronía (`async` / `await` y `Promise<T>`)
+- [x] v0.4: Asincronía (`async` / `await` y `Promise<T>`)
 - [ ] v0.4: LSP Avanzado en VS Code (Hover, Ir a Definición y Autocompletado)

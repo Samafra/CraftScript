@@ -138,6 +138,7 @@ export interface Param extends Position {
 export interface FnDeclStmt extends Position {
   kind: 'FnDecl';
   name: string;
+  isAsync?: boolean;
   typeParams?: TypeParam[];
   params: Param[];
   returnType?: TypeNode;
@@ -183,6 +184,7 @@ export type Expression =
   | UpdateExpr
   | BinaryExpr
   | UnaryExpr
+  | AwaitExpr
   | CallExpr
   | IndexExpr
   | MemberExpr
@@ -195,6 +197,11 @@ export type Expression =
   | IdentifierExpr
   | ThisExpr
   | LiteralExpr;
+
+  export interface AwaitExpr extends Position {
+    kind: 'Await';
+    expression: Expression;
+  }
 
   export interface ThisExpr extends Position {
     kind: 'This';
@@ -237,6 +244,7 @@ export interface ArrowParam extends Position {
 
 export interface ArrowFnExpr extends Position {
   kind: 'ArrowFn';
+  isAsync?: boolean;
   params: ArrowParam[];
   returnType?: TypeNode;
   body: BlockStmt | Expression;

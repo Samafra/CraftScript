@@ -27,6 +27,8 @@ export enum TokenType {
   MATCH = 'MATCH',
   TEMPLATE = 'TEMPLATE',
   THIS = 'THIS',
+  ASYNC = 'ASYNC',
+  AWAIT = 'AWAIT',
 
   // Operadores compuestos e incremento/decremento
   PLUS_ASSIGN = 'PLUS_ASSIGN',   // +=
@@ -116,4 +118,6 @@ export const KEYWORDS = new Map<string, TokenType>([
   ['null', TokenType.NULL],
   ['match', TokenType.MATCH],
   ['this', TokenType.THIS],
+  ['async', TokenType.ASYNC],
+  ['await', TokenType.AWAIT],
 ]);

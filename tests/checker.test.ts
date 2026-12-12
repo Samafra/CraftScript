@@ -330,4 +330,47 @@ describe('TypeChecker', () => {
       (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
     );
   });
+
+  it('soporta async, await y Promise<T> en funciones y métodos', () => {
+    assert.doesNotThrow(() =>
+      check(`
+        async fn obtenerTexto(): Promise<string> {
+          return "ok";
+        }
+
+        async fn vacio(): Promise<void> {
+          print("nada");
+        }
+
+        struct Servicio {
+          async fn consultar(id: number): Promise<string> {
+            return "resultado";
+          }
+        }
+
+        async fn test(): Promise<number> {
+          const s: string = await obtenerTexto();
+          await vacio();
+          const serv = Servicio {};
+          const res: string = await serv.consultar(1);
+          return 42;
+        }
+      `)
+    );
+  });
+
+  it('bloquea await fuera de contexto async y retornos incompatibles con Promise', () => {
+    assert.throws(
+      () => check('fn f(): void { await 1; }'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('async fn f(): string { return "mal"; }'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('async fn f(): Promise<number> { return "no numero"; }'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+  });
 });

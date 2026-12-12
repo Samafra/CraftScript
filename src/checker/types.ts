@@ -5,9 +5,15 @@ export interface TypeVarType {
 
 export interface FunctionType {
   kind: 'function';
+  isAsync?: boolean;
   typeParams?: TypeVarType[];
   params: CraftType[];
   returnType: CraftType;
+}
+
+export interface PromiseType {
+  kind: 'promise';
+  valueType: CraftType;
 }
 
 export interface StructType {
@@ -25,6 +31,7 @@ export type CraftType =
   | { kind: 'primitive'; name: 'number' | 'string' | 'boolean' | 'void' | 'null' }
   | { kind: 'array'; elementType: CraftType }
   | { kind: 'emptyArray' }
+  | PromiseType
   | TypeVarType
   | StructType
   | { kind: 'union'; types: CraftType[] }
@@ -100,6 +107,8 @@ export function typeToString(type: CraftType): string {
       const params = type.params.map(typeToString).join(', ');
       return `${tp}(${params}) => ${typeToString(type.returnType)}`;
     }
+    case 'promise':
+      return `Promise<${typeToString(type.valueType)}>`;
   }
 }
 
@@ -131,11 +140,17 @@ export function areTypesEqual(a: CraftType, b: CraftType): boolean {
         areTypesEqual(a.returnType, b.returnType) &&
         a.params.every((p, i) => areTypesEqual(p, b.params[i]))
       );
+    case 'promise':
+      return b.kind === 'promise' && areTypesEqual(a.valueType, b.valueType);
   }
 }
 
 export function isAssignable(target: CraftType, source: CraftType): boolean {
   if (areTypesEqual(target, source)) return true;
+
+  if (target.kind === 'promise' && source.kind === 'promise') {
+    return isAssignable(target.valueType, source.valueType);
+  }
 
   if (source.kind === 'union') {
     return source.types.every((member) => isAssignable(target, member));
@@ -221,6 +236,8 @@ export function substituteType(type: CraftType, subst: Map<TypeVarType, CraftTyp
         return instantiateStruct(type.genericBase, newArgs);
       }
       return type;
+    case 'promise':
+      return { kind: 'promise', valueType: substituteType(type.valueType, subst) };
   }
 }
 
@@ -239,6 +256,8 @@ export function hasTypeVar(type: CraftType): boolean {
       return type.params.some(hasTypeVar) || hasTypeVar(type.returnType);
     case 'struct':
       return type.typeArgs ? type.typeArgs.some(hasTypeVar) : false;
+    case 'promise':
+      return hasTypeVar(type.valueType);
   }
 }
 
@@ -247,6 +266,11 @@ export function unifyTypes(
   actual: CraftType,
   inferred: Map<TypeVarType, CraftType>
 ): void {
+  if (pattern.kind === 'promise' && actual.kind === 'promise') {
+    unifyTypes(pattern.valueType, actual.valueType, inferred);
+    return;
+  }
+  
   if (actual.kind === 'emptyArray') return;
 
   if (pattern.kind === 'typeVar') {

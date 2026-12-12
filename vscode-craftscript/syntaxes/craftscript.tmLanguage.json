@@ -100,11 +100,11 @@
       "patterns": [
         {
           "name": "keyword.control.craftscript",
-          "match": "\\b(if|else|while|for|in|match|break|continue|return|import|export|from|as)\\b"
+          "match": "\\b(if|else|while|for|in|match|break|continue|return|import|export|from|as|await)\\b"
         },
         {
           "name": "storage.type.craftscript",
-          "match": "\\b(let|const|fn|struct)\\b"
+          "match": "\\b(let|const|fn|struct|async)\\b"
         },
         {
           "name": "support.function.builtin.craftscript",
@@ -128,7 +128,7 @@
       "patterns": [
         {
           "name": "support.type.primitive.craftscript",
-          "match": "\\b(number|string|boolean|void)\\b"
+          "match": "\\b(number|string|boolean|void|null|Promise)\\b"
         },
         {
           "name": "entity.name.type.craftscript",

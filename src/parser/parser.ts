@@ -5,6 +5,7 @@ import {
   ArrowFnExpr,
   ArrowParam,
   AssignOp,
+  AwaitExpr,
   BinaryOp,
   BlockStmt,
   BreakStmt,
@@ -97,8 +98,12 @@ export class Parser {
     if (this.match(TokenType.LET, TokenType.CONST)) {
       return this.varDeclaration(this.previous().type === TokenType.CONST);
     }
+    if (this.match(TokenType.ASYNC)) {
+      this.consume(TokenType.FN, "Se esperaba 'fn' después de 'async'");
+      return this.fnDeclaration(true);
+    }
     if (this.match(TokenType.FN)) {
-      return this.fnDeclaration();
+      return this.fnDeclaration(false);
     }
     if (this.match(TokenType.IF)) {
       return this.ifStatement();
@@ -206,6 +211,17 @@ export class Parser {
       };
     }
 
+    if (this.match(TokenType.ASYNC)) {
+      this.consume(TokenType.FN, "Se esperaba 'fn' después de 'async'");
+      const decl = this.fnDeclaration(true);
+      return {
+        kind: 'Export',
+        declaration: decl,
+        line: exportToken.line,
+        column: exportToken.column,
+      };
+    }
+
     const unexpected = this.peek();
     throw new CraftError(
       'Parser',
@@ -228,8 +244,11 @@ export class Parser {
     const methods: FnDeclStmt[] = [];
 
     while (!this.check(TokenType.RBRACE) && !this.isAtEnd()) {
-      if (this.match(TokenType.FN)) {
-        methods.push(this.fnDeclaration());
+      if (this.match(TokenType.ASYNC)) {
+        this.consume(TokenType.FN, "Se esperaba 'fn' después de 'async'");
+        methods.push(this.fnDeclaration(true));
+      } else if (this.match(TokenType.FN)) {
+        methods.push(this.fnDeclaration(false));
       } else {
         const fieldName = this.consume(
           TokenType.IDENTIFIER,
@@ -284,7 +303,7 @@ export class Parser {
     };
   }
 
-  private fnDeclaration(): FnDeclStmt {
+  private fnDeclaration(isAsync = false): FnDeclStmt {
     const fnToken = this.previous();
     const nameToken = this.consume(TokenType.IDENTIFIER, 'Se esperaba el nombre de la función');
     const typeParams = this.parseTypeParams();
@@ -316,6 +335,7 @@ export class Parser {
     return {
       kind: 'FnDecl',
       name: nameToken.lexeme,
+      isAsync,
       typeParams,
       params,
       returnType,
@@ -780,6 +800,17 @@ private parseType(): TypeNode {
   }
 
   private unary(): Expression {
+    if (this.match(TokenType.AWAIT)) {
+      const opToken = this.previous();
+      const expr = this.unary();
+      return {
+        kind: 'Await',
+        expression: expr,
+        line: opToken.line,
+        column: opToken.column,
+      };
+    }
+
     if (this.match(TokenType.PLUS_PLUS, TokenType.MINUS_MINUS)) {
       const opToken = this.previous();
       const target = this.call();
@@ -907,6 +938,12 @@ private parseType(): TypeNode {
   }
 
   private primary(): Expression {
+    if (this.match(TokenType.ASYNC)) {
+      const asyncToken = this.previous();
+      this.consume(TokenType.LPAREN, "Se esperaba '(' después de 'async'");
+      return this.arrowFunction(asyncToken, true);
+    }
+
     if (this.match(TokenType.NUMBER)) {
       const t = this.previous();
       return {
@@ -1286,7 +1323,7 @@ private parseType(): TypeNode {
     return false;
   }
 
-  private arrowFunction(lparen: Token): ArrowFnExpr {
+  private arrowFunction(startToken: Token, isAsync = false): ArrowFnExpr {
     const params: ArrowParam[] = [];
     if (!this.check(TokenType.RPAREN)) {
       do {
@@ -1320,13 +1357,15 @@ private parseType(): TypeNode {
       ? this.blockStatement()
       : this.expression();
 
+      
     return {
       kind: 'ArrowFn',
+      isAsync,
       params,
       returnType,
       body,
-      line: lparen.line,
-      column: lparen.column,
+      line: startToken.line,
+      column: startToken.column,
     };
   }
   

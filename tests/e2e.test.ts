@@ -309,4 +309,35 @@ describe('End-to-End (Compilación, Módulos, Ejecución y Source Maps)', () => 
     assert.equal(res.status, 0);
     assert.equal(res.stdout.trim(), 'CraftScript | CraftScript');
   });
+
+  it('ejecuta funciones y métodos asíncronos con await', () => {
+    const res = runCraftFiles(
+      {
+        'async_app.csc': `
+          async fn saludar(nombre: string): Promise<string> {
+            return \`Hola, \${nombre}\`;
+          }
+
+          struct Calculadora {
+            async fn sumarAsync(a: number, b: number): Promise<number> {
+              return a + b;
+            }
+          }
+
+          async fn main(): Promise<void> {
+            const saludo = await saludar("CraftScript");
+            const calc = Calculadora {};
+            const res = await calc.sumarAsync(20, 22);
+            print(\`\${saludo} | Total: \${res}\`);
+          }
+
+          main();
+        `,
+      },
+      'async_app.csc'
+    );
+
+    assert.equal(res.status, 0);
+    assert.equal(res.stdout.trim(), 'Hola, CraftScript | Total: 42');
+  });
 });

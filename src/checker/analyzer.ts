@@ -43,6 +43,14 @@ export interface CompletionItemData {
   documentation?: string;
 }
 
+interface ScopeEntry {
+  filePath: string;
+  line: number;
+  column: number;
+  kind: SymbolOccurrence['kind'];
+  type: CraftType;
+}
+
 export class SemanticAnalyzer {
   constructor(
     private readonly modules: Map<string, { filePath: string; ast: Program; nodeTypes?: Map<Expression, CraftType> }>,
@@ -98,7 +106,6 @@ export class SemanticAnalyzer {
     const currentLine = lines[line1 - 1] ?? '';
     const textBeforeCursor = currentLine.slice(0, col1 - 1);
 
-    // 1. Completado tras punto: objeto.
     const dotMatch = /([a-zA-Z_][a-zA-Z0-9_]*)\.\s*$/.exec(textBeforeCursor);
     if (dotMatch) {
       const targetName = dotMatch[1];
@@ -109,7 +116,6 @@ export class SemanticAnalyzer {
       return [];
     }
 
-    // 2. Completado general de palabras clave, tipos e identificadores
     const items: CompletionItemData[] = [];
     const keywords = [
       'let', 'const', 'fn', 'struct', 'if', 'else', 'while', 'for', 'in',
@@ -138,7 +144,7 @@ export class SemanticAnalyzer {
   }
 
   private findSymbolAt(filePath: string, line1: number, col1: number): SymbolOccurrence | null {
-    const mod = this.modules.get(filePath);
+    const mod = this.modules.get(filePath) ?? this.findModuleByPath(filePath);
     if (!mod) return null;
 
     const allSymbols = this.collectAllSymbolsInModule(filePath, mod);
@@ -151,18 +157,77 @@ export class SemanticAnalyzer {
     return null;
   }
 
+  private findModuleByPath(filePath: string) {
+    const target = resolve(filePath);
+    for (const [p, mod] of this.modules) {
+      if (resolve(p) === target) return mod;
+    }
+    return undefined;
+  }
+
   private collectAllSymbolsInModule(
     filePath: string,
     mod: { filePath: string; ast: Program; nodeTypes?: Map<Expression, CraftType> }
   ): SymbolOccurrence[] {
     const symbols: SymbolOccurrence[] = [];
     const nodeTypes = mod.nodeTypes ?? new Map<Expression, CraftType>();
+    const scopeStack: Array<Map<string, ScopeEntry>> = [new Map()];
+
+    const currentScope = () => scopeStack[scopeStack.length - 1];
+    const pushScope = () => scopeStack.push(new Map());
+    const popScope = () => scopeStack.pop();
+
+    const lookupScope = (name: string): ScopeEntry | undefined => {
+      for (let i = scopeStack.length - 1; i >= 0; i--) {
+        const found = scopeStack[i].get(name);
+        if (found) return found;
+      }
+      return undefined;
+    };
+
+    // Pre-registrar elementos globales del archivo actual
+    for (const stmt of mod.ast.body) {
+      if (stmt.kind === 'VarDecl') {
+        currentScope().set(stmt.name, {
+          filePath,
+          line: stmt.line,
+          column: stmt.column + (stmt.isConst ? 6 : 4),
+          kind: 'variable',
+          type: nodeTypes.get(stmt.initializer) ?? { kind: 'primitive', name: 'string' },
+        });
+      } else if (stmt.kind === 'FnDecl') {
+        currentScope().set(stmt.name, {
+          filePath,
+          line: stmt.line,
+          column: stmt.column + (stmt.isAsync ? 9 : 3),
+          kind: 'function',
+          type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
+        });
+      } else if (stmt.kind === 'StructDecl') {
+        currentScope().set(stmt.name, {
+          filePath,
+          line: stmt.line,
+          column: stmt.column + 7,
+          kind: 'struct',
+          type: { kind: 'struct', name: stmt.name, fields: new Map(), methods: new Map() },
+        });
+      } else if (stmt.kind === 'Export') {
+        const d = stmt.declaration;
+        currentScope().set(d.name, {
+          filePath,
+          line: d.line,
+          column: d.column + (d.kind === 'VarDecl' ? (d.isConst ? 6 : 4) : d.kind === 'StructDecl' ? 7 : 3),
+          kind: d.kind === 'VarDecl' ? 'variable' : d.kind === 'StructDecl' ? 'struct' : 'function',
+          type: { kind: 'primitive', name: 'string' },
+        });
+      }
+    }
 
     const checkExpr = (expr: Expression): void => {
       switch (expr.kind) {
         case 'Identifier': {
           const t = nodeTypes.get(expr) ?? this.getTypeOfSymbol(filePath, expr.name) ?? { kind: 'primitive', name: 'string' };
-          const def = this.resolveSymbolOrigin(filePath, expr.name);
+          const def = lookupScope(expr.name) ?? this.resolveImportedSymbol(filePath, expr.name);
           symbols.push({
             name: expr.name,
             kind: def?.kind ?? 'variable',
@@ -209,7 +274,7 @@ export class SemanticAnalyzer {
           break;
         }
         case 'StructLiteral': {
-          const structDef = this.resolveSymbolOrigin(filePath, expr.structName);
+          const structDef = lookupScope(expr.structName) ?? this.resolveImportedSymbol(filePath, expr.structName);
           const structType = nodeTypes.get(expr) ?? {
             kind: 'struct',
             name: expr.structName,
@@ -252,11 +317,33 @@ export class SemanticAnalyzer {
           checkExpr(expr.expression);
           break;
         case 'ArrowFn':
+          pushScope();
+          expr.params.forEach((p) => {
+            currentScope().set(p.name, {
+              filePath,
+              line: p.line,
+              column: p.column,
+              kind: 'parameter',
+              type: { kind: 'primitive', name: 'string' },
+            });
+            symbols.push({
+              name: p.name,
+              kind: 'parameter',
+              type: { kind: 'primitive', name: 'string' },
+              line: p.line,
+              column: p.column,
+              length: p.name.length,
+              defFilePath: filePath,
+              defLine: p.line,
+              defColumn: p.column,
+            });
+          });
           if (expr.body.kind === 'Block') {
             checkStatements(expr.body.statements);
           } else {
             checkExpr(expr.body);
           }
+          popScope();
           break;
         case 'MatchExpr':
           checkExpr(expr.subject);
@@ -278,33 +365,57 @@ export class SemanticAnalyzer {
         switch (stmt.kind) {
           case 'VarDecl': {
             const varType = nodeTypes.get(stmt.initializer) ?? { kind: 'primitive', name: 'string' };
+            const varCol = stmt.column + (stmt.isConst ? 6 : 4);
+            currentScope().set(stmt.name, {
+              filePath,
+              line: stmt.line,
+              column: varCol,
+              kind: 'variable',
+              type: varType,
+            });
             symbols.push({
               name: stmt.name,
               kind: 'variable',
               type: varType,
               line: stmt.line,
-              column: stmt.column + (stmt.isConst ? 6 : 4),
+              column: varCol,
               length: stmt.name.length,
               defFilePath: filePath,
               defLine: stmt.line,
-              defColumn: stmt.column + (stmt.isConst ? 6 : 4),
+              defColumn: varCol,
             });
             checkExpr(stmt.initializer);
             break;
           }
-          case 'FnDecl':
+          case 'FnDecl': {
+            const fnCol = stmt.column + (stmt.isAsync ? 9 : 3);
+            currentScope().set(stmt.name, {
+              filePath,
+              line: stmt.line,
+              column: fnCol,
+              kind: 'function',
+              type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
+            });
             symbols.push({
               name: stmt.name,
               kind: 'function',
               type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
               line: stmt.line,
-              column: stmt.column + (stmt.isAsync ? 9 : 3),
+              column: fnCol,
               length: stmt.name.length,
               defFilePath: filePath,
               defLine: stmt.line,
-              defColumn: stmt.column + (stmt.isAsync ? 9 : 3),
+              defColumn: fnCol,
             });
+            pushScope();
             stmt.params.forEach((p) => {
+              currentScope().set(p.name, {
+                filePath,
+                line: p.line,
+                column: p.column,
+                kind: 'parameter',
+                type: { kind: 'primitive', name: 'string' },
+              });
               symbols.push({
                 name: p.name,
                 kind: 'parameter',
@@ -318,7 +429,9 @@ export class SemanticAnalyzer {
               });
             });
             checkStatements(stmt.body.statements);
+            popScope();
             break;
+          }
           case 'StructDecl':
             symbols.push({
               name: stmt.name,
@@ -345,36 +458,66 @@ export class SemanticAnalyzer {
               });
             }
             for (const m of stmt.methods) {
+              const mCol = m.column + (m.isAsync ? 9 : 3);
               symbols.push({
                 name: m.name,
                 kind: 'method',
                 type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
                 line: m.line,
-                column: m.column + (m.isAsync ? 9 : 3),
+                column: mCol,
                 length: m.name.length,
                 defFilePath: filePath,
                 defLine: m.line,
-                defColumn: m.column + (m.isAsync ? 9 : 3),
+                defColumn: mCol,
+              });
+              pushScope();
+              m.params.forEach((p) => {
+                currentScope().set(p.name, {
+                  filePath,
+                  line: p.line,
+                  column: p.column,
+                  kind: 'parameter',
+                  type: { kind: 'primitive', name: 'string' },
+                });
+                symbols.push({
+                  name: p.name,
+                  kind: 'parameter',
+                  type: { kind: 'primitive', name: 'string' },
+                  line: p.line,
+                  column: p.column,
+                  length: p.name.length,
+                  defFilePath: filePath,
+                  defLine: p.line,
+                  defColumn: p.column,
+                });
               });
               checkStatements(m.body.statements);
+              popScope();
             }
             break;
           case 'If':
             checkExpr(stmt.condition);
+            pushScope();
             checkStatements(stmt.thenBranch.statements);
+            popScope();
             if (stmt.elseBranch) {
               if (stmt.elseBranch.kind === 'If') {
                 checkStatements([stmt.elseBranch]);
               } else {
+                pushScope();
                 checkStatements(stmt.elseBranch.statements);
+                popScope();
               }
             }
             break;
           case 'While':
             checkExpr(stmt.condition);
+            pushScope();
             checkStatements(stmt.body.statements);
+            popScope();
             break;
           case 'For':
+            pushScope();
             if (stmt.initializer) {
               if (stmt.initializer.kind === 'VarDecl') {
                 checkStatements([stmt.initializer]);
@@ -385,9 +528,18 @@ export class SemanticAnalyzer {
             if (stmt.condition) checkExpr(stmt.condition);
             if (stmt.increment) checkExpr(stmt.increment);
             checkStatements(stmt.body.statements);
+            popScope();
             break;
           case 'ForIn':
+            pushScope();
             checkExpr(stmt.iterable);
+            currentScope().set(stmt.variable, {
+              filePath,
+              line: stmt.line,
+              column: stmt.column + 5,
+              kind: 'variable',
+              type: { kind: 'primitive', name: 'string' },
+            });
             symbols.push({
               name: stmt.variable,
               kind: 'variable',
@@ -400,10 +552,15 @@ export class SemanticAnalyzer {
               defColumn: stmt.column + 5,
             });
             checkStatements(stmt.body.statements);
+            popScope();
             break;
           case 'MatchStmt':
             checkExpr(stmt.subject);
-            stmt.arms.forEach((a) => checkStatements([a.body]));
+            stmt.arms.forEach((a) => {
+              pushScope();
+              checkStatements([a.body]);
+              popScope();
+            });
             break;
           case 'Return':
             if (stmt.value) checkExpr(stmt.value);
@@ -415,7 +572,9 @@ export class SemanticAnalyzer {
             checkExpr(stmt.expression);
             break;
           case 'Block':
+            pushScope();
             checkStatements(stmt.statements);
+            popScope();
             break;
           case 'Export':
             checkStatements([stmt.declaration]);
@@ -428,44 +587,36 @@ export class SemanticAnalyzer {
     return symbols;
   }
 
-  private resolveSymbolOrigin(
-    currentFile: string,
-    name: string
-  ): { filePath: string; line: number; column: number; kind: SymbolOccurrence['kind'] } | null {
-    const mod = this.modules.get(currentFile);
+  private resolveImportedSymbol(currentFile: string, name: string): ScopeEntry | null {
+    const mod = this.modules.get(currentFile) ?? this.findModuleByPath(currentFile);
     if (!mod) return null;
 
     for (const stmt of mod.ast.body) {
-      if (stmt.kind === 'VarDecl' && stmt.name === name) {
-        return { filePath: currentFile, line: stmt.line, column: stmt.column + (stmt.isConst ? 6 : 4), kind: 'variable' };
-      }
-      if (stmt.kind === 'FnDecl' && stmt.name === name) {
-        return { filePath: currentFile, line: stmt.line, column: stmt.column + (stmt.isAsync ? 9 : 3), kind: 'function' };
-      }
-      if (stmt.kind === 'StructDecl' && stmt.name === name) {
-        return { filePath: currentFile, line: stmt.line, column: stmt.column + 7, kind: 'struct' };
-      }
-      if (stmt.kind === 'Export') {
-        if (stmt.declaration.name === name) {
-          const d = stmt.declaration;
-          return {
-            filePath: currentFile,
-            line: d.line,
-            column: d.column + (d.kind === 'VarDecl' ? (d.isConst ? 6 : 4) : d.kind === 'StructDecl' ? 7 : 3),
-            kind: d.kind === 'VarDecl' ? 'variable' : d.kind === 'StructDecl' ? 'struct' : 'function',
-          };
-        }
-      }
       if (stmt.kind === 'Import') {
         for (const spec of stmt.specifiers) {
           if (spec.local === name) {
             const depPath = resolve(dirname(currentFile), stmt.source.endsWith('.csc') ? stmt.source : `${stmt.source}.csc`);
-            return this.resolveSymbolOrigin(depPath, spec.imported);
+            const depMod = this.modules.get(depPath) ?? this.findModuleByPath(depPath);
+            if (!depMod) return null;
+
+            for (const s of depMod.ast.body) {
+              if (s.kind === 'Export') {
+                const d = s.declaration;
+                if (d.name === spec.imported) {
+                  return {
+                    filePath: depPath,
+                    line: d.line,
+                    column: d.column + (d.kind === 'VarDecl' ? (d.isConst ? 6 : 4) : d.kind === 'StructDecl' ? 7 : 3),
+                    kind: d.kind === 'VarDecl' ? 'variable' : d.kind === 'StructDecl' ? 'struct' : 'function',
+                    type: { kind: 'primitive', name: 'string' },
+                  };
+                }
+              }
+            }
           }
         }
       }
     }
-
     return null;
   }
 
@@ -494,7 +645,7 @@ export class SemanticAnalyzer {
   }
 
   private getTypeOfSymbol(filePath: string, name: string): CraftType | null {
-    const mod = this.modules.get(filePath);
+    const mod = this.modules.get(filePath) ?? this.findModuleByPath(filePath);
     if (!mod) return null;
 
     for (const stmt of mod.ast.body) {
@@ -554,7 +705,7 @@ export class SemanticAnalyzer {
   }
 
   private collectScopeSymbols(filePath: string, line1: number): SymbolOccurrence[] {
-    const mod = this.modules.get(filePath);
+    const mod = this.modules.get(filePath) ?? this.findModuleByPath(filePath);
     if (!mod) return [];
 
     const symbols: SymbolOccurrence[] = [];

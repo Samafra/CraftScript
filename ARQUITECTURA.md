@@ -71,6 +71,7 @@ craftscript/
 - `struct`: Tipos de objeto personalizados con campos tipados.
 - `T1 | T2`: Tipos Unión (ej. `string | null`) con *Type Narrowing* automático.
 - `(T1, T2) => R`: Tipos de función para callbacks, variables y campos de struct.
+- `Genéricos`: Funciones y structs parametrizados con `<T, U...>` e inferencia automática.
 
 ### 4.2 Palabras Reservadas
 `let`, `const`, `fn`, `struct`, `return`, `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `true`, `false`, `null`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`, `match`, `this`.
@@ -83,7 +84,7 @@ Program        := (ImportStmt | ExportStmt | StructDecl | Statement)* EOF ;
 ImportStmt     := "import" "{" ImportSpec ("," ImportSpec)* ","? "}" "from" STRING ";" ;
 ImportSpec     := IDENTIFIER ("as" IDENTIFIER)? ;
 ExportStmt     := "export" (VarDecl | FnDecl | StructDecl) ;
-StructDecl     := "struct" IDENTIFIER "{" (IDENTIFIER ":" Type ";" | FnDecl)* "}" ;
+StructDecl     := "struct" IDENTIFIER ("<" TypeParams ">")? "{" (IDENTIFIER ":" Type ";" | FnDecl)* "}" ;
 
 Statement      := VarDecl
                 | FnDecl
@@ -100,7 +101,9 @@ Statement      := VarDecl
                 | Block ;
 
 VarDecl        := ("let" | "const") IDENTIFIER (":" Type)? "=" Expression ";" ;
-FnDecl         := "fn" IDENTIFIER "(" ParamList? ")" (":" Type)? Block ;
+FnDecl         := "fn" IDENTIFIER ("<" TypeParams ">")? "(" ParamList? ")" (":" Type)? Block ;
+TypeParams     := IDENTIFIER ("," IDENTIFIER)* ;
+TypeArgs       := Type ("," Type)* ;
 ParamList      := Param ("," Param)* ;
 Param          := IDENTIFIER ":" Type ;
 
@@ -119,7 +122,7 @@ MatchExpr      := "match" "(" Expression ")" "{" (MatchPattern "=>" Expression (
 MatchPattern   := ("_" | "-"? NUMBER | STRING | "true" | "false" | "null") ("|" ("_" | "-"? NUMBER | STRING | "true" | "false" | "null"))* ;
 
 Type           := SingleType ("|" SingleType)* ;
-SingleType     := ("number" | "string" | "boolean" | "void" | "null" | IDENTIFIER | FunctionType | "(" Type ")") ("[" "]")* ;
+SingleType     := ("number" | "string" | "boolean" | "void" | "null" | IDENTIFIER ("<" TypeArgs ">")? | FunctionType | "(" Type ")") ("[" "]")* ;
 FunctionType   := "(" (Type ("," Type)*)? ")" "=>" Type ;
 
 Expression     := Assignment ;
@@ -131,10 +134,10 @@ Comparison     := Term (("<" | "<=" | ">" | ">=") Term)* ;
 Term           := Factor (("+" | "-") Factor)* ;
 Factor         := Unary (("*" | "/") Unary)* ;
 Unary          := ("!" | "-" | "++" | "--") Unary | Call ;
-Call           := Primary ("(" ArgList? ")" | "[" Expression "]" | "." IDENTIFIER)* ("++" | "--")? ;
+Call           := Primary ("<" TypeArgs ">")? ("(" ArgList? ")" | "[" Expression "]" | "." IDENTIFIER)* ("++" | "--")? ;
 Primary        := NUMBER | STRING | TEMPLATE | "true" | "false" | "null" | "this" | IDENTIFIER | StructLiteral | ArrowFn | MatchExpr | ArrayLiteral | "(" Expression ")" ;
 ArrowFn        := "(" (IDENTIFIER (":" Type)? ("," IDENTIFIER (":" Type)?)*)? ")" (":" Type)? "=>" (Block | Expression) ;
-StructLiteral  := IDENTIFIER "{" (IDENTIFIER ":" Expression ("," IDENTIFIER ":" Expression)* ","?)? "}" ;
+StructLiteral  := IDENTIFIER ("<" TypeArgs ">")? "{" (IDENTIFIER ":" Expression ("," IDENTIFIER ":" Expression)* ","?)? "}" ;
 ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 ```
 
@@ -172,6 +175,6 @@ ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 - [x] v0.3: Servidor de lenguaje (LSP) para errores en tiempo real en VS Code
 - [x] v0.4: Template Strings (`` `Hola ${x}` ``) y operadores compuestos (`+=`, `-=`, `*=`, `/=`, `++`, `--`)
 - [x] v0.4: Métodos dentro de `struct` (`this`)
-- [ ] v0.4: Genéricos (`<T>`) en funciones y `struct`
+- [x] v0.4: Genéricos (`<T>`) en funciones y `struct`
 - [ ] v0.4: Asincronía (`async` / `await` y `Promise<T>`)
 - [ ] v0.4: LSP Avanzado en VS Code (Hover, Ir a Definición y Autocompletado)

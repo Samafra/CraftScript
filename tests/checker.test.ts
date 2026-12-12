@@ -275,4 +275,59 @@ describe('TypeChecker', () => {
       (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
     );
   });
+
+  it('soporta funciones y structs genéricos con inferencia y argumentos explícitos', () => {
+    assert.doesNotThrow(() =>
+      check(`
+        fn envolver<T>(valor: T): T[] {
+          return [valor];
+        }
+
+        fn primero<T>(lista: T[]): T | null {
+          if (lista.length == 0) {
+            return null;
+          }
+          return lista[0];
+        }
+
+        const nums: number[] = envolver(42);
+        const priNum: number | null = primero<number>(nums);
+        const priTxt: string | null = primero(["a", "b"]);
+
+        struct Par<K, V> {
+          clave: K;
+          valor: V;
+
+          fn obtenerClave(): K {
+            return this.clave;
+          }
+        }
+
+        const p1 = Par<string, number> { clave: "edad", valor: 30 };
+        const k1: string = p1.obtenerClave();
+
+        const p2 = Par { clave: 1, valor: true };
+        const k2: number = p2.clave;
+      `)
+    );
+  });
+
+  it('bloquea errores de cantidad de argumentos genéricos, tipos incompatibles y void', () => {
+    assert.throws(
+      () => check('struct S { x: number; } const s = S<number> { x: 1 };'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('struct Caja<T> { v: T; } const c = Caja<number, string> { v: 1 };'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('fn f<T>(x: T): T { return x; } f<void>();'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('struct Caja<T> { v: T; } const c = Caja<number> { v: "texto" };'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+  });
 });

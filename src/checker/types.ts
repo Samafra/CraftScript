@@ -1,10 +1,34 @@
+export interface TypeVarType {
+  kind: 'typeVar';
+  name: string;
+}
+
+export interface FunctionType {
+  kind: 'function';
+  typeParams?: TypeVarType[];
+  params: CraftType[];
+  returnType: CraftType;
+}
+
+export interface StructType {
+  kind: 'struct';
+  name: string;
+  typeParams?: TypeVarType[];
+  genericBase?: StructType;
+  typeArgs?: CraftType[];
+  instances?: Array<{ args: CraftType[]; instance: StructType }>;
+  fields: Map<string, CraftType>;
+  methods: Map<string, FunctionType>;
+}
+
 export type CraftType =
   | { kind: 'primitive'; name: 'number' | 'string' | 'boolean' | 'void' | 'null' }
   | { kind: 'array'; elementType: CraftType }
   | { kind: 'emptyArray' }
-  | { kind: 'struct'; name: string; fields: Map<string, CraftType>; methods: Map<string, Extract<CraftType, { kind: 'function' }>>; }
+  | TypeVarType
+  | StructType
   | { kind: 'union'; types: CraftType[] }
-  | { kind: 'function'; params: CraftType[]; returnType: CraftType };
+  | FunctionType;
 
 export const NUMBER_TYPE: CraftType = { kind: 'primitive', name: 'number' };
 export const STRING_TYPE: CraftType = { kind: 'primitive', name: 'string' };
@@ -53,6 +77,8 @@ export function typeToString(type: CraftType): string {
   switch (type.kind) {
     case 'primitive':
       return type.name;
+    case 'typeVar':
+      return type.name;
     case 'array':
       return type.elementType.kind === 'union'
         ? `(${typeToString(type.elementType)})[]`
@@ -60,12 +86,19 @@ export function typeToString(type: CraftType): string {
     case 'emptyArray':
       return '[]';
     case 'struct':
+      if (type.typeArgs && type.typeArgs.length > 0) {
+        return `${type.name}<${type.typeArgs.map(typeToString).join(', ')}>`;
+      }
       return type.name;
     case 'union':
       return type.types.map(typeToString).join(' | ');
     case 'function': {
+      const tp =
+        type.typeParams && type.typeParams.length > 0
+          ? `<${type.typeParams.map((t) => t.name).join(', ')}>`
+          : '';
       const params = type.params.map(typeToString).join(', ');
-      return `(${params}) => ${typeToString(type.returnType)}`;
+      return `${tp}(${params}) => ${typeToString(type.returnType)}`;
     }
   }
 }
@@ -78,6 +111,8 @@ export function areTypesEqual(a: CraftType, b: CraftType): boolean {
       return b.kind === 'primitive' && a.name === b.name;
     case 'emptyArray':
       return b.kind === 'emptyArray';
+    case 'typeVar':
+      return b.kind === 'typeVar' && a === b;
     case 'struct':
       return b.kind === 'struct' && a === b;
     case 'array':
@@ -91,6 +126,7 @@ export function areTypesEqual(a: CraftType, b: CraftType): boolean {
     case 'function':
       return (
         b.kind === 'function' &&
+        (a.typeParams?.length ?? 0) === (b.typeParams?.length ?? 0) &&
         a.params.length === b.params.length &&
         areTypesEqual(a.returnType, b.returnType) &&
         a.params.every((p, i) => areTypesEqual(p, b.params[i]))
@@ -114,4 +150,160 @@ export function isAssignable(target: CraftType, source: CraftType): boolean {
   }
 
   return false;
+}
+
+export function instantiateStruct(template: StructType, typeArgs: CraftType[]): StructType {
+  if (!template.instances) {
+    template.instances = [];
+  }
+
+  const existing = template.instances.find(
+    (entry) =>
+      entry.args.length === typeArgs.length &&
+      entry.args.every((arg, i) => areTypesEqual(arg, typeArgs[i]))
+  );
+  if (existing) {
+    return existing.instance;
+  }
+
+  const subst = new Map<TypeVarType, CraftType>();
+  (template.typeParams ?? []).forEach((tp, idx) => {
+    subst.set(tp, typeArgs[idx]);
+  });
+
+  const instance: StructType = {
+    kind: 'struct',
+    name: template.name,
+    genericBase: template,
+    typeArgs,
+    fields: new Map<string, CraftType>(),
+    methods: new Map<string, FunctionType>(),
+  };
+
+  // Registrar antes de sustituir campos/métodos para soportar structs recursivos
+  template.instances.push({ args: typeArgs, instance });
+
+  for (const [k, v] of template.fields) {
+    instance.fields.set(k, substituteType(v, subst));
+  }
+  for (const [k, m] of template.methods) {
+    instance.methods.set(k, {
+      kind: 'function',
+      params: m.params.map((p) => substituteType(p, subst)),
+      returnType: substituteType(m.returnType, subst),
+    });
+  }
+
+  return instance;
+}
+
+export function substituteType(type: CraftType, subst: Map<TypeVarType, CraftType>): CraftType {
+  switch (type.kind) {
+    case 'typeVar':
+      return subst.get(type) ?? type;
+    case 'primitive':
+    case 'emptyArray':
+      return type;
+    case 'array':
+      return { kind: 'array', elementType: substituteType(type.elementType, subst) };
+    case 'union':
+      return makeUnion(type.types.map((t) => substituteType(t, subst)));
+    case 'function':
+      return {
+        kind: 'function',
+        typeParams: type.typeParams,
+        params: type.params.map((p) => substituteType(p, subst)),
+        returnType: substituteType(type.returnType, subst),
+      };
+    case 'struct':
+      if (type.genericBase && type.typeArgs) {
+        const newArgs = type.typeArgs.map((a) => substituteType(a, subst));
+        return instantiateStruct(type.genericBase, newArgs);
+      }
+      return type;
+  }
+}
+
+export function hasTypeVar(type: CraftType): boolean {
+  switch (type.kind) {
+    case 'typeVar':
+      return true;
+    case 'primitive':
+    case 'emptyArray':
+      return false;
+    case 'array':
+      return hasTypeVar(type.elementType);
+    case 'union':
+      return type.types.some(hasTypeVar);
+    case 'function':
+      return type.params.some(hasTypeVar) || hasTypeVar(type.returnType);
+    case 'struct':
+      return type.typeArgs ? type.typeArgs.some(hasTypeVar) : false;
+  }
+}
+
+export function unifyTypes(
+  pattern: CraftType,
+  actual: CraftType,
+  inferred: Map<TypeVarType, CraftType>
+): void {
+  if (actual.kind === 'emptyArray') return;
+
+  if (pattern.kind === 'typeVar') {
+    const existing = inferred.get(pattern);
+    if (!existing) {
+      inferred.set(pattern, actual);
+    } else if (!isAssignable(existing, actual) && isAssignable(actual, existing)) {
+      inferred.set(pattern, actual);
+    }
+    return;
+  }
+
+  if (pattern.kind === 'array' && actual.kind === 'array') {
+    unifyTypes(pattern.elementType, actual.elementType, inferred);
+    return;
+  }
+
+  if (pattern.kind === 'struct' && actual.kind === 'struct') {
+    if (
+      pattern.genericBase &&
+      pattern.genericBase === actual.genericBase &&
+      pattern.typeArgs &&
+      actual.typeArgs
+    ) {
+      pattern.typeArgs.forEach((pa, idx) => {
+        unifyTypes(pa, actual.typeArgs![idx], inferred);
+      });
+    }
+    return;
+  }
+
+  if (pattern.kind === 'function' && actual.kind === 'function') {
+    if (pattern.params.length === actual.params.length) {
+      pattern.params.forEach((pp, idx) => unifyTypes(pp, actual.params[idx], inferred));
+      unifyTypes(pattern.returnType, actual.returnType, inferred);
+    }
+    return;
+  }
+
+  if (pattern.kind === 'union') {
+    const genericMembers = pattern.types.filter(hasTypeVar);
+    const concreteMembers = pattern.types.filter((m) => !hasTypeVar(m));
+
+    if (actual.kind === 'union') {
+      const remainingActual = actual.types.filter(
+        (am) => !concreteMembers.some((cm) => areTypesEqual(cm, am))
+      );
+      if (genericMembers.length === 1 && remainingActual.length > 0) {
+        unifyTypes(genericMembers[0], makeUnion(remainingActual), inferred);
+      }
+    } else {
+      if (concreteMembers.some((cm) => areTypesEqual(cm, actual))) {
+        return;
+      }
+      if (genericMembers.length === 1) {
+        unifyTypes(genericMembers[0], actual, inferred);
+      }
+    }
+  }
 }

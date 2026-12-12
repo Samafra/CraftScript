@@ -265,4 +265,48 @@ describe('End-to-End (Compilación, Módulos, Ejecución y Source Maps)', () => 
     assert.equal(res.status, 0);
     assert.equal(res.stdout.trim(), 'A=60');
   });
+
+  it('ejecuta funciones y structs genéricos con métodos entre módulos', () => {
+    const res = runCraftFiles(
+      {
+        'coleccion.csc': `
+          export struct Contenedor<T> {
+            elementos: T[];
+
+            fn agregar(item: T): void {
+              this.elementos.push(item);
+            }
+
+            fn primero(): T | null {
+              if (this.elementos.length == 0) {
+                return null;
+              }
+              return this.elementos[0];
+            }
+          }
+
+          export fn duplicar<T>(val: T): T[] {
+            return [val, val];
+          }
+        `,
+        'app.csc': `
+          import { Contenedor, duplicar } from "./coleccion.csc";
+
+          const c = Contenedor<string> { elementos: [] };
+          c.agregar("CraftScript");
+          c.agregar("v0.4");
+
+          const p = c.primero();
+          if (p != null) {
+            const arr = duplicar(p);
+            print(arr.join(" | "));
+          }
+        `,
+      },
+      'app.csc'
+    );
+
+    assert.equal(res.status, 0);
+    assert.equal(res.stdout.trim(), 'CraftScript | CraftScript');
+  });
 });

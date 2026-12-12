@@ -36,6 +36,7 @@ import {
   TemplateLiteralExpr,
   TemplatePartNode,
   TypeNode,
+  TypeParam,
   UnaryOp,
   UnionTypeNode,
   UpdateExpr,
@@ -220,6 +221,7 @@ export class Parser {
       TokenType.IDENTIFIER,
       "Se esperaba un nombre para el 'struct'"
     );
+    const typeParams = this.parseTypeParams();
     this.consume(TokenType.LBRACE, "Se esperaba '{' después del nombre del 'struct'");
 
     const fields: StructField[] = [];
@@ -250,6 +252,7 @@ export class Parser {
     return {
       kind: 'StructDecl',
       name: nameToken.lexeme,
+      typeParams,
       fields,
       methods,
       line: structToken.line,
@@ -284,6 +287,7 @@ export class Parser {
   private fnDeclaration(): FnDeclStmt {
     const fnToken = this.previous();
     const nameToken = this.consume(TokenType.IDENTIFIER, 'Se esperaba el nombre de la función');
+    const typeParams = this.parseTypeParams();
 
     this.consume(TokenType.LPAREN, "Se esperaba '(' después del nombre de la función");
     const params: Param[] = [];
@@ -312,6 +316,7 @@ export class Parser {
     return {
       kind: 'FnDecl',
       name: nameToken.lexeme,
+      typeParams,
       params,
       returnType,
       body,
@@ -551,7 +556,21 @@ private parseType(): TypeNode {
     } else if (this.match(TokenType.NULL)) {
       baseType = { kind: 'PrimitiveType', name: 'null', line: token.line, column: token.column };
     } else if (this.match(TokenType.IDENTIFIER)) {
-      baseType = { kind: 'StructType', name: token.lexeme, line: token.line, column: token.column };
+      let typeArgs: TypeNode[] | undefined;
+      if (this.match(TokenType.LT)) {
+        typeArgs = [];
+        do {
+          typeArgs.push(this.parseType());
+        } while (this.match(TokenType.COMMA));
+        this.consume(TokenType.GT, "Se esperaba '>' al cerrar los argumentos de tipo");
+      }
+      baseType = {
+        kind: 'StructType',
+        name: token.lexeme,
+        typeArgs,
+        line: token.line,
+        column: token.column,
+      };
     } else if (this.match(TokenType.LPAREN)) {
       const lparen = this.previous();
 
@@ -800,6 +819,28 @@ private parseType(): TypeNode {
     let expr = this.primary();
 
     while (true) {
+      if (this.check(TokenType.LT) && (expr.kind === 'Identifier' || expr.kind === 'Member')) {
+        const typeArgs = this.tryParseTypeArgs(TokenType.LPAREN);
+        if (typeArgs) {
+          this.consume(TokenType.LPAREN, "Se esperaba '('");
+          const args: Expression[] = [];
+          if (!this.check(TokenType.RPAREN)) {
+            do {
+              args.push(this.expression());
+            } while (this.match(TokenType.COMMA));
+          }
+          this.consume(TokenType.RPAREN, "Se esperaba ')' después de los argumentos");
+          expr = {
+            kind: 'Call',
+            callee: expr,
+            typeArgs,
+            args,
+            line: expr.line,
+            column: expr.column,
+          };
+          continue;
+        }
+      }
       if (this.match(TokenType.LPAREN)) {
         const args: Expression[] = [];
         if (!this.check(TokenType.RPAREN)) {
@@ -946,8 +987,9 @@ private parseType(): TypeNode {
     
     if (this.match(TokenType.IDENTIFIER)) {
       const t = this.previous();
+      const typeArgs = this.tryParseTypeArgs(TokenType.LBRACE);
       if (this.match(TokenType.LBRACE)) {
-        return this.structLiteral(t);
+        return this.structLiteral(t, typeArgs);
       }
       return {
         kind: 'Identifier',
@@ -1002,7 +1044,7 @@ private parseType(): TypeNode {
     );
   }
 
-  private structLiteral(nameToken: Token): StructLiteralExpr {
+  private structLiteral(nameToken: Token, typeArgs?: TypeNode[]): StructLiteralExpr {
     const fields: StructFieldInit[] = [];
     if (!this.check(TokenType.RBRACE)) {
       do {
@@ -1024,12 +1066,51 @@ private parseType(): TypeNode {
     return {
       kind: 'StructLiteral',
       structName: nameToken.lexeme,
+      typeArgs,
       fields,
       line: nameToken.line,
       column: nameToken.column,
     };
   }
 
+  private parseTypeParams(): TypeParam[] | undefined {
+    if (!this.match(TokenType.LT)) return undefined;
+    const params: TypeParam[] = [];
+    do {
+      const token = this.consume(TokenType.IDENTIFIER, 'Se esperaba un nombre de parámetro de tipo');
+      params.push({ name: token.lexeme, line: token.line, column: token.column });
+    } while (this.match(TokenType.COMMA));
+    this.consume(TokenType.GT, "Se esperaba '>' al cerrar los parámetros genéricos");
+    return params;
+  }
+
+  private tryParseTypeArgs(followedBy: TokenType): TypeNode[] | undefined {
+    if (!this.check(TokenType.LT)) return undefined;
+    const savedPos = this.current;
+    try {
+      this.advance();
+      const args: TypeNode[] = [];
+      if (!this.check(TokenType.GT)) {
+        do {
+          args.push(this.parseType());
+        } while (this.match(TokenType.COMMA));
+      }
+      if (args.length === 0) {
+        this.current = savedPos;
+        return undefined;
+      }
+      this.consume(TokenType.GT, "Se esperaba '>'");
+      if (!this.check(followedBy)) {
+        this.current = savedPos;
+        return undefined;
+      }
+      return args;
+    } catch {
+      this.current = savedPos;
+      return undefined;
+    }
+  }
+  
   // --- Utilidades del Parser ---
   private parseMatchPatterns(): MatchPattern[] {
     const patterns: MatchPattern[] = [];

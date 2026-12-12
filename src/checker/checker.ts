@@ -23,14 +23,21 @@ import {
   containsNull,
   CraftType,
   EMPTY_ARRAY_TYPE,
+  FunctionType,
+  instantiateStruct,
   isAssignable,
   makeUnion,
   NULL_TYPE,
   NUMBER_TYPE,
   removeNull,
   STRING_TYPE,
+  StructType,
+  substituteType,
   typeToString,
+  TypeVarType,
+  unifyTypes,
   VOID_TYPE,
+  hasTypeVar,
 } from './types.js';
 
 export interface ExportedSymbol {
@@ -170,15 +177,82 @@ export class TypeChecker {
       }
       case 'StructType': {
         const symbol = this.currentScope.lookup(node.name, node.line, node.column);
-        if (!symbol.isType || symbol.type.kind !== 'struct') {
+        if (!symbol.isType) {
           throw new CraftError(
             'TypeChecker',
-            `'${node.name}' es un valor, no un tipo 'struct'`,
+            `'${node.name}' es un valor, no un tipo`,
             node.line,
             node.column
           );
         }
-        return symbol.type;
+
+        if (symbol.type.kind === 'typeVar') {
+          if (node.typeArgs && node.typeArgs.length > 0) {
+            throw new CraftError(
+              'TypeChecker',
+              `El parámetro de tipo '${node.name}' no acepta argumentos genéricos`,
+              node.line,
+              node.column
+            );
+          }
+          return symbol.type;
+        }
+
+        if (symbol.type.kind !== 'struct') {
+          throw new CraftError(
+            'TypeChecker',
+            `'${node.name}' no es un tipo válido`,
+            node.line,
+            node.column
+          );
+        }
+
+        const expectedCount = symbol.type.typeParams?.length ?? 0;
+        const providedCount = node.typeArgs?.length ?? 0;
+
+        if (expectedCount === 0 && providedCount > 0) {
+          throw new CraftError(
+            'TypeChecker',
+            `El struct '${node.name}' no es genérico`,
+            node.line,
+            node.column
+          );
+        }
+        if (expectedCount > 0 && providedCount === 0) {
+          throw new CraftError(
+            'TypeChecker',
+            `El struct genérico '${node.name}' requiere ${expectedCount} argumento(s) de tipo`,
+            node.line,
+            node.column
+          );
+        }
+        if (expectedCount !== providedCount) {
+          throw new CraftError(
+            'TypeChecker',
+            `El struct '${node.name}' espera ${expectedCount} argumento(s) de tipo, se recibieron ${providedCount}`,
+            node.line,
+            node.column
+          );
+        }
+
+        if (expectedCount === 0) {
+          return symbol.type;
+        }
+
+        const resolvedArgs = node.typeArgs!.map((arg) => {
+          const t = this.resolveType(arg);
+          if (areTypesEqual(t, VOID_TYPE)) {
+            throw new CraftError(
+              'TypeChecker',
+              "No se puede pasar 'void' como argumento de tipo genérico",
+              arg.line,
+              arg.column
+            );
+          }
+          return t;
+        });
+
+        return instantiateStruct(symbol.type, resolvedArgs);
       }
     }
   }
@@ -224,12 +298,30 @@ export class TypeChecker {
   }
 
   private registerStructShell(stmt: StructDeclStmt): void {
+    let typeParams: TypeVarType[] | undefined;
+    if (stmt.typeParams && stmt.typeParams.length > 0) {
+      const seen = new Set<string>();
+      typeParams = stmt.typeParams.map((tp) => {
+        if (seen.has(tp.name)) {
+          throw new CraftError(
+            'TypeChecker',
+            `Parámetro de tipo duplicado '${tp.name}' en el struct '${stmt.name}'`,
+            tp.line,
+            tp.column
+          );
+        }
+        seen.add(tp.name);
+        return { kind: 'typeVar', name: tp.name };
+      });
+    }
+
     this.currentScope.define(stmt.name, {
       type: {
         kind: 'struct',
         name: stmt.name,
+        typeParams,
         fields: new Map<string, CraftType>(),
-        methods: new Map<string, Extract<CraftType, { kind: 'function' }>>(),
+        methods: new Map<string, FunctionType>(),
       },
       isConst: true,
       isType: true,
@@ -242,65 +334,93 @@ export class TypeChecker {
     const symbol = this.currentScope.lookup(stmt.name, stmt.line, stmt.column);
     if (symbol.type.kind !== 'struct') return;
 
-    for (const field of stmt.fields) {
-      if (symbol.type.fields.has(field.name) || symbol.type.methods.has(field.name)) {
-        throw new CraftError(
-          'TypeChecker',
-          `Miembro duplicado '${field.name}' en '${stmt.name}'`,
-          field.line,
-          field.column
-        );
-      }
-      const fieldType = this.resolveType(field.typeAnnotation);
-      if (areTypesEqual(fieldType, VOID_TYPE)) {
-        throw new CraftError(
-          'TypeChecker',
-          `El campo '${field.name}' no puede ser 'void'`,
-          field.line,
-          field.column
-        );
-      }
-      symbol.type.fields.set(field.name, fieldType);
+    const structType: StructType = symbol.type;
+    const prevScope = this.currentScope;
+
+    if (structType.typeParams && stmt.typeParams) {
+      this.currentScope = new Scope(prevScope);
+      stmt.typeParams.forEach((tp, idx) => {
+        this.currentScope.define(tp.name, {
+          type: structType.typeParams![idx],
+          isConst: true,
+          isType: true,
+          line: tp.line,
+          column: tp.column,
+        });
+      });
     }
 
-    for (const method of stmt.methods) {
-      if (symbol.type.fields.has(method.name) || symbol.type.methods.has(method.name)) {
-        throw new CraftError(
-          'TypeChecker',
-          `Miembro duplicado '${method.name}' en '${stmt.name}'`,
-          method.line,
-          method.column
-        );
-      }
-      const paramTypes: CraftType[] = [];
-      const seenParams = new Set<string>();
-      for (const param of method.params) {
-        if (seenParams.has(param.name)) {
+    try {
+      for (const field of stmt.fields) {
+        if (structType.fields.has(field.name) || structType.methods.has(field.name)) {
           throw new CraftError(
             'TypeChecker',
-            `Parámetro duplicado '${param.name}'`,
-            param.line,
-            param.column
+            `Miembro duplicado '${field.name}' en '${stmt.name}'`,
+            field.line,
+            field.column
           );
         }
-        seenParams.add(param.name);
-        const pt = this.resolveType(param.typeAnnotation);
-        if (areTypesEqual(pt, VOID_TYPE)) {
+        const fieldType = this.resolveType(field.typeAnnotation);
+        if (areTypesEqual(fieldType, VOID_TYPE)) {
           throw new CraftError(
             'TypeChecker',
-            `El parámetro '${param.name}' no puede ser 'void'`,
-            param.line,
-            param.column
+            `El campo '${field.name}' no puede ser 'void'`,
+            field.line,
+            field.column
           );
         }
-        paramTypes.push(pt);
+        structType.fields.set(field.name, fieldType);
       }
-      const returnType = method.returnType ? this.resolveType(method.returnType) : VOID_TYPE;
-      symbol.type.methods.set(method.name, {
-        kind: 'function',
-        params: paramTypes,
-        returnType,
-      });
+
+      for (const method of stmt.methods) {
+        if (structType.fields.has(method.name) || structType.methods.has(method.name)) {
+          throw new CraftError(
+            'TypeChecker',
+            `Miembro duplicado '${method.name}' en '${stmt.name}'`,
+            method.line,
+            method.column
+          );
+        }
+        if (method.typeParams && method.typeParams.length > 0) {
+          throw new CraftError(
+            'TypeChecker',
+            'Los métodos de struct aún no soportan sus propios parámetros genéricos',
+            method.line,
+            method.column
+          );
+        }
+        const paramTypes: CraftType[] = [];
+        const seenParams = new Set<string>();
+        for (const param of method.params) {
+          if (seenParams.has(param.name)) {
+            throw new CraftError(
+              'TypeChecker',
+              `Parámetro duplicado '${param.name}'`,
+              param.line,
+              param.column
+            );
+          }
+          seenParams.add(param.name);
+          const pt = this.resolveType(param.typeAnnotation);
+          if (areTypesEqual(pt, VOID_TYPE)) {
+            throw new CraftError(
+              'TypeChecker',
+              `El parámetro '${param.name}' no puede ser 'void'`,
+              param.line,
+              param.column
+            );
+          }
+          paramTypes.push(pt);
+        }
+        const returnType = method.returnType ? this.resolveType(method.returnType) : VOID_TYPE;
+        structType.methods.set(method.name, {
+          kind: 'function',
+          params: paramTypes,
+          returnType,
+        });
+      }
+    } finally {
+      this.currentScope = prevScope;
     }
   }
 
@@ -308,8 +428,14 @@ export class TypeChecker {
     const symbol = this.currentScope.lookup(stmt.name, stmt.line, stmt.column);
     if (symbol.type.kind !== 'struct') return;
 
+    const structType: StructType = symbol.type;
+    const thisType: CraftType =
+      structType.typeParams && structType.typeParams.length > 0
+        ? instantiateStruct(structType, structType.typeParams)
+        : structType;
+
     for (const method of stmt.methods) {
-      const sig = symbol.type.methods.get(method.name);
+      const sig = structType.methods.get(method.name);
       if (!sig) continue;
 
       const prevScope = this.currentScope;
@@ -322,7 +448,19 @@ export class TypeChecker {
       this.currentReturnType = sig.returnType;
       this.collectedReturns = null;
       this.loopDepth = 0;
-      this.currentThisType = symbol.type;
+      this.currentThisType = thisType;
+
+      if (structType.typeParams && stmt.typeParams) {
+        stmt.typeParams.forEach((tp, idx) => {
+          this.currentScope.define(tp.name, {
+            type: structType.typeParams![idx],
+            isConst: true,
+            isType: true,
+            line: tp.line,
+            column: tp.column,
+          });
+        });
+      }
 
       method.params.forEach((p, idx) => {
         this.currentScope.define(p.name, {
@@ -389,37 +527,73 @@ export class TypeChecker {
   }
 
   private registerFunctionSignature(stmt: FnDeclStmt): void {
-    const paramTypes: CraftType[] = [];
-    const seenParams = new Set<string>();
+    let typeParams: TypeVarType[] | undefined;
+    const prevScope = this.currentScope;
 
-    for (const param of stmt.params) {
-      if (seenParams.has(param.name)) {
-        throw new CraftError(
-          'TypeChecker',
-          `Parámetro duplicado '${param.name}' en la función '${stmt.name}'`,
-          param.line,
-          param.column
-        );
-      }
-      seenParams.add(param.name);
+    if (stmt.typeParams && stmt.typeParams.length > 0) {
+      const seenTp = new Set<string>();
+      typeParams = stmt.typeParams.map((tp) => {
+        if (seenTp.has(tp.name)) {
+          throw new CraftError(
+            'TypeChecker',
+            `Parámetro de tipo duplicado '${tp.name}' en '${stmt.name}'`,
+            tp.line,
+            tp.column
+          );
+        }
+        seenTp.add(tp.name);
+        return { kind: 'typeVar', name: tp.name };
+      });
 
-      const paramType = this.resolveType(param.typeAnnotation);
-      if (areTypesEqual(paramType, VOID_TYPE)) {
-        throw new CraftError(
-          'TypeChecker',
-          `El parámetro '${param.name}' no puede ser de tipo 'void'`,
-          param.line,
-          param.column
-        );
-      }
-      paramTypes.push(paramType);
+      this.currentScope = new Scope(prevScope);
+      stmt.typeParams.forEach((tp, idx) => {
+        this.currentScope.define(tp.name, {
+          type: typeParams![idx],
+          isConst: true,
+          isType: true,
+          line: tp.line,
+          column: tp.column,
+        });
+      });
     }
 
-    const returnType = stmt.returnType ? this.resolveType(stmt.returnType) : VOID_TYPE;
+    let paramTypes: CraftType[] = [];
+    let returnType: CraftType = VOID_TYPE;
+
+    try {
+      const seenParams = new Set<string>();
+      for (const param of stmt.params) {
+        if (seenParams.has(param.name)) {
+          throw new CraftError(
+            'TypeChecker',
+            `Parámetro duplicado '${param.name}' en la función '${stmt.name}'`,
+            param.line,
+            param.column
+          );
+        }
+        seenParams.add(param.name);
+
+        const paramType = this.resolveType(param.typeAnnotation);
+        if (areTypesEqual(paramType, VOID_TYPE)) {
+          throw new CraftError(
+            'TypeChecker',
+            `El parámetro '${param.name}' no puede ser de tipo 'void'`,
+            param.line,
+            param.column
+          );
+        }
+        paramTypes.push(paramType);
+      }
+
+      returnType = stmt.returnType ? this.resolveType(stmt.returnType) : VOID_TYPE;
+    } finally {
+      this.currentScope = prevScope;
+    }
 
     this.currentScope.define(stmt.name, {
       type: {
         kind: 'function',
+        typeParams,
         params: paramTypes,
         returnType,
       },
@@ -533,6 +707,18 @@ export class TypeChecker {
         this.currentReturnType = fnSymbol.type.returnType;
         this.collectedReturns = null;
         this.loopDepth = 0;
+
+        if (fnSymbol.type.typeParams && stmt.typeParams) {
+          stmt.typeParams.forEach((tp, idx) => {
+            this.currentScope.define(tp.name, {
+              type: fnSymbol.type.kind === 'function' ? fnSymbol.type.typeParams![idx] : VOID_TYPE,
+              isConst: true,
+              isType: true,
+              line: tp.line,
+              column: tp.column,
+            });
+          });
+        }
 
         stmt.params.forEach((param, idx) => {
           const paramType =
@@ -1377,7 +1563,90 @@ export class TypeChecker {
           );
         }
 
-        const structType = symbol.type;
+        const baseStruct = symbol.type;
+        let targetStruct: StructType;
+        const preChecked = new Map<string, CraftType>();
+
+        if (baseStruct.typeParams && baseStruct.typeParams.length > 0) {
+          if (expr.typeArgs && expr.typeArgs.length > 0) {
+            if (expr.typeArgs.length !== baseStruct.typeParams.length) {
+              throw new CraftError(
+                'TypeChecker',
+                `El struct '${expr.structName}' espera ${baseStruct.typeParams.length} argumento(s) de tipo, se recibieron ${expr.typeArgs.length}`,
+                expr.line,
+                expr.column
+              );
+            }
+            const resolvedArgs = expr.typeArgs.map((arg) => {
+              const t = this.resolveType(arg);
+              if (areTypesEqual(t, VOID_TYPE)) {
+                throw new CraftError(
+                  'TypeChecker',
+                  "No se puede usar 'void' como argumento de tipo genérico",
+                  arg.line,
+                  arg.column
+                );
+              }
+              return t;
+            });
+            targetStruct = instantiateStruct(baseStruct, resolvedArgs);
+          } else {
+            // Inferir parámetros genéricos desde los campos proporcionados
+            const inferred = new Map<TypeVarType, CraftType>();
+            const seenInit = new Set<string>();
+            for (const fieldInit of expr.fields) {
+              if (seenInit.has(fieldInit.name)) {
+                throw new CraftError(
+                  'TypeChecker',
+                  `Campo duplicado '${fieldInit.name}' al instanciar '${expr.structName}'`,
+                  fieldInit.line,
+                  fieldInit.column
+                );
+              }
+              seenInit.add(fieldInit.name);
+              const pattern = baseStruct.fields.get(fieldInit.name);
+              if (!pattern) {
+                throw new CraftError(
+                  'TypeChecker',
+                  `El struct '${expr.structName}' no tiene el campo '${fieldInit.name}'`,
+                  fieldInit.line,
+                  fieldInit.column
+                );
+              }
+              const actual = this.checkExpression(
+                fieldInit.value,
+                hasTypeVar(pattern) ? undefined : pattern
+              );
+              preChecked.set(fieldInit.name, actual);
+              unifyTypes(pattern, actual, inferred);
+            }
+
+            const resolvedArgs = baseStruct.typeParams.map((tp) => {
+              const t = inferred.get(tp);
+              if (!t) {
+                throw new CraftError(
+                  'TypeChecker',
+                  `No se pudo inferir el tipo genérico '${tp.name}' en '${expr.structName}'; especifícalo con <...>`,
+                  expr.line,
+                  expr.column
+                );
+              }
+              return t;
+            });
+            targetStruct = instantiateStruct(baseStruct, resolvedArgs);
+          }
+        } else {
+          if (expr.typeArgs && expr.typeArgs.length > 0) {
+            throw new CraftError(
+              'TypeChecker',
+              `El struct '${expr.structName}' no es genérico`,
+              expr.line,
+              expr.column
+            );
+          }
+          targetStruct = baseStruct;
+        }
+
         const providedFields = new Set<string>();
 
         for (const fieldInit of expr.fields) {
@@ -1390,7 +1659,7 @@ export class TypeChecker {
             );
           }
 
-          const fieldExpected = structType.fields.get(fieldInit.name);
+          const fieldExpected = targetStruct.fields.get(fieldInit.name);
           if (!fieldExpected) {
             throw new CraftError(
               'TypeChecker',
@@ -1400,7 +1669,9 @@ export class TypeChecker {
             );
           }
 
-          const actualType = this.checkExpression(fieldInit.value, fieldExpected);
+          const actualType =
+            preChecked.get(fieldInit.name) ?? this.checkExpression(fieldInit.value, fieldExpected);
+
           if (!isAssignable(fieldExpected, actualType)) {
             throw new CraftError(
               'TypeChecker',
@@ -1413,7 +1684,7 @@ export class TypeChecker {
           providedFields.add(fieldInit.name);
         }
 
-        for (const requiredField of structType.fields.keys()) {
+        for (const requiredField of targetStruct.fields.keys()) {
           if (!providedFields.has(requiredField)) {
             throw new CraftError(
               'TypeChecker',
@@ -1424,7 +1695,7 @@ export class TypeChecker {
           }
         }
 
-        return structType;
+        return targetStruct;
       }
 
       case 'ArrayLiteral': {
@@ -1726,6 +1997,14 @@ export class TypeChecker {
 
       case 'Call': {
         if (expr.callee.kind === 'Member') {
+          if (expr.typeArgs && expr.typeArgs.length > 0) {
+            throw new CraftError(
+              'TypeChecker',
+              'Los métodos aún no soportan argumentos genéricos explícitos',
+              expr.line,
+              expr.column
+            );
+          }
           return this.checkMethodCall(expr.callee, expr.args, expr.line, expr.column);
         }
 
@@ -1743,6 +2022,107 @@ export class TypeChecker {
           throw new CraftError(
             'TypeChecker',
             `Se esperaban ${calleeType.params.length} argumento(s), pero se recibieron ${expr.args.length}`,
+            expr.line,
+            expr.column
+          );
+        }
+
+        if (calleeType.typeParams && calleeType.typeParams.length > 0) {
+          const subst = new Map<TypeVarType, CraftType>();
+
+          if (expr.typeArgs && expr.typeArgs.length > 0) {
+            if (expr.typeArgs.length !== calleeType.typeParams.length) {
+              throw new CraftError(
+                'TypeChecker',
+                `Se esperaban ${calleeType.typeParams.length} argumento(s) de tipo, se recibieron ${expr.typeArgs.length}`,
+                expr.line,
+                expr.column
+              );
+            }
+            expr.typeArgs.forEach((argNode, idx) => {
+              const resolved = this.resolveType(argNode);
+              if (areTypesEqual(resolved, VOID_TYPE)) {
+                throw new CraftError(
+                  'TypeChecker',
+                  "No se puede usar 'void' como argumento de tipo genérico",
+                  argNode.line,
+                  argNode.column
+                );
+              }
+              subst.set(calleeType.typeParams![idx], resolved);
+            });
+
+            expr.args.forEach((arg, idx) => {
+              const expectedParam = substituteType(calleeType.params[idx], subst);
+              const argType = this.checkExpression(arg, expectedParam);
+              if (!isAssignable(expectedParam, argType)) {
+                throw new CraftError(
+                  'TypeChecker',
+                  `Argumento ${idx + 1} incompatible: se esperaba '${typeToString(expectedParam)}', se recibió '${typeToString(argType)}'`,
+                  arg.line,
+                  arg.column
+                );
+              }
+            });
+          } else {
+            const argTypes: Array<CraftType | undefined> = new Array(expr.args.length).fill(undefined);
+
+            // Pasada 1: inferir desde argumentos normales
+            expr.args.forEach((arg, idx) => {
+              const isUnannotatedArrow =
+                arg.kind === 'ArrowFn' && arg.params.some((p) => !p.typeAnnotation);
+              if (isUnannotatedArrow) return;
+
+              const paramPattern = calleeType.params[idx];
+              const actual = this.checkExpression(
+                arg,
+                hasTypeVar(paramPattern) ? undefined : paramPattern
+              );
+              argTypes[idx] = actual;
+              unifyTypes(paramPattern, actual, subst);
+            });
+
+            // Pasada 2: inferir desde callbacks con lo ya deducido
+            expr.args.forEach((arg, idx) => {
+              if (argTypes[idx] !== undefined) return;
+              const partialParam = substituteType(calleeType.params[idx], subst);
+              const actual = this.checkExpression(arg, partialParam);
+              argTypes[idx] = actual;
+              unifyTypes(calleeType.params[idx], actual, subst);
+            });
+
+            for (const tp of calleeType.typeParams) {
+              if (!subst.has(tp)) {
+                throw new CraftError(
+                  'TypeChecker',
+                  `No se pudo inferir el parámetro de tipo '${tp.name}'; especifícalo con <...>`,
+                  expr.line,
+                  expr.column
+                );
+              }
+            }
+
+            expr.args.forEach((arg, idx) => {
+              const expectedParam = substituteType(calleeType.params[idx], subst);
+              const actual = argTypes[idx]!;
+              if (!isAssignable(expectedParam, actual)) {
+                throw new CraftError(
+                  'TypeChecker',
+                  `Argumento ${idx + 1} incompatible: se esperaba '${typeToString(expectedParam)}', se recibió '${typeToString(actual)}'`,
+                  arg.line,
+                  arg.column
+                );
+              }
+            });
+          }
+
+          return substituteType(calleeType.returnType, subst);
+        }
+
+        if (expr.typeArgs && expr.typeArgs.length > 0) {
+          throw new CraftError(
+            'TypeChecker',
+            'Esta función no es genérica',
             expr.line,
             expr.column
           );

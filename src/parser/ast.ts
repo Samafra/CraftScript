@@ -17,9 +17,14 @@ export interface FunctionTypeNode extends Position {
   returnType: TypeNode;
 }
 
+export interface TypeParam extends Position {
+  name: string;
+}
+
 export interface StructTypeNode extends Position {
   kind: 'StructType';
   name: string;
+  typeArgs?: TypeNode[];
 }
 
 export interface PrimitiveTypeNode extends Position {
@@ -112,6 +117,7 @@ export interface StructField extends Position {
 export interface StructDeclStmt extends Position {
   kind: 'StructDecl';
   name: string;
+  typeParams?: TypeParam[];
   fields: StructField[];
   methods: FnDeclStmt[];
 }
@@ -132,6 +138,7 @@ export interface Param extends Position {
 export interface FnDeclStmt extends Position {
   kind: 'FnDecl';
   name: string;
+  typeParams?: TypeParam[];
   params: Param[];
   returnType?: TypeNode;
   body: BlockStmt;
@@ -268,6 +275,7 @@ export interface StructFieldInit extends Position {
 export interface StructLiteralExpr extends Position {
   kind: 'StructLiteral';
   structName: string;
+  typeArgs?: TypeNode[];
   fields: StructFieldInit[];
 }
 
@@ -303,6 +311,7 @@ export interface UnaryExpr extends Position {
 export interface CallExpr extends Position {
   kind: 'Call';
   callee: Expression;
+  typeArgs?: TypeNode[];
   args: Expression[];
 }
 

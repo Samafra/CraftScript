@@ -4,7 +4,18 @@ export interface Position {
 }
 
 // --- Tipos ---
-export type TypeNode = PrimitiveTypeNode | ArrayTypeNode | StructTypeNode | UnionTypeNode;
+export type TypeNode =
+  | PrimitiveTypeNode
+  | ArrayTypeNode
+  | StructTypeNode
+  | UnionTypeNode
+  | FunctionTypeNode;
+
+export interface FunctionTypeNode extends Position {
+  kind: 'FunctionType';
+  params: TypeNode[];
+  returnType: TypeNode;
+}
 
 export interface StructTypeNode extends Position {
   kind: 'StructType';
@@ -166,10 +177,23 @@ export type Expression =
   | IndexExpr
   | MemberExpr
   | StructLiteralExpr
+  | ArrowFnExpr  
   | ArrayLiteralExpr
   | GroupingExpr
   | IdentifierExpr
   | LiteralExpr;
+
+export interface ArrowParam extends Position {
+  name: string;
+  typeAnnotation?: TypeNode;
+}
+
+export interface ArrowFnExpr extends Position {
+  kind: 'ArrowFn';
+  params: ArrowParam[];
+  returnType?: TypeNode;
+  body: BlockStmt | Expression;
+}
 
 export interface AssignExpr extends Position {
   kind: 'Assign';

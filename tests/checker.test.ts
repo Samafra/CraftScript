@@ -94,4 +94,40 @@ describe('TypeChecker', () => {
       (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
     );
   });
+
+  it('soporta funciones flecha, tipos función y map/filter/find', () => {
+    assert.doesNotThrow(() =>
+      check(`
+        const doble: (number) => number = (n) => n * 2;
+        const nums: number[] = [1, 2, 3, 4];
+        const textos: string[] = nums.map((n) => doble(n).toString());
+        const pares: number[] = nums.filter((n) => n == 2 || n == 4);
+        const encontrado: number | null = nums.find((n) => n > 3);
+        const hayMayor: boolean = nums.some((n) => n > 3);
+        const todosPos: boolean = nums.every((n) => n > 0);
+
+        struct Boton { label: string; onClick: (string) => void; }
+        const btn = Boton {
+          label: "Guardar",
+          onClick: (msg) => { print(msg); }
+        };
+        btn.onClick(btn.label);
+      `)
+    );
+  });
+
+  it('detecta errores de inferencia o retorno en lambdas y callbacks', () => {
+    assert.throws(
+      () => check('const f = (n) => n * 2;'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('const a: number[] = [1, 2]; a.filter((n) => n + 1);'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('const a: number[] = [1, 2]; a.map((n) => { print(n); });'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+  });
 });

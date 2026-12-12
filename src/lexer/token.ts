@@ -36,6 +36,7 @@ export enum TokenType {
   STAR = 'STAR',         // *
   SLASH = 'SLASH',       // /
   ASSIGN = 'ASSIGN',     // =
+  ARROW = 'ARROW',       // =>
 
   // Operadores de comparación y lógicos
   EQ = 'EQ',             // ==

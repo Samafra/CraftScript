@@ -69,6 +69,7 @@ craftscript/
 - `T[]`: Arreglos homogéneos de tipo `T`.
 - `struct`: Tipos de objeto personalizados con campos tipados.
 - `T1 | T2`: Tipos Unión (ej. `string | null`) con *Type Narrowing* automático.
+- `(T1, T2) => R`: Tipos de función para callbacks, variables y campos de struct.
 
 ### 4.2 Palabras Reservadas
 `let`, `const`, `fn`, `struct`, `return`, `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `true`, `false`, `null`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`.
@@ -113,7 +114,8 @@ ExprStmt       := Expression ";" ;
 Block          := "{" Statement* "}" ;
 
 Type           := SingleType ("|" SingleType)* ;
-SingleType     := ("number" | "string" | "boolean" | "void" | "null" | IDENTIFIER | "(" Type ")") ("[" "]")* ;
+SingleType     := ("number" | "string" | "boolean" | "void" | "null" | IDENTIFIER | FunctionType | "(" Type ")") ("[" "]")* ;
+FunctionType   := "(" (Type ("," Type)*)? ")" "=>" Type ;
 
 Expression     := Assignment ;
 Assignment     := (IDENTIFIER | Call "[" Expression "]" | Call "." IDENTIFIER) "=" Assignment | LogicOr ;
@@ -125,7 +127,8 @@ Term           := Factor (("+" | "-") Factor)* ;
 Factor         := Unary (("*" | "/") Unary)* ;
 Unary          := ("!" | "-") Unary | Call ;
 Call           := Primary ("(" ArgList? ")" | "[" Expression "]" | "." IDENTIFIER)* ;
-Primary        := NUMBER | STRING | "true" | "false" | "null" | IDENTIFIER | StructLiteral | ArrayLiteral | "(" Expression ")" ;
+Primary        := NUMBER | STRING | "true" | "false" | "null" | IDENTIFIER | StructLiteral | ArrowFn | ArrayLiteral | "(" Expression ")" ;
+ArrowFn        := "(" (IDENTIFIER (":" Type)? ("," IDENTIFIER (":" Type)?)*)? ")" (":" Type)? "=>" (Block | Expression) ;
 StructLiteral  := IDENTIFIER "{" (IDENTIFIER ":" Expression ("," IDENTIFIER ":" Expression)* ","?)? "}" ;
 ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 ```
@@ -133,7 +136,7 @@ ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 ### 4.4 Propiedades y Métodos Nativos
 - **Arreglos (`T[]`):**
   - Propiedades: `.length` (`number`)
-  - Métodos: `.push(item: T)`, `.pop()`, `.includes(item: T)`, `.indexOf(item: T)`, `.join(sep: string)`, `.slice(inicio: number, fin?: number)`
+  - Métodos: `.push(item: T)`, `.pop()`, `.includes(item: T)`, `.indexOf(item: T)`, `.join(sep: string)`, `.slice(inicio: number, fin?: number)`, `.forEach(cb)`, `.map(cb)`, `.filter(cb)`, `.find(cb) (retorna T | null)`, `.some(cb)`, `.every(cb)`
 - **Cadenas (`string`):**
   - Propiedades: `.length` (`number`)
   - Métodos: `.toUpperCase()`, `.toLowerCase()`, `.trim()`, `.includes(sub)`, `.startsWith(sub)`, `.endsWith(sub)`, `.indexOf(sub)`, `.split(sep)`, `.replace(a, b)`, `.replaceAll(a, b)`, `.slice(inicio, fin?)`
@@ -159,6 +162,6 @@ ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 - [x] v0.2: Tests automatizados (`node:test` en Lexer, Parser, TypeChecker, E2E y Source Maps)
 - [x] v0.2: Extensión de resaltado de sintaxis para VS Code (`.csc`)
 - [x] v0.3: `null`, Tipos Unión (`T1 | T2`) y Type Narrowing
-- [ ] v0.3: Funciones flecha (lambdas), tipos función y `.map()` / `.filter()` / `.find()`
+- [x] v0.3: Funciones flecha (lambdas), tipos función y `.map()` / `.filter()` / `.find()`
 - [ ] v0.3: Estructura de control `match`
 - [ ] v0.3: Servidor de lenguaje (LSP) para errores en tiempo real en VS Code

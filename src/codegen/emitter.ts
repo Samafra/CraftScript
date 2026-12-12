@@ -307,6 +307,25 @@ export class Emitter {
         this.write(' }');
         break;
 
+      case 'ArrowFn': {
+        this.write('(', expr);
+        expr.params.forEach((p, idx) => {
+          if (idx > 0) this.write(', ');
+          this.write(p.name, p);
+        });
+        this.write(') => ');
+        if (expr.body.kind === 'Block') {
+          this.emitBlock(expr.body);
+        } else if (expr.body.kind === 'StructLiteral') {
+          this.write('(');
+          this.emitExpression(expr.body);
+          this.write(')');
+        } else {
+          this.emitExpression(expr.body);
+        }
+        break;
+      }
+
       case 'ArrayLiteral':
         this.write('[', expr);
         expr.elements.forEach((e, idx) => {
@@ -364,6 +383,17 @@ export class Emitter {
       }
 
       case 'Call':
+        if (expr.callee.kind === 'Member' && expr.callee.property === 'find') {
+          this.write('(', expr);
+          this.emitExpression(expr.callee);
+          this.write('(');
+          expr.args.forEach((a, idx) => {
+            if (idx > 0) this.write(', ');
+            this.emitExpression(a);
+          });
+          this.write(') ?? null)');
+          break;
+        }
         this.emitExpression(expr.callee);
         this.write('(', expr);
         expr.args.forEach((a, idx) => {

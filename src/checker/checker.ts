@@ -1,4 +1,5 @@
 import {
+  ArrowFnExpr,
   BlockStmt,
   Expression,
   FnDeclStmt,
@@ -105,6 +106,7 @@ class Scope {
 export class TypeChecker {
   private currentScope = new Scope();
   private currentReturnType: CraftType | null = null;
+  private collectedReturns: CraftType[] | null = null;
   private loopDepth = 0;
   private exports = new Map<string, ExportedSymbol>();
 
@@ -143,6 +145,22 @@ export class TypeChecker {
           );
         }
         return makeUnion(resolved);
+      }
+      case 'FunctionType': {
+        const params = node.params.map((p) => {
+          const pt = this.resolveType(p);
+          if (areTypesEqual(pt, VOID_TYPE)) {
+            throw new CraftError(
+              'TypeChecker',
+              "Un parámetro de tipo función no puede ser 'void'",
+              p.line,
+              p.column
+            );
+          }
+          return pt;
+        });
+        const returnType = this.resolveType(node.returnType);
+        return { kind: 'function', params, returnType };
       }
       case 'StructType': {
         const symbol = this.currentScope.lookup(node.name, node.line, node.column);
@@ -411,10 +429,12 @@ export class TypeChecker {
 
         const previousScope = this.currentScope;
         const previousReturnType = this.currentReturnType;
+        const previousCollected = this.collectedReturns;
         const previousLoopDepth = this.loopDepth;
 
         this.currentScope = new Scope(previousScope, true);
         this.currentReturnType = fnSymbol.type.returnType;
+        this.collectedReturns = null;
         this.loopDepth = 0;
 
         stmt.params.forEach((param, idx) => {
@@ -434,6 +454,7 @@ export class TypeChecker {
         } finally {
           this.currentScope = previousScope;
           this.currentReturnType = previousReturnType;
+          this.collectedReturns = previousCollected;
           this.loopDepth = previousLoopDepth;
         }
 
@@ -509,6 +530,15 @@ export class TypeChecker {
         break;
 
       case 'Return': {
+        if (this.collectedReturns !== null) {
+          if (!stmt.value) {
+            this.collectedReturns.push(VOID_TYPE);
+          } else {
+            this.collectedReturns.push(this.checkExpression(stmt.value));
+          }
+          break;
+        }
+
         if (this.currentReturnType === null) {
           throw new CraftError(
             'TypeChecker',
@@ -831,6 +861,188 @@ export class TypeChecker {
     return undefined;
   }
 
+  private getExpectedFunctionType(
+    expectedType?: CraftType
+  ): Extract<CraftType, { kind: 'function' }> | undefined {
+    if (!expectedType) return undefined;
+    if (expectedType.kind === 'function') return expectedType;
+    if (expectedType.kind === 'union') {
+      const fnMembers = expectedType.types.filter((t) => t.kind === 'function');
+      if (fnMembers.length === 1 && fnMembers[0].kind === 'function') {
+        return fnMembers[0];
+      }
+    }
+    return undefined;
+  }
+
+  private checkArrowFn(
+    expr: ArrowFnExpr,
+    expectedType?: CraftType,
+    forcedParamTypes?: CraftType[],
+    allowAnyReturn = false
+  ): CraftType {
+    const expectedFn = this.getExpectedFunctionType(expectedType);
+    const paramSource = forcedParamTypes ?? expectedFn?.params;
+
+    const resolvedParams: CraftType[] = [];
+    const seenParams = new Set<string>();
+
+    expr.params.forEach((param, idx) => {
+      if (seenParams.has(param.name)) {
+        throw new CraftError(
+          'TypeChecker',
+          `Parámetro duplicado '${param.name}' en función flecha`,
+          param.line,
+          param.column
+        );
+      }
+      seenParams.add(param.name);
+
+      let paramType: CraftType;
+      if (param.typeAnnotation) {
+        paramType = this.resolveType(param.typeAnnotation);
+        if (areTypesEqual(paramType, VOID_TYPE)) {
+          throw new CraftError(
+            'TypeChecker',
+            `El parámetro '${param.name}' no puede ser de tipo 'void'`,
+            param.line,
+            param.column
+          );
+        }
+      } else if (paramSource && idx < paramSource.length) {
+        paramType = paramSource[idx];
+      } else {
+        throw new CraftError(
+          'TypeChecker',
+          `No se pudo inferir el tipo del parámetro '${param.name}'; añade una anotación (ej: ${param.name}: number)`,
+          param.line,
+          param.column
+        );
+      }
+
+      resolvedParams.push(paramType);
+    });
+
+    const explicitReturn = expr.returnType ? this.resolveType(expr.returnType) : undefined;
+    const targetReturn = explicitReturn ?? (!allowAnyReturn ? expectedFn?.returnType : undefined);
+
+    const previousScope = this.currentScope;
+    const previousReturnType = this.currentReturnType;
+    const previousCollected = this.collectedReturns;
+    const previousLoopDepth = this.loopDepth;
+
+    this.currentScope = new Scope(previousScope, true);
+    this.loopDepth = 0;
+
+    expr.params.forEach((param, idx) => {
+      this.currentScope.define(param.name, {
+        type: resolvedParams[idx],
+        isConst: false,
+        isType: false,
+        line: param.line,
+        column: param.column,
+      });
+    });
+
+    let finalReturnType: CraftType;
+
+    try {
+      if (expr.body.kind !== 'Block') {
+        const bodyType = this.checkExpression(expr.body, targetReturn);
+        if (explicitReturn) {
+          if (areTypesEqual(explicitReturn, VOID_TYPE) && !areTypesEqual(bodyType, VOID_TYPE)) {
+            throw new CraftError(
+              'TypeChecker',
+              `Una función 'void' no puede retornar un valor de tipo '${typeToString(bodyType)}'`,
+              expr.body.line,
+              expr.body.column
+            );
+          }
+          if (!isAssignable(explicitReturn, bodyType)) {
+            throw new CraftError(
+              'TypeChecker',
+              `Tipo de retorno incompatible en función flecha: se esperaba '${typeToString(explicitReturn)}', se encontró '${typeToString(bodyType)}'`,
+              expr.body.line,
+              expr.body.column
+            );
+          }
+          finalReturnType = explicitReturn;
+        } else if (targetReturn && !areTypesEqual(targetReturn, VOID_TYPE)) {
+          if (!isAssignable(targetReturn, bodyType)) {
+            throw new CraftError(
+              'TypeChecker',
+              `Tipo de retorno incompatible en función flecha: se esperaba '${typeToString(targetReturn)}', se encontró '${typeToString(bodyType)}'`,
+              expr.body.line,
+              expr.body.column
+            );
+          }
+          finalReturnType = targetReturn;
+        } else {
+          finalReturnType = targetReturn ?? bodyType;
+        }
+      } else {
+        if (targetReturn) {
+          this.currentReturnType = targetReturn;
+          this.collectedReturns = null;
+          this.checkStatements(expr.body.statements);
+          if (!areTypesEqual(targetReturn, VOID_TYPE) && !this.definitelyReturns(expr.body)) {
+            throw new CraftError(
+              'TypeChecker',
+              `La función flecha debe devolver un valor de tipo '${typeToString(targetReturn)}' en todas sus rutas`,
+              expr.line,
+              expr.column
+            );
+          }
+          finalReturnType = targetReturn;
+        } else {
+          this.currentReturnType = null;
+          this.collectedReturns = [];
+          this.checkStatements(expr.body.statements);
+          const returns = this.collectedReturns;
+
+          if (returns.length === 0) {
+            finalReturnType = VOID_TYPE;
+          } else {
+            const hasVoid = returns.some((t) => areTypesEqual(t, VOID_TYPE));
+            const hasNonVoid = returns.some((t) => !areTypesEqual(t, VOID_TYPE));
+            if (hasVoid && hasNonVoid) {
+              throw new CraftError(
+                'TypeChecker',
+                "Retornos inconsistentes en función flecha: no mezcles 'return;' vacío con valores",
+                expr.line,
+                expr.column
+              );
+            }
+            if (hasVoid) {
+              finalReturnType = VOID_TYPE;
+            } else {
+              if (!this.definitelyReturns(expr.body)) {
+                throw new CraftError(
+                  'TypeChecker',
+                  'La función flecha debe devolver un valor en todas sus rutas',
+                  expr.line,
+                  expr.column
+                );
+              }
+              finalReturnType = makeUnion(returns);
+            }
+          }
+        }
+      }
+    } finally {
+      this.currentScope = previousScope;
+      this.currentReturnType = previousReturnType;
+      this.collectedReturns = previousCollected;
+      this.loopDepth = previousLoopDepth;
+    }
+
+    return {
+      kind: 'function',
+      params: resolvedParams,
+      returnType: finalReturnType,
+    };
+  }
+
   private checkExpression(expr: Expression, expectedType?: CraftType): CraftType {
     switch (expr.kind) {
       case 'Literal':
@@ -854,6 +1066,9 @@ export class TypeChecker {
 
       case 'Grouping':
         return this.checkExpression(expr.expression, expectedType);
+
+      case 'ArrowFn':
+        return this.checkArrowFn(expr, expectedType);
 
       case 'StructLiteral': {
         const symbol = this.currentScope.lookup(expr.structName, expr.line, expr.column);
@@ -1335,6 +1550,34 @@ export class TypeChecker {
       );
     }
 
+    // Campos de tipo función dentro de un struct (ej. boton.onClick("ok"))
+    if (objType.kind === 'struct') {
+      const fieldType = objType.fields.get(method);
+      if (fieldType && fieldType.kind === 'function') {
+        if (args.length !== fieldType.params.length) {
+          throw new CraftError(
+            'TypeChecker',
+            `Se esperaban ${fieldType.params.length} argumento(s), pero se recibieron ${args.length}`,
+            callLine,
+            callColumn
+          );
+        }
+        args.forEach((arg, idx) => {
+          const expectedParam = fieldType.params[idx];
+          const argType = this.checkExpression(arg, expectedParam);
+          if (!isAssignable(expectedParam, argType)) {
+            throw new CraftError(
+              'TypeChecker',
+              `Argumento ${idx + 1} de '${method}' incompatible: se esperaba '${typeToString(expectedParam)}', se recibió '${typeToString(argType)}'`,
+              arg.line,
+              arg.column
+            );
+          }
+        });
+        return fieldType.returnType;
+      }
+    }
+
     const assertArgCount = (min: number, max: number = min) => {
       if (args.length < min || args.length > max) {
         const expected = min === max ? `${min}` : `entre ${min} y ${max}`;
@@ -1363,6 +1606,53 @@ export class TypeChecker {
     if (objType.kind === 'array') {
       const elemType = objType.elementType;
 
+      const checkArrayCallback = (expectedReturn?: CraftType, allowAnyReturn = false) => {
+        assertArgCount(1);
+        const cbArg = args[0];
+        const expectedFn: CraftType | undefined = expectedReturn
+          ? { kind: 'function', params: [elemType], returnType: expectedReturn }
+          : undefined;
+
+        const cbType =
+          cbArg.kind === 'ArrowFn'
+            ? this.checkArrowFn(cbArg, expectedFn, [elemType], allowAnyReturn)
+            : this.checkExpression(cbArg, expectedFn);
+
+        if (cbType.kind !== 'function') {
+          throw new CraftError(
+            'TypeChecker',
+            `El argumento de '${method}' debe ser una función`,
+            cbArg.line,
+            cbArg.column
+          );
+        }
+        if (cbType.params.length !== 1) {
+          throw new CraftError(
+            'TypeChecker',
+            `El callback de '${method}' debe recibir exactamente 1 parámetro`,
+            cbArg.line,
+            cbArg.column
+          );
+        }
+        if (!isAssignable(cbType.params[0], elemType)) {
+          throw new CraftError(
+            'TypeChecker',
+            `El parámetro del callback de '${method}' debe aceptar '${typeToString(elemType)}', se encontró '${typeToString(cbType.params[0])}'`,
+            cbArg.line,
+            cbArg.column
+          );
+        }
+        if (expectedReturn && !allowAnyReturn && !isAssignable(expectedReturn, cbType.returnType)) {
+          throw new CraftError(
+            'TypeChecker',
+            `El callback de '${method}' debe devolver '${typeToString(expectedReturn)}', se encontró '${typeToString(cbType.returnType)}'`,
+            cbArg.line,
+            cbArg.column
+          );
+        }
+        return cbType;
+      };
+
       switch (method) {
         case 'push':
           assertArgCount(1);
@@ -1388,6 +1678,31 @@ export class TypeChecker {
           assertArgType(0, NUMBER_TYPE);
           if (args.length === 2) assertArgType(1, NUMBER_TYPE);
           return objType;
+        case 'forEach':
+          checkArrayCallback(undefined, true);
+          return VOID_TYPE;
+        case 'map': {
+          const cb = checkArrayCallback(undefined, false);
+          if (areTypesEqual(cb.returnType, VOID_TYPE)) {
+            throw new CraftError(
+              'TypeChecker',
+              "El callback de 'map' debe retornar un valor distinto de 'void'",
+              args[0].line,
+              args[0].column
+            );
+          }
+          return { kind: 'array', elementType: cb.returnType };
+        }
+        case 'filter':
+          checkArrayCallback(BOOLEAN_TYPE, false);
+          return objType;
+        case 'find':
+          checkArrayCallback(BOOLEAN_TYPE, false);
+          return makeUnion([elemType, NULL_TYPE]);
+        case 'some':
+        case 'every':
+          checkArrayCallback(BOOLEAN_TYPE, false);
+          return BOOLEAN_TYPE;
       }
     }
 

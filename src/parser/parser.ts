@@ -1,6 +1,8 @@
 import { Token, TokenType } from '../lexer/token.js';
 import { CraftError } from '../utils/errors.js';
 import {
+  ArrowFnExpr,
+  ArrowParam,
   BinaryOp,
   BlockStmt,
   BreakStmt,
@@ -11,6 +13,7 @@ import {
   FnDeclStmt,
   ForInStmt,
   ForStmt,
+  FunctionTypeNode,
   IfStmt,
   ImportSpecifier,
   ImportStmt,
@@ -510,8 +513,51 @@ private parseType(): TypeNode {
     } else if (this.match(TokenType.IDENTIFIER)) {
       baseType = { kind: 'StructType', name: token.lexeme, line: token.line, column: token.column };
     } else if (this.match(TokenType.LPAREN)) {
-      baseType = this.parseType();
-      this.consume(TokenType.RPAREN, "Se esperaba ')' después del tipo agrupado");
+      const lparen = this.previous();
+
+      if (this.match(TokenType.RPAREN)) {
+        this.consume(TokenType.ARROW, "Se esperaba '=>' después de '()'");
+        const returnType = this.parseType();
+        baseType = {
+          kind: 'FunctionType',
+          params: [],
+          returnType,
+          line: lparen.line,
+          column: lparen.column,
+        };
+      } else {
+        const first = this.parseType();
+        if (this.match(TokenType.COMMA)) {
+          const params: TypeNode[] = [first];
+          do {
+            params.push(this.parseType());
+          } while (this.match(TokenType.COMMA));
+          this.consume(TokenType.RPAREN, "Se esperaba ')' después de los parámetros de función");
+          this.consume(TokenType.ARROW, "Se esperaba '=>' en el tipo función");
+          const returnType = this.parseType();
+          baseType = {
+            kind: 'FunctionType',
+            params,
+            returnType,
+            line: lparen.line,
+            column: lparen.column,
+          };
+        } else {
+          this.consume(TokenType.RPAREN, "Se esperaba ')' después del tipo");
+          if (this.match(TokenType.ARROW)) {
+            const returnType = this.parseType();
+            baseType = {
+              kind: 'FunctionType',
+              params: [first],
+              returnType,
+              line: lparen.line,
+              column: lparen.column,
+            };
+          } else {
+            baseType = first;
+          }
+        }
+      }
     } else {
       throw new CraftError(
         'Parser',
@@ -806,6 +852,9 @@ private parseType(): TypeNode {
 
     if (this.match(TokenType.LPAREN)) {
       const lparen = this.previous();
+      if (this.isArrowFunctionStart()) {
+        return this.arrowFunction(lparen);
+      }
       const expr = this.expression();
       this.consume(TokenType.RPAREN, "Se esperaba ')' después de la expresión");
       return {
@@ -854,6 +903,74 @@ private parseType(): TypeNode {
   }
 
   // --- Utilidades del Parser ---
+  private isArrowFunctionStart(): boolean {
+    let offset = 0;
+    let depth = 1;
+
+    while (this.current + offset < this.tokens.length) {
+      const t = this.tokens[this.current + offset];
+      if (t.type === TokenType.EOF) return false;
+      if (t.type === TokenType.LPAREN) {
+        depth++;
+      } else if (t.type === TokenType.RPAREN) {
+        depth--;
+        if (depth === 0) {
+          const next = this.tokens[this.current + offset + 1];
+          return (
+            next !== undefined &&
+            (next.type === TokenType.ARROW || next.type === TokenType.COLON)
+          );
+        }
+      }
+      offset++;
+    }
+    return false;
+  }
+
+  private arrowFunction(lparen: Token): ArrowFnExpr {
+    const params: ArrowParam[] = [];
+    if (!this.check(TokenType.RPAREN)) {
+      do {
+        const paramName = this.consume(
+          TokenType.IDENTIFIER,
+          'Se esperaba nombre de parámetro'
+        );
+        let typeAnnotation: TypeNode | undefined;
+        if (this.match(TokenType.COLON)) {
+          typeAnnotation = this.parseType();
+        }
+        params.push({
+          name: paramName.lexeme,
+          typeAnnotation,
+          line: paramName.line,
+          column: paramName.column,
+        });
+      } while (this.match(TokenType.COMMA));
+    }
+
+    this.consume(TokenType.RPAREN, "Se esperaba ')' después de los parámetros");
+
+    let returnType: TypeNode | undefined;
+    if (this.match(TokenType.COLON)) {
+      returnType = this.parseType();
+    }
+
+    this.consume(TokenType.ARROW, "Se esperaba '=>' en la función flecha");
+
+    const body = this.check(TokenType.LBRACE)
+      ? this.blockStatement()
+      : this.expression();
+
+    return {
+      kind: 'ArrowFn',
+      params,
+      returnType,
+      body,
+      line: lparen.line,
+      column: lparen.column,
+    };
+  }
+  
   private match(...types: TokenType[]): boolean {
     for (const type of types) {
       if (this.check(type)) {

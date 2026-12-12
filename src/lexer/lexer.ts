@@ -35,12 +35,13 @@ export class Lexer {
         case '/': this.addToken(TokenType.SLASH, '/', startLine, startColumn); break;
 
         case '=':
-          this.addToken(
-            this.match('=') ? TokenType.EQ : TokenType.ASSIGN,
-            this.peek(-1) === '=' && this.source[this.pos - 2] === '=' ? '==' : '=',
-            startLine,
-            startColumn
-          );
+          if (this.match('=')) {
+            this.addToken(TokenType.EQ, '==', startLine, startColumn);
+          } else if (this.match('>')) {
+            this.addToken(TokenType.ARROW, '=>', startLine, startColumn);
+          } else {
+            this.addToken(TokenType.ASSIGN, '=', startLine, startColumn);
+          }
           break;
         case '!':
           if (this.match('=')) {

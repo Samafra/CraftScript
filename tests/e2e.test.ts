@@ -37,10 +37,18 @@ function runCraftFiles(files: Record<string, string>, entryName: string) {
       relative(project.commonRoot, project.entryPath).replace(/\.csc$/, '.js')
     );
 
-    return spawnSync(process.execPath, ['--enable-source-maps', entryJs], {
-      encoding: 'utf-8',
-    });
-  } finally {
+    const env: NodeJS.ProcessEnv = {
+          ...process.env,
+          NO_COLOR: '1',
+          NODE_DISABLE_COLORS: '1',
+        };
+        delete env.FORCE_COLOR;
+
+        return spawnSync(process.execPath, ['--enable-source-maps', entryJs], {
+          encoding: 'utf-8',
+          env,
+        });
+    } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }
 }
@@ -128,5 +136,33 @@ describe('End-to-End (Compilación, Módulos, Ejecución y Source Maps)', () => 
 
     assert.equal(res.status, 0);
     assert.equal(res.stdout.trim(), 'Invitado\nFRANCISCO');
+  });
+
+  it('ejecuta lambdas, map/filter/find con null-safety y retorno de struct', () => {
+    const res = runCraftFiles(
+      {
+        'funcional.csc': `
+          struct Producto { nombre: string; precio: number; }
+          const items: Producto[] = [
+            Producto { nombre: "teclado", precio: 50 },
+            Producto { nombre: "ratón", precio: 25 },
+            Producto { nombre: "monitor", precio: 200 }
+          ];
+
+          const caros: string[] = items
+            .filter((p) => p.precio >= 50)
+            .map((p) => Producto { nombre: p.nombre.toUpperCase(), precio: p.precio })
+            .map((p) => p.nombre);
+
+          const barato: Producto | null = items.find((p) => p.precio < 10);
+          print(caros.join(", "));
+          print(barato == null);
+        `,
+      },
+      'funcional.csc'
+    );
+
+    assert.equal(res.status, 0);
+    assert.equal(res.stdout.trim(), 'TECLADO, MONITOR\ntrue');
   });
 });

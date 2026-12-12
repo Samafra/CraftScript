@@ -9,6 +9,7 @@ export enum TokenType {
   WHILE = 'WHILE',
   TRUE = 'TRUE',
   FALSE = 'FALSE',
+  NULL = 'NULL',
   VOID = 'VOID',
   NUMBER_TYPE = 'NUMBER_TYPE',
   STRING_TYPE = 'STRING_TYPE',
@@ -45,6 +46,7 @@ export enum TokenType {
   GTE = 'GTE',           // >=
   AND = 'AND',           // &&
   OR = 'OR',             // ||
+  PIPE = 'PIPE',         // |
   BANG = 'BANG',         // !
 
   // Puntuación y delimitadores
@@ -94,4 +96,5 @@ export const KEYWORDS = new Map<string, TokenType>([
   ['break', TokenType.BREAK],
   ['continue', TokenType.CONTINUE],
   ['struct', TokenType.STRUCT],
+  ['null', TokenType.NULL],
 ]);

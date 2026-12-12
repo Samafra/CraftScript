@@ -103,4 +103,30 @@ describe('End-to-End (Compilación, Módulos, Ejecución y Source Maps)', () => 
     assert.notEqual(res.status, 0);
     assert.match(res.stderr, /fallo\.csc:3/);
   });
+
+  it('ejecuta correctamente uniones, struct anulables y narrowing', () => {
+    const res = runCraftFiles(
+      {
+        'uniones.csc': `
+          struct Usuario { nombre: string; }
+
+          fn obtenerNombre(u: Usuario | null): string {
+            if (u == null) {
+              return "Invitado";
+            }
+            return u.nombre.toUpperCase();
+          }
+
+          let u1: Usuario | null = null;
+          let u2: Usuario | null = Usuario { nombre: "Francisco" };
+          print(obtenerNombre(u1));
+          print(obtenerNombre(u2));
+        `,
+      },
+      'uniones.csc'
+    );
+
+    assert.equal(res.status, 0);
+    assert.equal(res.stdout.trim(), 'Invitado\nFRANCISCO');
+  });
 });

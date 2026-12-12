@@ -58,19 +58,22 @@ craftscript/
 
 ---
 
-## 4. Especificación del Lenguaje (v0.1 - MVP)
+## 4. Especificación del Lenguaje
 
 ### 4.1 Tipos Primitivos y Compuestos
 - `number`: Números enteros y flotantes (mapea a `number` en JS).
 - `string`: Cadenas de texto entre comillas dobles `""` o simples `''`.
 - `boolean`: `true` | `false`.
+- `null`: Ausencia intencional de valor.
 - `void`: Ausencia de valor de retorno en funciones.
 - `T[]`: Arreglos homogéneos de tipo `T`.
+- `struct`: Tipos de objeto personalizados con campos tipados.
+- `T1 | T2`: Tipos Unión (ej. `string | null`) con *Type Narrowing* automático.
 
 ### 4.2 Palabras Reservadas
-`let`, `const`, `fn`, `return`, `if`, `else`, `while`, `true`, `false`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`, `for`, `in`, `break`, `continue`, `struct`.
+`let`, `const`, `fn`, `struct`, `return`, `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `true`, `false`, `null`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`.
 
-### 4.3 Gramática Formal Inicial (EBNF simplificada)
+### 4.3 Gramática Formal (EBNF simplificada)
 
 ```ebnf
 Program        := (ImportStmt | ExportStmt | StructDecl | Statement)* EOF ;
@@ -78,6 +81,7 @@ Program        := (ImportStmt | ExportStmt | StructDecl | Statement)* EOF ;
 ImportStmt     := "import" "{" ImportSpec ("," ImportSpec)* ","? "}" "from" STRING ";" ;
 ImportSpec     := IDENTIFIER ("as" IDENTIFIER)? ;
 ExportStmt     := "export" (VarDecl | FnDecl | StructDecl) ;
+StructDecl     := "struct" IDENTIFIER "{" (IDENTIFIER ":" Type ";")* "}" ;
 
 Statement      := VarDecl
                 | FnDecl
@@ -107,9 +111,9 @@ ReturnStmt     := "return" Expression? ";" ;
 PrintStmt      := "print" "(" Expression ")" ";" ;
 ExprStmt       := Expression ";" ;
 Block          := "{" Statement* "}" ;
-StructDecl     := "struct" IDENTIFIER "{" (IDENTIFIER ":" Type ";")* "}" ;
 
-Type           := ("number" | "string" | "boolean" | "void" | IDENTIFIER) ("[" "]")* ;
+Type           := SingleType ("|" SingleType)* ;
+SingleType     := ("number" | "string" | "boolean" | "void" | "null" | IDENTIFIER | "(" Type ")") ("[" "]")* ;
 
 Expression     := Assignment ;
 Assignment     := (IDENTIFIER | Call "[" Expression "]" | Call "." IDENTIFIER) "=" Assignment | LogicOr ;
@@ -121,10 +125,11 @@ Term           := Factor (("+" | "-") Factor)* ;
 Factor         := Unary (("*" | "/") Unary)* ;
 Unary          := ("!" | "-") Unary | Call ;
 Call           := Primary ("(" ArgList? ")" | "[" Expression "]" | "." IDENTIFIER)* ;
-Primary        := NUMBER | STRING | "true" | "false" | IDENTIFIER | StructLiteral | ArrayLiteral | "(" Expression ")" ;
-ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
+Primary        := NUMBER | STRING | "true" | "false" | "null" | IDENTIFIER | StructLiteral | ArrayLiteral | "(" Expression ")" ;
 StructLiteral  := IDENTIFIER "{" (IDENTIFIER ":" Expression ("," IDENTIFIER ":" Expression)* ","?)? "}" ;
+ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 ```
+
 ### 4.4 Propiedades y Métodos Nativos
 - **Arreglos (`T[]`):**
   - Propiedades: `.length` (`number`)
@@ -153,3 +158,7 @@ StructLiteral  := IDENTIFIER "{" (IDENTIFIER ":" Expression ("," IDENTIFIER ":" 
 - [x] v0.2: Source Maps v3 (`.js.map` y `--enable-source-maps` en `craftc run`)
 - [x] v0.2: Tests automatizados (`node:test` en Lexer, Parser, TypeChecker, E2E y Source Maps)
 - [x] v0.2: Extensión de resaltado de sintaxis para VS Code (`.csc`)
+- [x] v0.3: `null`, Tipos Unión (`T1 | T2`) y Type Narrowing
+- [ ] v0.3: Funciones flecha (lambdas), tipos función y `.map()` / `.filter()` / `.find()`
+- [ ] v0.3: Estructura de control `match`
+- [ ] v0.3: Servidor de lenguaje (LSP) para errores en tiempo real en VS Code

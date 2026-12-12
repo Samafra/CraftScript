@@ -74,7 +74,7 @@ export class Lexer {
           if (this.match('|')) {
             this.addToken(TokenType.OR, '||', startLine, startColumn);
           } else {
-            throw new CraftError('Lexer', "Se esperaba '||' después de '|'", startLine, startColumn);
+            this.addToken(TokenType.PIPE, '|', startLine, startColumn);
           }
           break;
 

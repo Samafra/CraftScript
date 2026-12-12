@@ -25,6 +25,7 @@ import {
   StructLiteralExpr,
   TypeNode,
   UnaryOp,
+  UnionTypeNode,
   VarDeclStmt,
   WhileStmt,
 } from './ast.js';
@@ -473,7 +474,26 @@ export class Parser {
   }
 
   // --- Tipos ---
-  private parseType(): TypeNode {
+private parseType(): TypeNode {
+    const first = this.parseSingleType();
+    if (!this.check(TokenType.PIPE)) {
+      return first;
+    }
+
+    const types: TypeNode[] = [first];
+    while (this.match(TokenType.PIPE)) {
+      types.push(this.parseSingleType());
+    }
+
+    return {
+      kind: 'UnionType',
+      types,
+      line: first.line,
+      column: first.column,
+    };
+  }
+
+  private parseSingleType(): TypeNode {
     const token = this.peek();
     let baseType: TypeNode;
 
@@ -485,12 +505,17 @@ export class Parser {
       baseType = { kind: 'PrimitiveType', name: 'boolean', line: token.line, column: token.column };
     } else if (this.match(TokenType.VOID)) {
       baseType = { kind: 'PrimitiveType', name: 'void', line: token.line, column: token.column };
+    } else if (this.match(TokenType.NULL)) {
+      baseType = { kind: 'PrimitiveType', name: 'null', line: token.line, column: token.column };
     } else if (this.match(TokenType.IDENTIFIER)) {
       baseType = { kind: 'StructType', name: token.lexeme, line: token.line, column: token.column };
+    } else if (this.match(TokenType.LPAREN)) {
+      baseType = this.parseType();
+      this.consume(TokenType.RPAREN, "Se esperaba ')' después del tipo agrupado");
     } else {
       throw new CraftError(
         'Parser',
-        `Se esperaba un tipo válido ('number', 'string', 'boolean', 'void' o nombre de struct), se encontró '${token.lexeme}'`,
+        `Tipo inválido: '${token.lexeme}'`,
         token.line,
         token.column
       );
@@ -498,7 +523,7 @@ export class Parser {
 
     while (this.match(TokenType.LBRACKET)) {
       const bracket = this.previous();
-      this.consume(TokenType.RBRACKET, "Se esperaba ']' en la declaración de tipo arreglo");
+      this.consume(TokenType.RBRACKET, "Se esperaba ']' en el tipo arreglo");
       baseType = {
         kind: 'ArrayType',
         elementType: baseType,
@@ -738,6 +763,17 @@ export class Parser {
       };
     }
 
+    if (this.match(TokenType.NULL)) {
+      const t = this.previous();
+      return {
+        kind: 'Literal',
+        valueType: 'null',
+        value: null,
+        line: t.line,
+        column: t.column,
+      };
+    }
+    
     if (this.match(TokenType.IDENTIFIER)) {
       const t = this.previous();
       if (this.match(TokenType.LBRACE)) {

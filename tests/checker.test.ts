@@ -54,4 +54,44 @@ describe('TypeChecker', () => {
       (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
     );
   });
+
+  it('soporta null, uniones y type narrowing automático', () => {
+    assert.doesNotThrow(() =>
+      check(`
+        let nombre: string | null = null;
+        nombre = "Ada";
+
+        if (nombre != null) {
+          print(nombre.toUpperCase());
+        } else {
+          print("vacío");
+        }
+
+        fn procesar(x: string | null): number {
+          if (x == null) {
+            return 0;
+          }
+          return x.length;
+        }
+
+        let lista: (string | null)[] = ["a", null, "b"];
+        let ok: boolean = nombre != null && nombre.length > 0;
+      `)
+    );
+  });
+
+  it('bloquea accesos inseguros a null y limpia narrowing tras reasignar', () => {
+    assert.throws(
+      () => check('let x: string | null = "hola"; print(x.length);'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('let x: string | null = "hola"; if (x != null) { x = null; print(x.length); }'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('let bad: string | void = "a";'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+  });
 });

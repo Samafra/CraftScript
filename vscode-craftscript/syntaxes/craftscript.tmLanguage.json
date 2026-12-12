@@ -91,7 +91,7 @@
       "patterns": [
         {
           "name": "constant.language.boolean.craftscript",
-          "match": "\\b(true|false)\\b"
+          "match": "\\b(true|false|null)\\b"
         }
       ]
     },
@@ -135,7 +135,7 @@
       "patterns": [
         {
           "name": "keyword.operator.craftscript",
-          "match": "(==|!=|<=|>=|&&|\\|\\||[+\\-*/=<>!])"
+          "match": "(==|!=|<=|>=|&&|\\|\\||[+\\-*/=<>!|])"
         }
       ]
     }

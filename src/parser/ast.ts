@@ -4,7 +4,7 @@ export interface Position {
 }
 
 // --- Tipos ---
-export type TypeNode = PrimitiveTypeNode | ArrayTypeNode | StructTypeNode;
+export type TypeNode = PrimitiveTypeNode | ArrayTypeNode | StructTypeNode | UnionTypeNode;
 
 export interface StructTypeNode extends Position {
   kind: 'StructType';
@@ -13,7 +13,12 @@ export interface StructTypeNode extends Position {
 
 export interface PrimitiveTypeNode extends Position {
   kind: 'PrimitiveType';
-  name: 'number' | 'string' | 'boolean' | 'void';
+  name: 'number' | 'string' | 'boolean' | 'void' | 'null';
+}
+
+export interface UnionTypeNode extends Position {
+  kind: 'UnionType';
+  types: TypeNode[];
 }
 
 export interface ArrayTypeNode extends Position {
@@ -248,4 +253,5 @@ export interface IdentifierExpr extends Position {
 export type LiteralExpr =
   | (Position & { kind: 'Literal'; valueType: 'number'; value: number })
   | (Position & { kind: 'Literal'; valueType: 'string'; value: string })
-  | (Position & { kind: 'Literal'; valueType: 'boolean'; value: boolean });
+  | (Position & { kind: 'Literal'; valueType: 'boolean'; value: boolean })
+  | (Position & { kind: 'Literal'; valueType: 'null'; value: null });  

@@ -1,0 +1,603 @@
+import { dirname, resolve } from 'node:path';
+import {
+  Expression,
+  Program,
+  Statement,
+  StructDeclStmt,
+} from '../parser/ast.js';
+import {
+  areTypesEqual,
+  CraftType,
+  STRING_TYPE,
+  typeToString,
+} from './types.js';
+
+export interface SymbolOccurrence {
+  name: string;
+  kind: 'variable' | 'function' | 'parameter' | 'struct' | 'field' | 'method';
+  type: CraftType;
+  line: number;
+  column: number;
+  length: number;
+  defFilePath: string;
+  defLine: number;
+  defColumn: number;
+}
+
+export interface HoverResult {
+  contents: string;
+  range?: { line: number; character: number; length: number };
+}
+
+export interface DefinitionLocation {
+  filePath: string;
+  line: number;
+  column: number;
+  length: number;
+}
+
+export interface CompletionItemData {
+  label: string;
+  kind: 'variable' | 'function' | 'parameter' | 'struct' | 'field' | 'method' | 'keyword' | 'type';
+  detail?: string;
+  documentation?: string;
+}
+
+export class SemanticAnalyzer {
+  constructor(
+    private readonly modules: Map<string, { filePath: string; ast: Program; nodeTypes?: Map<Expression, CraftType> }>,
+    private readonly openDocuments?: Map<string, string>
+  ) {}
+
+  public getHover(filePath: string, line1: number, col1: number): HoverResult | null {
+    const symbol = this.findSymbolAt(filePath, line1, col1);
+    if (!symbol) return null;
+
+    const kindPrefix =
+      symbol.kind === 'function' ? 'function' :
+      symbol.kind === 'struct' ? 'struct' :
+      symbol.kind === 'method' ? 'method' :
+      symbol.kind === 'field' ? 'field' :
+      symbol.kind === 'parameter' ? 'parameter' : 'variable';
+
+    const markdown = [
+      '```craftscript',
+      `(${kindPrefix}) ${symbol.name}: ${typeToString(symbol.type)}`,
+      '```',
+    ].join('\n');
+
+    return {
+      contents: markdown,
+      range: {
+        line: line1 - 1,
+        character: symbol.column - 1,
+        length: symbol.length,
+      },
+    };
+  }
+
+  public getDefinition(filePath: string, line1: number, col1: number): DefinitionLocation | null {
+    const symbol = this.findSymbolAt(filePath, line1, col1);
+    if (!symbol) return null;
+
+    return {
+      filePath: symbol.defFilePath,
+      line: symbol.defLine,
+      column: symbol.defColumn,
+      length: symbol.length,
+    };
+  }
+
+  public getCompletions(
+    filePath: string,
+    line1: number,
+    col1: number,
+    text: string
+  ): CompletionItemData[] {
+    const lines = text.split('\n');
+    const currentLine = lines[line1 - 1] ?? '';
+    const textBeforeCursor = currentLine.slice(0, col1 - 1);
+
+    // 1. Completado tras punto: objeto.
+    const dotMatch = /([a-zA-Z_][a-zA-Z0-9_]*)\.\s*$/.exec(textBeforeCursor);
+    if (dotMatch) {
+      const targetName = dotMatch[1];
+      const targetType = this.getTypeOfSymbol(filePath, targetName);
+      if (targetType) {
+        return this.getCompletionsForType(targetType);
+      }
+      return [];
+    }
+
+    // 2. Completado general de palabras clave, tipos e identificadores
+    const items: CompletionItemData[] = [];
+    const keywords = [
+      'let', 'const', 'fn', 'struct', 'if', 'else', 'while', 'for', 'in',
+      'match', 'return', 'print', 'import', 'export', 'from', 'as', 'async',
+      'await', 'true', 'false', 'null', 'this',
+    ];
+    for (const kw of keywords) {
+      items.push({ label: kw, kind: 'keyword' });
+    }
+
+    const types = ['number', 'string', 'boolean', 'void', 'null', 'Promise'];
+    for (const ty of types) {
+      items.push({ label: ty, kind: 'type' });
+    }
+
+    const inScope = this.collectScopeSymbols(filePath, line1);
+    for (const sym of inScope) {
+      items.push({
+        label: sym.name,
+        kind: sym.kind,
+        detail: typeToString(sym.type),
+      });
+    }
+
+    return items;
+  }
+
+  private findSymbolAt(filePath: string, line1: number, col1: number): SymbolOccurrence | null {
+    const mod = this.modules.get(filePath);
+    if (!mod) return null;
+
+    const allSymbols = this.collectAllSymbolsInModule(filePath, mod);
+    for (const sym of allSymbols) {
+      if (sym.line === line1 && col1 >= sym.column && col1 <= sym.column + sym.length) {
+        return sym;
+      }
+    }
+
+    return null;
+  }
+
+  private collectAllSymbolsInModule(
+    filePath: string,
+    mod: { filePath: string; ast: Program; nodeTypes?: Map<Expression, CraftType> }
+  ): SymbolOccurrence[] {
+    const symbols: SymbolOccurrence[] = [];
+    const nodeTypes = mod.nodeTypes ?? new Map<Expression, CraftType>();
+
+    const checkExpr = (expr: Expression): void => {
+      switch (expr.kind) {
+        case 'Identifier': {
+          const t = nodeTypes.get(expr) ?? this.getTypeOfSymbol(filePath, expr.name) ?? { kind: 'primitive', name: 'string' };
+          const def = this.resolveSymbolOrigin(filePath, expr.name);
+          symbols.push({
+            name: expr.name,
+            kind: def?.kind ?? 'variable',
+            type: t,
+            line: expr.line,
+            column: expr.column,
+            length: expr.name.length,
+            defFilePath: def?.filePath ?? filePath,
+            defLine: def?.line ?? expr.line,
+            defColumn: def?.column ?? expr.column,
+          });
+          break;
+        }
+        case 'Member': {
+          checkExpr(expr.object);
+          const objType = nodeTypes.get(expr.object) ?? (expr.object.kind === 'Identifier' ? this.getTypeOfSymbol(filePath, expr.object.name) : undefined);
+          let memberType: CraftType = nodeTypes.get(expr) ?? { kind: 'primitive', name: 'string' };
+          let memberDef: { filePath: string; line: number; column: number } | null = null;
+          let isMethod = false;
+
+          if (objType && objType.kind === 'struct') {
+            const field = objType.fields.get(expr.property);
+            const method = objType.methods.get(expr.property);
+            if (method) {
+              memberType = method;
+              isMethod = true;
+            } else if (field) {
+              memberType = field;
+            }
+            memberDef = this.findStructMemberOrigin(objType.name, expr.property);
+          }
+
+          symbols.push({
+            name: expr.property,
+            kind: isMethod ? 'method' : 'field',
+            type: memberType,
+            line: expr.line,
+            column: expr.column,
+            length: expr.property.length,
+            defFilePath: memberDef?.filePath ?? filePath,
+            defLine: memberDef?.line ?? expr.line,
+            defColumn: memberDef?.column ?? expr.column,
+          });
+          break;
+        }
+        case 'StructLiteral': {
+          const structDef = this.resolveSymbolOrigin(filePath, expr.structName);
+          const structType = nodeTypes.get(expr) ?? {
+            kind: 'struct',
+            name: expr.structName,
+            fields: new Map(),
+            methods: new Map(),
+          };
+          symbols.push({
+            name: expr.structName,
+            kind: 'struct',
+            type: structType,
+            line: expr.line,
+            column: expr.column,
+            length: expr.structName.length,
+            defFilePath: structDef?.filePath ?? filePath,
+            defLine: structDef?.line ?? expr.line,
+            defColumn: structDef?.column ?? expr.column,
+          });
+          expr.fields.forEach((f) => checkExpr(f.value));
+          break;
+        }
+        case 'Call':
+          checkExpr(expr.callee);
+          expr.args.forEach(checkExpr);
+          break;
+        case 'Binary':
+          checkExpr(expr.left);
+          checkExpr(expr.right);
+          break;
+        case 'Unary':
+          checkExpr(expr.operand);
+          break;
+        case 'Assign':
+          checkExpr(expr.target);
+          checkExpr(expr.value);
+          break;
+        case 'Update':
+          checkExpr(expr.target);
+          break;
+        case 'Await':
+          checkExpr(expr.expression);
+          break;
+        case 'ArrowFn':
+          if (expr.body.kind === 'Block') {
+            checkStatements(expr.body.statements);
+          } else {
+            checkExpr(expr.body);
+          }
+          break;
+        case 'MatchExpr':
+          checkExpr(expr.subject);
+          expr.arms.forEach((a) => checkExpr(a.value));
+          break;
+        case 'ArrayLiteral':
+          expr.elements.forEach(checkExpr);
+          break;
+        case 'TemplateLiteral':
+          expr.parts.forEach((p) => {
+            if (p.kind === 'expr') checkExpr(p.expression);
+          });
+          break;
+      }
+    };
+
+    const checkStatements = (stmts: Statement[]): void => {
+      for (const stmt of stmts) {
+        switch (stmt.kind) {
+          case 'VarDecl': {
+            const varType = nodeTypes.get(stmt.initializer) ?? { kind: 'primitive', name: 'string' };
+            symbols.push({
+              name: stmt.name,
+              kind: 'variable',
+              type: varType,
+              line: stmt.line,
+              column: stmt.column + (stmt.isConst ? 6 : 4),
+              length: stmt.name.length,
+              defFilePath: filePath,
+              defLine: stmt.line,
+              defColumn: stmt.column + (stmt.isConst ? 6 : 4),
+            });
+            checkExpr(stmt.initializer);
+            break;
+          }
+          case 'FnDecl':
+            symbols.push({
+              name: stmt.name,
+              kind: 'function',
+              type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
+              line: stmt.line,
+              column: stmt.column + (stmt.isAsync ? 9 : 3),
+              length: stmt.name.length,
+              defFilePath: filePath,
+              defLine: stmt.line,
+              defColumn: stmt.column + (stmt.isAsync ? 9 : 3),
+            });
+            stmt.params.forEach((p) => {
+              symbols.push({
+                name: p.name,
+                kind: 'parameter',
+                type: { kind: 'primitive', name: 'string' },
+                line: p.line,
+                column: p.column,
+                length: p.name.length,
+                defFilePath: filePath,
+                defLine: p.line,
+                defColumn: p.column,
+              });
+            });
+            checkStatements(stmt.body.statements);
+            break;
+          case 'StructDecl':
+            symbols.push({
+              name: stmt.name,
+              kind: 'struct',
+              type: { kind: 'struct', name: stmt.name, fields: new Map(), methods: new Map() },
+              line: stmt.line,
+              column: stmt.column + 7,
+              length: stmt.name.length,
+              defFilePath: filePath,
+              defLine: stmt.line,
+              defColumn: stmt.column + 7,
+            });
+            for (const f of stmt.fields) {
+              symbols.push({
+                name: f.name,
+                kind: 'field',
+                type: { kind: 'primitive', name: 'string' },
+                line: f.line,
+                column: f.column,
+                length: f.name.length,
+                defFilePath: filePath,
+                defLine: f.line,
+                defColumn: f.column,
+              });
+            }
+            for (const m of stmt.methods) {
+              symbols.push({
+                name: m.name,
+                kind: 'method',
+                type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
+                line: m.line,
+                column: m.column + (m.isAsync ? 9 : 3),
+                length: m.name.length,
+                defFilePath: filePath,
+                defLine: m.line,
+                defColumn: m.column + (m.isAsync ? 9 : 3),
+              });
+              checkStatements(m.body.statements);
+            }
+            break;
+          case 'If':
+            checkExpr(stmt.condition);
+            checkStatements(stmt.thenBranch.statements);
+            if (stmt.elseBranch) {
+              if (stmt.elseBranch.kind === 'If') {
+                checkStatements([stmt.elseBranch]);
+              } else {
+                checkStatements(stmt.elseBranch.statements);
+              }
+            }
+            break;
+          case 'While':
+            checkExpr(stmt.condition);
+            checkStatements(stmt.body.statements);
+            break;
+          case 'For':
+            if (stmt.initializer) {
+              if (stmt.initializer.kind === 'VarDecl') {
+                checkStatements([stmt.initializer]);
+              } else {
+                checkExpr(stmt.initializer.expression);
+              }
+            }
+            if (stmt.condition) checkExpr(stmt.condition);
+            if (stmt.increment) checkExpr(stmt.increment);
+            checkStatements(stmt.body.statements);
+            break;
+          case 'ForIn':
+            checkExpr(stmt.iterable);
+            symbols.push({
+              name: stmt.variable,
+              kind: 'variable',
+              type: { kind: 'primitive', name: 'string' },
+              line: stmt.line,
+              column: stmt.column + 5,
+              length: stmt.variable.length,
+              defFilePath: filePath,
+              defLine: stmt.line,
+              defColumn: stmt.column + 5,
+            });
+            checkStatements(stmt.body.statements);
+            break;
+          case 'MatchStmt':
+            checkExpr(stmt.subject);
+            stmt.arms.forEach((a) => checkStatements([a.body]));
+            break;
+          case 'Return':
+            if (stmt.value) checkExpr(stmt.value);
+            break;
+          case 'Print':
+            checkExpr(stmt.expression);
+            break;
+          case 'ExprStmt':
+            checkExpr(stmt.expression);
+            break;
+          case 'Block':
+            checkStatements(stmt.statements);
+            break;
+          case 'Export':
+            checkStatements([stmt.declaration]);
+            break;
+        }
+      }
+    };
+
+    checkStatements(mod.ast.body);
+    return symbols;
+  }
+
+  private resolveSymbolOrigin(
+    currentFile: string,
+    name: string
+  ): { filePath: string; line: number; column: number; kind: SymbolOccurrence['kind'] } | null {
+    const mod = this.modules.get(currentFile);
+    if (!mod) return null;
+
+    for (const stmt of mod.ast.body) {
+      if (stmt.kind === 'VarDecl' && stmt.name === name) {
+        return { filePath: currentFile, line: stmt.line, column: stmt.column + (stmt.isConst ? 6 : 4), kind: 'variable' };
+      }
+      if (stmt.kind === 'FnDecl' && stmt.name === name) {
+        return { filePath: currentFile, line: stmt.line, column: stmt.column + (stmt.isAsync ? 9 : 3), kind: 'function' };
+      }
+      if (stmt.kind === 'StructDecl' && stmt.name === name) {
+        return { filePath: currentFile, line: stmt.line, column: stmt.column + 7, kind: 'struct' };
+      }
+      if (stmt.kind === 'Export') {
+        if (stmt.declaration.name === name) {
+          const d = stmt.declaration;
+          return {
+            filePath: currentFile,
+            line: d.line,
+            column: d.column + (d.kind === 'VarDecl' ? (d.isConst ? 6 : 4) : d.kind === 'StructDecl' ? 7 : 3),
+            kind: d.kind === 'VarDecl' ? 'variable' : d.kind === 'StructDecl' ? 'struct' : 'function',
+          };
+        }
+      }
+      if (stmt.kind === 'Import') {
+        for (const spec of stmt.specifiers) {
+          if (spec.local === name) {
+            const depPath = resolve(dirname(currentFile), stmt.source.endsWith('.csc') ? stmt.source : `${stmt.source}.csc`);
+            return this.resolveSymbolOrigin(depPath, spec.imported);
+          }
+        }
+      }
+    }
+
+    return null;
+  }
+
+  private findStructMemberOrigin(
+    structName: string,
+    memberName: string
+  ): { filePath: string; line: number; column: number } | null {
+    for (const [fPath, mod] of this.modules) {
+      for (const stmt of mod.ast.body) {
+        let sDecl: StructDeclStmt | null = null;
+        if (stmt.kind === 'StructDecl' && stmt.name === structName) {
+          sDecl = stmt;
+        } else if (stmt.kind === 'Export' && stmt.declaration.kind === 'StructDecl' && stmt.declaration.name === structName) {
+          sDecl = stmt.declaration;
+        }
+
+        if (sDecl) {
+          const field = sDecl.fields.find((f) => f.name === memberName);
+          if (field) return { filePath: fPath, line: field.line, column: field.column };
+          const method = sDecl.methods.find((m) => m.name === memberName);
+          if (method) return { filePath: fPath, line: method.line, column: method.column };
+        }
+      }
+    }
+    return null;
+  }
+
+  private getTypeOfSymbol(filePath: string, name: string): CraftType | null {
+    const mod = this.modules.get(filePath);
+    if (!mod) return null;
+
+    for (const stmt of mod.ast.body) {
+      if (stmt.kind === 'VarDecl' && stmt.name === name) {
+        return mod.nodeTypes?.get(stmt.initializer) ?? null;
+      }
+      if (stmt.kind === 'StructDecl' && stmt.name === name) {
+        const fields = new Map<string, CraftType>();
+        for (const f of stmt.fields) {
+          fields.set(f.name, { kind: 'primitive', name: 'string' });
+        }
+        return { kind: 'struct', name: stmt.name, fields, methods: new Map() };
+      }
+    }
+    return null;
+  }
+
+  private getCompletionsForType(type: CraftType): CompletionItemData[] {
+    const items: CompletionItemData[] = [];
+
+    if (type.kind === 'struct') {
+      for (const [fName, fType] of type.fields) {
+        items.push({ label: fName, kind: 'field', detail: typeToString(fType) });
+      }
+      for (const [mName, mType] of type.methods) {
+        items.push({ label: mName, kind: 'method', detail: typeToString(mType) });
+      }
+      return items;
+    }
+
+    if (type.kind === 'array') {
+      return [
+        { label: 'length', kind: 'field', detail: 'number' },
+        { label: 'push', kind: 'method', detail: '(item: T) => number' },
+        { label: 'pop', kind: 'method', detail: '() => T' },
+        { label: 'map', kind: 'method', detail: '(cb: (item: T) => U) => U[]' },
+        { label: 'filter', kind: 'method', detail: '(cb: (item: T) => boolean) => T[]' },
+        { label: 'find', kind: 'method', detail: '(cb: (item: T) => boolean) => T | null' },
+        { label: 'includes', kind: 'method', detail: '(item: T) => boolean' },
+        { label: 'join', kind: 'method', detail: '(sep: string) => string' },
+        { label: 'slice', kind: 'method', detail: '(start: number, end?: number) => T[]' },
+      ];
+    }
+
+    if (areTypesEqual(type, STRING_TYPE)) {
+      return [
+        { label: 'length', kind: 'field', detail: 'number' },
+        { label: 'toUpperCase', kind: 'method', detail: '() => string' },
+        { label: 'toLowerCase', kind: 'method', detail: '() => string' },
+        { label: 'trim', kind: 'method', detail: '() => string' },
+        { label: 'includes', kind: 'method', detail: '(sub: string) => boolean' },
+        { label: 'split', kind: 'method', detail: '(sep: string) => string[]' },
+      ];
+    }
+
+    return [{ label: 'toString', kind: 'method', detail: '() => string' }];
+  }
+
+  private collectScopeSymbols(filePath: string, line1: number): SymbolOccurrence[] {
+    const mod = this.modules.get(filePath);
+    if (!mod) return [];
+
+    const symbols: SymbolOccurrence[] = [];
+    for (const stmt of mod.ast.body) {
+      if (stmt.line > line1) break;
+      if (stmt.kind === 'VarDecl') {
+        symbols.push({
+          name: stmt.name,
+          kind: 'variable',
+          type: mod.nodeTypes?.get(stmt.initializer) ?? { kind: 'primitive', name: 'string' },
+          line: stmt.line,
+          column: stmt.column,
+          length: stmt.name.length,
+          defFilePath: filePath,
+          defLine: stmt.line,
+          defColumn: stmt.column,
+        });
+      } else if (stmt.kind === 'FnDecl') {
+        symbols.push({
+          name: stmt.name,
+          kind: 'function',
+          type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
+          line: stmt.line,
+          column: stmt.column,
+          length: stmt.name.length,
+          defFilePath: filePath,
+          defLine: stmt.line,
+          defColumn: stmt.column,
+        });
+      } else if (stmt.kind === 'StructDecl') {
+        symbols.push({
+          name: stmt.name,
+          kind: 'struct',
+          type: { kind: 'struct', name: stmt.name, fields: new Map(), methods: new Map() },
+          line: stmt.line,
+          column: stmt.column,
+          length: stmt.name.length,
+          defFilePath: filePath,
+          defLine: stmt.line,
+          defColumn: stmt.column,
+        });
+      }
+    }
+    return symbols;
+  }
+}

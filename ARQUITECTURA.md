@@ -50,6 +50,7 @@ craftscript/
     ├── checker/
     │   ├── types.ts       # Sistema de tipos internos
     │   └── checker.ts     # Validador semántico y de tipos
+    │   └── analyzer.ts    # Motor semántico para LSP (Hover, Definición y Completado)
     ├── codegen/
     │   ├── emitter.ts     # Generador de código JavaScript
     │   └── sourcemap.ts   # Generador de Source Maps v3 (Base64-VLQ)    
@@ -178,4 +179,4 @@ ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 - [x] v0.4: Métodos dentro de `struct` (`this`)
 - [x] v0.4: Genéricos (`<T>`) en funciones y `struct`
 - [x] v0.4: Asincronía (`async` / `await` y `Promise<T>`)
-- [ ] v0.4: LSP Avanzado en VS Code (Hover, Ir a Definición y Autocompletado)
+- [x] v0.4: LSP Avanzado en VS Code (Hover, Ir a Definición y Autocompletado)

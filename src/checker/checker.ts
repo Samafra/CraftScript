@@ -116,6 +116,7 @@ class Scope {
 }
 
 export class TypeChecker {
+  public readonly nodeTypes = new Map<Expression, CraftType>();
   private currentScope = new Scope();
   private currentReturnType: CraftType | null = null;
   private collectedReturns: CraftType[] | null = null;
@@ -1599,6 +1600,12 @@ export class TypeChecker {
   }
 
   private checkExpression(expr: Expression, expectedType?: CraftType): CraftType {
+    const type = this.computeExpression(expr, expectedType);
+    this.nodeTypes.set(expr, type);
+    return type;
+  }
+  
+  private computeExpression(expr: Expression, expectedType?: CraftType): CraftType {
     switch (expr.kind) {
       case 'Literal':
         if (expr.valueType === 'number') return NUMBER_TYPE;

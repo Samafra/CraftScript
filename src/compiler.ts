@@ -1,10 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, resolve, sep } from 'node:path';
+import { CraftType } from './checker/types.js';
 import { ExportedSymbol, TypeChecker } from './checker/checker.js';
 import { Emitter } from './codegen/emitter.js';
 import { RawSourceMap } from './codegen/sourcemap.js';
 import { Lexer } from './lexer/lexer.js';
-import { Program } from './parser/ast.js';
+import { Expression, Program } from './parser/ast.js';
 import { Parser } from './parser/parser.js';
 import { CraftError } from './utils/errors.js';
 
@@ -14,6 +15,7 @@ export interface CompiledModule {
   jsCode: string;
   sourceMap: RawSourceMap;
   exports: Map<string, ExportedSymbol>;
+  nodeTypes: Map<Expression, CraftType>;
 }
 
 export interface CompiledProject {
@@ -119,6 +121,7 @@ export function compileProject(
         jsCode,
         sourceMap,
         exports,
+        nodeTypes: checker.nodeTypes,
       };
       modules.set(absPath, compiled);
       return compiled;

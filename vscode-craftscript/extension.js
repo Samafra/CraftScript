@@ -9,7 +9,7 @@ function findLspServerPath() {
     const localLsp = path.resolve(realExtDir, '..', 'build', 'lsp.js');
     if (fs.existsSync(localLsp)) return localLsp;
   } catch {
-    // Ignorar y probar workspace
+    // Ignorar y buscar en carpetas abiertas
   }
 
   const folders = vscode.workspace.workspaceFolders || [];
@@ -40,6 +40,7 @@ function activate(context) {
 
   let inputBuffer = Buffer.alloc(0);
   let nextId = 1;
+  const pendingRequests = new Map();
   const timers = new Map();
 
   function sendMessage(payload) {
@@ -49,7 +50,22 @@ function activate(context) {
     server.stdin.write(`Content-Length: ${byteLength}\r\n\r\n${json}`);
   }
 
+  function sendRequest(method, params) {
+    return new Promise((resolve) => {
+      const id = nextId++;
+      pendingRequests.set(id, resolve);
+      sendMessage({ jsonrpc: '2.0', id, method, params });
+    });
+  }
+
   function handleMessage(msg) {
+    if (msg.id !== undefined && pendingRequests.has(msg.id)) {
+      const resolve = pendingRequests.get(msg.id);
+      pendingRequests.delete(msg.id);
+      resolve(msg.result);
+      return;
+    }
+
     if (msg.method === 'textDocument/publishDiagnostics' && msg.params) {
       const uriStr = msg.params.uri;
       const rawDiags = msg.params.diagnostics || [];
@@ -89,7 +105,7 @@ function activate(context) {
       try {
         handleMessage(JSON.parse(bodyStr));
       } catch {
-        // Ignorar mensaje inválido
+        // Ignorar
       }
     }
   });
@@ -138,7 +154,6 @@ function activate(context) {
     );
   }
 
-  // Analizar documentos .csc ya abiertos al arrancar
   for (const doc of vscode.workspace.textDocuments) {
     notifyOpen(doc);
   }
@@ -168,6 +183,61 @@ function activate(context) {
       });
       diagnostics.delete(doc.uri);
     }),
+
+    // Proveedor de Hover (inspeccionar tipos al pasar el ratón)
+    vscode.languages.registerHoverProvider('craftscript', {
+      provideHover(doc, pos) {
+        return sendRequest('textDocument/hover', {
+          textDocument: { uri: doc.uri.toString() },
+          position: { line: pos.line, character: pos.character },
+        }).then((res) => {
+          if (!res || !res.contents) return null;
+          const md = new vscode.MarkdownString(res.contents.value || res.contents);
+          return new vscode.Hover(md);
+        });
+      },
+    }),
+
+    // Proveedor de Definición (Cmd + Click / F12)
+    vscode.languages.registerDefinitionProvider('craftscript', {
+      provideDefinition(doc, pos) {
+        return sendRequest('textDocument/definition', {
+          textDocument: { uri: doc.uri.toString() },
+          position: { line: pos.line, character: pos.character },
+        }).then((res) => {
+          if (!res || !res.uri) return null;
+          const targetUri = vscode.Uri.parse(res.uri);
+          const range = new vscode.Range(
+            new vscode.Position(res.range.start.line, res.range.start.character),
+            new vscode.Position(res.range.end.line, res.range.end.character)
+          );
+          return new vscode.Location(targetUri, range);
+        });
+      },
+    }),
+
+    // Proveedor de Autocompletado (incluyendo tras escribir '.')
+    vscode.languages.registerCompletionItemProvider(
+      'craftscript',
+      {
+        provideCompletionItems(doc, pos) {
+          return sendRequest('textDocument/completion', {
+            textDocument: { uri: doc.uri.toString() },
+            position: { line: pos.line, character: pos.character },
+          }).then((items) => {
+            if (!Array.isArray(items)) return [];
+            return items.map((it) => {
+              const item = new vscode.CompletionItem(it.label, it.kind);
+              item.detail = it.detail;
+              item.documentation = it.documentation;
+              return item;
+            });
+          });
+        },
+      },
+      '.'
+    ),
+
     {
       dispose() {
         for (const t of timers.values()) clearTimeout(t);

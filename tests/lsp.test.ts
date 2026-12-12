@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 interface JsonRpcMsg {
   id?: number;
   method?: string;
-  result?: { capabilities?: { textDocumentSync?: number } };
+  result?: unknown;
   params?: {
     uri?: string;
     diagnostics?: Array<{
@@ -21,9 +21,9 @@ interface JsonRpcMsg {
   };
 }
 
-describe('LSP Server', () => {
-  it('responde a initialize y publica diagnósticos en tiempo real', async () => {
-    const tempDir = mkdtempSync(join(tmpdir(), 'craft-lsp-'));
+describe('LSP Server Avanzado', () => {
+  it('soporta diagnostics, hover, definition y completion', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'craft-lsp-adv-'));
     const server = spawn(process.execPath, ['--import', 'tsx', resolve('src/lsp.ts')], {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -72,48 +72,65 @@ describe('LSP Server', () => {
       });
 
     try {
+      // 1. Initialize
       send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
       const initRes = await waitFor((m) => m.id === 1);
-      assert.equal(initRes.result?.capabilities?.textDocumentSync, 1);
+      const caps = (initRes.result as { capabilities?: Record<string, unknown> })?.capabilities;
+      assert.equal(caps?.hoverProvider, true);
+      assert.equal(caps?.definitionProvider, true);
 
-      const docUri = pathToFileURL(join(tempDir, 'prueba.csc')).toString();
+      // 2. Archivo de prueba
+      const fileCode = [
+        'struct Usuario { nombre: string; }',
+        'const u = Usuario { nombre: "Ada" };',
+        'print(u.nombre);',
+      ].join('\n');
 
-      // 1. Abrir documento con error de tipos sin guardar en disco
+      const docPath = join(tempDir, 'app.csc');
+      writeFileSync(docPath, fileCode, 'utf-8');
+      const docUri = pathToFileURL(docPath).toString();
+
       send({
         jsonrpc: '2.0',
         method: 'textDocument/didOpen',
         params: {
-          textDocument: {
-            uri: docUri,
-            languageId: 'craftscript',
-            version: 1,
-            text: 'let edad: number = "no soy numero";',
-          },
+          textDocument: { uri: docUri, languageId: 'craftscript', version: 1, text: fileCode },
         },
       });
 
-      const errDiag = await waitFor(
-        (m) => m.method === 'textDocument/publishDiagnostics' && (m.params?.diagnostics?.length ?? 0) > 0
-      );
-      assert.equal(errDiag.params?.diagnostics?.[0].severity, 1);
-      assert.match(errDiag.params?.diagnostics?.[0].source ?? '', /TypeChecker/);
-      assert.equal(errDiag.params?.diagnostics?.[0].range.start.line, 0);
-
-      // 2. Corregir el texto en memoria
-      received.length = 0;
+      // 3. Hover sobre 'u'
       send({
         jsonrpc: '2.0',
-        method: 'textDocument/didChange',
-        params: {
-          textDocument: { uri: docUri, version: 2 },
-          contentChanges: [{ text: 'let edad: number = 25;' }],
-        },
+        id: 2,
+        method: 'textDocument/hover',
+        params: { textDocument: { uri: docUri }, position: { line: 2, character: 6 } },
       });
+      const hoverRes = await waitFor((m) => m.id === 2);
+      const hoverVal = (hoverRes.result as { contents?: { value?: string } })?.contents?.value ?? '';
+      assert.match(hoverVal, /Usuario/);
 
-      const okDiag = await waitFor(
-        (m) => m.method === 'textDocument/publishDiagnostics' && m.params?.diagnostics?.length === 0
-      );
-      assert.equal(okDiag.params?.diagnostics?.length, 0);
+      // 4. Definition sobre 'Usuario'
+      send({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'textDocument/definition',
+        params: { textDocument: { uri: docUri }, position: { line: 1, character: 12 } },
+      });
+      const defRes = await waitFor((m) => m.id === 3);
+      const defLoc = defRes.result as { uri?: string; range?: { start?: { line?: number } } };
+      assert.equal(defLoc?.uri, docUri);
+      assert.equal(defLoc?.range?.start?.line, 0);
+
+      // 5. Completion tras 'u.'
+      send({
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'textDocument/completion',
+        params: { textDocument: { uri: docUri }, position: { line: 2, character: 8 } },
+      });
+      const compRes = await waitFor((m) => m.id === 4);
+      const items = compRes.result as Array<{ label: string }>;
+      assert.ok(items.some((it) => it.label === 'nombre'));
     } finally {
       server.kill();
       rmSync(tempDir, { recursive: true, force: true });

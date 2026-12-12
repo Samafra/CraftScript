@@ -1,8 +1,12 @@
 #!/usr/bin/env node
 
+import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { SemanticAnalyzer } from './checker/analyzer.js';
 import { compileProject } from './compiler.js';
+import { Lexer } from './lexer/lexer.js';
+import { Parser } from './parser/parser.js';
 import { CraftError } from './utils/errors.js';
 
 interface LspMessage {
@@ -108,6 +112,36 @@ function validateDocument(uri: string, text: string): void {
   }
 }
 
+function getAnalyzer(fsPath: string, text: string): SemanticAnalyzer {
+  try {
+    const project = compileProject(fsPath, openDocuments);
+    return new SemanticAnalyzer(project.modules, openDocuments);
+  } catch {
+    try {
+      const tokens = new Lexer(text).tokenize();
+      const ast = new Parser(tokens).parse();
+      const fallbackMap = new Map([[fsPath, { filePath: fsPath, ast }]]);
+      return new SemanticAnalyzer(fallbackMap, openDocuments);
+    } catch {
+      return new SemanticAnalyzer(new Map(), openDocuments);
+    }
+  }
+}
+
+function mapKindToLsp(kind: string): number {
+  switch (kind) {
+    case 'method': return 2;
+    case 'function': return 3;
+    case 'field': return 5;
+    case 'variable':
+    case 'parameter': return 6;
+    case 'type': return 7;
+    case 'keyword': return 14;
+    case 'struct': return 22;
+    default: return 6;
+  }
+}
+
 function handleMessage(msg: LspMessage): void {
   if (!msg.method) return;
 
@@ -120,6 +154,11 @@ function handleMessage(msg: LspMessage): void {
           result: {
             capabilities: {
               textDocumentSync: 1,
+              hoverProvider: true,
+              definitionProvider: true,
+              completionProvider: {
+                triggerCharacters: ['.'],
+              },
             },
           },
         });
@@ -135,6 +174,88 @@ function handleMessage(msg: LspMessage): void {
     case 'exit':
       process.exit(0);
       break;
+
+    case 'textDocument/hover': {
+      if (msg.id === undefined) break;
+      const td = msg.params?.textDocument as { uri?: string } | undefined;
+      const pos = msg.params?.position as { line?: number; character?: number } | undefined;
+
+      if (!td?.uri || pos?.line === undefined || pos?.character === undefined || !td.uri.startsWith('file://')) {
+        sendMessage({ jsonrpc: '2.0', id: msg.id, result: null });
+        break;
+      }
+
+      const fsPath = fileURLToPath(td.uri);
+      const docText = openDocuments.get(fsPath) ?? '';
+      const analyzer = getAnalyzer(fsPath, docText);
+      const hover = analyzer.getHover(fsPath, pos.line + 1, pos.character + 1);
+
+      sendMessage({
+        jsonrpc: '2.0',
+        id: msg.id,
+        result: hover ? { contents: { kind: 'markdown', value: hover.contents } } : null,
+      });
+      break;
+    }
+
+    case 'textDocument/definition': {
+      if (msg.id === undefined) break;
+      const td = msg.params?.textDocument as { uri?: string } | undefined;
+      const pos = msg.params?.position as { line?: number; character?: number } | undefined;
+
+      if (!td?.uri || pos?.line === undefined || pos?.character === undefined || !td.uri.startsWith('file://')) {
+        sendMessage({ jsonrpc: '2.0', id: msg.id, result: null });
+        break;
+      }
+
+      const fsPath = fileURLToPath(td.uri);
+      const docText = openDocuments.get(fsPath) ?? '';
+      const analyzer = getAnalyzer(fsPath, docText);
+      const def = analyzer.getDefinition(fsPath, pos.line + 1, pos.character + 1);
+
+      if (!def) {
+        sendMessage({ jsonrpc: '2.0', id: msg.id, result: null });
+      } else {
+        sendMessage({
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: {
+            uri: pathToFileURL(def.filePath).toString(),
+            range: {
+              start: { line: Math.max(0, def.line - 1), character: Math.max(0, def.column - 1) },
+              end: { line: Math.max(0, def.line - 1), character: Math.max(0, def.column - 1 + def.length) },
+            },
+          },
+        });
+      }
+      break;
+    }
+
+    case 'textDocument/completion': {
+      if (msg.id === undefined) break;
+      const td = msg.params?.textDocument as { uri?: string } | undefined;
+      const pos = msg.params?.position as { line?: number; character?: number } | undefined;
+
+      if (!td?.uri || pos?.line === undefined || pos?.character === undefined || !td.uri.startsWith('file://')) {
+        sendMessage({ jsonrpc: '2.0', id: msg.id, result: [] });
+        break;
+      }
+
+      const fsPath = fileURLToPath(td.uri);
+      const docText = openDocuments.get(fsPath) ?? '';
+      const analyzer = getAnalyzer(fsPath, docText);
+      const items = analyzer.getCompletions(fsPath, pos.line + 1, pos.character + 1, docText);
+
+      const lspItems = items.map((it) => ({
+        label: it.label,
+        kind: mapKindToLsp(it.kind),
+        detail: it.detail,
+        documentation: it.documentation,
+      }));
+
+      sendMessage({ jsonrpc: '2.0', id: msg.id, result: lspItems });
+      break;
+    }
 
     case 'textDocument/didOpen': {
       const td = msg.params?.textDocument as { uri?: string; text?: string } | undefined;

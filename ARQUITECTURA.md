@@ -33,9 +33,10 @@ craftscript/
 ├── package.json
 ├── tsconfig.json
 ├── examples/              # Scripts de prueba en .csc
-│   └── hola.csc
-├── dist/                  # Salida generada (JS transpilado)
-├── tests/                 # Añadida batería de tests unitarios y E2E con node:test
+├── tests/                 # Tests automatizados (node:test)
+├── vscode-craftscript/    # Extensión de resaltado de sintaxis para VS Code
+├── dist/                  # Salida generada (JS transpilado + .js.map)
+├── build/                 # Compilador craftc compilado
 └── src/
     ├── cli.ts             # Punto de entrada CLI (craftc archivo.csc)
     ├── compiler.ts        # Orquestador multiarchivo (módulos, ciclos y caché)
@@ -151,4 +152,4 @@ StructLiteral  := IDENTIFIER "{" (IDENTIFIER ":" Expression ("," IDENTIFIER ":" 
 - [x] v0.2: `struct` / objetos tipados (declaración, instanciación, mutación y exportación)
 - [x] v0.2: Source Maps v3 (`.js.map` y `--enable-source-maps` en `craftc run`)
 - [x] v0.2: Tests automatizados (`node:test` en Lexer, Parser, TypeChecker, E2E y Source Maps)
-- [ ] Futuro (v0.2+): Extensión de resaltado de sintaxis para VS Code.
+- [x] v0.2: Extensión de resaltado de sintaxis para VS Code (`.csc`)

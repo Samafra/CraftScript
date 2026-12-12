@@ -1,0 +1,35 @@
+{
+  "name": "craftscript-lang",
+  "displayName": "CraftScript",
+  "description": "Resaltado de sintaxis y configuración de lenguaje para CraftScript (.csc)",
+  "version": "0.2.0",
+  "publisher": "samafra",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "craftscript",
+        "aliases": [
+          "CraftScript",
+          "craftscript"
+        ],
+        "extensions": [
+          ".csc"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "craftscript",
+        "scopeName": "source.craftscript",
+        "path": "./syntaxes/craftscript.tmLanguage.json"
+      }
+    ]
+  }
+}

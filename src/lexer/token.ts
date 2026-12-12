@@ -25,6 +25,15 @@ export enum TokenType {
   CONTINUE = 'CONTINUE',
   STRUCT = 'STRUCT',
   MATCH = 'MATCH',
+  TEMPLATE = 'TEMPLATE',
+
+  // Operadores compuestos e incremento/decremento
+  PLUS_ASSIGN = 'PLUS_ASSIGN',   // +=
+  MINUS_ASSIGN = 'MINUS_ASSIGN', // -=
+  STAR_ASSIGN = 'STAR_ASSIGN',   // *=
+  SLASH_ASSIGN = 'SLASH_ASSIGN', // /=
+  PLUS_PLUS = 'PLUS_PLUS',       // ++
+  MINUS_MINUS = 'MINUS_MINUS',   // --
 
   // Identificadores y Literales
   IDENTIFIER = 'IDENTIFIER',
@@ -66,10 +75,15 @@ export enum TokenType {
   EOF = 'EOF'
 }
 
+export type TemplateTokenPart =
+  | { kind: 'text'; value: string }
+  | { kind: 'expr'; source: string; line: number; column: number };
+
 export interface Token {
   type: TokenType;
   lexeme: string;
   literal?: number | string | boolean;
+  templateParts?: TemplateTokenPart[];
   line: number;
   column: number;
 }

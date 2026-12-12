@@ -366,12 +366,16 @@ export class Emitter {
 
       case 'Assign':
         this.emitExpression(expr.target);
-        this.write(' = ', expr);
+        this.write(` ${expr.operator} `, expr);
         this.emitExpression(expr.value);
         break;
 
       case 'Unary':
-        if (expr.operator === '-' && expr.operand.kind === 'Unary' && expr.operand.operator === '-') {
+        if (
+          expr.operator === '-' &&
+          ((expr.operand.kind === 'Unary' && expr.operand.operator === '-') ||
+            (expr.operand.kind === 'Update' && expr.operand.prefix && expr.operand.operator === '--'))
+        ) {
           this.write('-(', expr);
           this.emitExpression(expr.operand);
           this.write(')');
@@ -414,6 +418,38 @@ export class Emitter {
 
       case 'MatchExpr':
         this.emitMatchExpr(expr);
+        break;
+
+      case 'TemplateLiteral': {
+        this.write('`', expr);
+        for (const part of expr.parts) {
+          if (part.kind === 'text') {
+            const escaped = part.value
+              .replace(/\\/g, '\\\\')
+              .replace(/`/g, '\\`')
+              .replace(/\$\{/g, '\\${')
+              .replace(/\r/g, '\\r')
+              .replace(/\n/g, '\\n')
+              .replace(/\t/g, '\\t');
+            this.write(escaped);
+          } else {
+            this.write('${', part.expression);
+            this.emitExpression(part.expression);
+            this.write('}');
+          }
+        }
+        this.write('`');
+        break;
+      }
+
+      case 'Update':
+        if (expr.prefix) {
+          this.write(expr.operator, expr);
+          this.emitExpression(expr.target);
+        } else {
+          this.emitExpression(expr.target);
+          this.write(expr.operator, expr);
+        }
         break;
     }
   }

@@ -1,8 +1,10 @@
 import { Token, TokenType } from '../lexer/token.js';
 import { CraftError } from '../utils/errors.js';
+import { Lexer } from '../lexer/lexer.js';
 import {
   ArrowFnExpr,
   ArrowParam,
+  AssignOp,
   BinaryOp,
   BlockStmt,
   BreakStmt,
@@ -31,9 +33,12 @@ import {
   StructField,
   StructFieldInit,
   StructLiteralExpr,
+  TemplateLiteralExpr,
+  TemplatePartNode,
   TypeNode,
   UnaryOp,
   UnionTypeNode,
+  UpdateExpr,
   VarDeclStmt,
   WhileStmt,
 } from './ast.js';
@@ -49,6 +54,20 @@ export class Parser {
       body.push(this.statement(true));
     }
     return { kind: 'Program', body };
+  }
+
+  public parseSingleExpression(): Expression {
+    const expr = this.expression();
+    if (!this.isAtEnd()) {
+      const extra = this.peek();
+      throw new CraftError(
+        'Parser',
+        `Token inesperado '${extra.lexeme}' dentro de la expresión`,
+        extra.line,
+        extra.column
+      );
+    }
+    return expr;
   }
 
   // --- Sentencias ---
@@ -597,21 +616,30 @@ private parseType(): TypeNode {
   private assignment(): Expression {
     const expr = this.logicOr();
 
-    if (this.match(TokenType.ASSIGN)) {
-      const equalsToken = this.previous();
+    if (
+      this.match(
+        TokenType.ASSIGN,
+        TokenType.PLUS_ASSIGN,
+        TokenType.MINUS_ASSIGN,
+        TokenType.STAR_ASSIGN,
+        TokenType.SLASH_ASSIGN
+      )
+    ) {
+      const opToken = this.previous();
       const value = this.assignment();
 
       if (expr.kind === 'Identifier' || expr.kind === 'Index' || expr.kind === 'Member') {
         return {
           kind: 'Assign',
+          operator: opToken.lexeme as AssignOp,
           target: expr,
           value,
-          line: equalsToken.line,
-          column: equalsToken.column,
+          line: opToken.line,
+          column: opToken.column,
         };
       }
 
-      throw new CraftError('Parser', 'Objetivo de asignación inválido', equalsToken.line, equalsToken.column);
+      throw new CraftError('Parser', 'Objetivo de asignación inválido', opToken.line, opToken.column);
     }
 
     return expr;
@@ -720,6 +748,27 @@ private parseType(): TypeNode {
   }
 
   private unary(): Expression {
+    if (this.match(TokenType.PLUS_PLUS, TokenType.MINUS_MINUS)) {
+      const opToken = this.previous();
+      const target = this.call();
+      if (target.kind !== 'Identifier' && target.kind !== 'Index' && target.kind !== 'Member') {
+        throw new CraftError(
+          'Parser',
+          `El operador '${opToken.lexeme}' requiere una variable, elemento o propiedad`,
+          opToken.line,
+          opToken.column
+        );
+      }
+      return {
+        kind: 'Update',
+        operator: opToken.lexeme as '++' | '--',
+        prefix: true,
+        target,
+        line: opToken.line,
+        column: opToken.column,
+      };
+    }
+
     if (this.match(TokenType.BANG, TokenType.MINUS)) {
       const opToken = this.previous();
       const operand = this.unary();
@@ -780,6 +829,26 @@ private parseType(): TypeNode {
       }
     }
 
+    if (this.match(TokenType.PLUS_PLUS, TokenType.MINUS_MINUS)) {
+      const opToken = this.previous();
+      if (expr.kind !== 'Identifier' && expr.kind !== 'Index' && expr.kind !== 'Member') {
+        throw new CraftError(
+          'Parser',
+          `El operador '${opToken.lexeme}' requiere una variable, elemento o propiedad`,
+          opToken.line,
+          opToken.column
+        );
+      }
+      return {
+        kind: 'Update',
+        operator: opToken.lexeme as '++' | '--',
+        prefix: false,
+        target: expr,
+        line: opToken.line,
+        column: opToken.column,
+      };
+    }
+
     return expr;
   }
 
@@ -806,6 +875,31 @@ private parseType(): TypeNode {
       };
     }
 
+    if (this.match(TokenType.TEMPLATE)) {
+      const t = this.previous();
+      const parts: TemplatePartNode[] = [];
+
+      for (const part of t.templateParts ?? []) {
+        if (part.kind === 'text') {
+          parts.push({ kind: 'text', value: part.value });
+        } else {
+          if (part.source.trim() === '') {
+            throw new CraftError('Parser', 'Expresión vacía dentro de ${...}', part.line, part.column);
+          }
+          const subTokens = new Lexer(part.source, part.line, part.column).tokenize();
+          const expr = new Parser(subTokens).parseSingleExpression();
+          parts.push({ kind: 'expr', expression: expr });
+        }
+      }
+
+      return {
+        kind: 'TemplateLiteral',
+        parts,
+        line: t.line,
+        column: t.column,
+      };
+    }
+    
     if (this.match(TokenType.TRUE, TokenType.FALSE)) {
       const t = this.previous();
       return {

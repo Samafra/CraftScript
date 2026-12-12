@@ -1,5 +1,6 @@
 import {
   ArrowFnExpr,
+  AssignOp,
   BlockStmt,
   Expression,
   FnDeclStmt,
@@ -1416,13 +1417,14 @@ export class TypeChecker {
         return this.checkMemberProperty(expr);
 
       case 'Assign': {
+        let targetType: CraftType;
+
         if (expr.target.kind === 'Identifier') {
           const symbol = this.currentScope.lookup(
             expr.target.name,
             expr.target.line,
             expr.target.column
           );
-
           if (symbol.isType) {
             throw new CraftError(
               'TypeChecker',
@@ -1431,7 +1433,6 @@ export class TypeChecker {
               expr.column
             );
           }
-
           if (symbol.isConst) {
             throw new CraftError(
               'TypeChecker',
@@ -1440,22 +1441,8 @@ export class TypeChecker {
               expr.column
             );
           }
-
-          const valueType = this.checkExpression(expr.value, symbol.type);
-          if (!isAssignable(symbol.type, valueType)) {
-            throw new CraftError(
-              'TypeChecker',
-              `No se puede asignar tipo '${typeToString(valueType)}' a '${expr.target.name}' de tipo '${typeToString(symbol.type)}'`,
-              expr.line,
-              expr.column
-            );
-          }
-
-          this.currentScope.clearNarrowing(expr.target.name);
-          return symbol.type;
-        }
-
-        if (expr.target.kind === 'Member') {
+          targetType = symbol.type;
+        } else if (expr.target.kind === 'Member') {
           const objType = this.checkExpression(expr.target.object);
           if (containsNull(objType)) {
             throw new CraftError(
@@ -1473,7 +1460,6 @@ export class TypeChecker {
               expr.target.column
             );
           }
-
           const fieldType = objType.fields.get(expr.target.property);
           if (!fieldType) {
             throw new CraftError(
@@ -1483,30 +1469,22 @@ export class TypeChecker {
               expr.target.column
             );
           }
-
-          const valueType = this.checkExpression(expr.value, fieldType);
-          if (!isAssignable(fieldType, valueType)) {
-            throw new CraftError(
-              'TypeChecker',
-              `No se puede asignar tipo '${typeToString(valueType)}' al campo '${expr.target.property}' de tipo '${typeToString(fieldType)}'`,
-              expr.line,
-              expr.column
-            );
-          }
-          return fieldType;
+          targetType = fieldType;
+        } else {
+          targetType = this.checkExpression(expr.target);
         }
 
-        const elemType = this.checkExpression(expr.target);
-        const valueType = this.checkExpression(expr.value, elemType);
-        if (!isAssignable(elemType, valueType)) {
-          throw new CraftError(
-            'TypeChecker',
-            `No se puede asignar tipo '${typeToString(valueType)}' a un elemento de tipo '${typeToString(elemType)}'`,
-            expr.line,
-            expr.column
-          );
+        const valueType = this.checkExpression(
+          expr.value,
+          expr.operator === '=' ? targetType : undefined
+        );
+
+        this.validateAssignmentOp(expr.operator, targetType, valueType, expr.line, expr.column);
+
+        if (expr.target.kind === 'Identifier') {
+          this.currentScope.clearNarrowing(expr.target.name);
         }
-        return elemType;
+        return targetType;
       }
 
       case 'Unary': {
@@ -1695,9 +1673,148 @@ export class TypeChecker {
 
       case 'MatchExpr':
         return this.checkMatchExpr(expr, expectedType);
+
+      case 'TemplateLiteral': {
+        const isInterpolable = (t: CraftType): boolean => {
+          if (t.kind === 'union') return t.types.every(isInterpolable);
+          return (
+            t.kind === 'primitive' &&
+            (t.name === 'number' || t.name === 'string' || t.name === 'boolean')
+          );
+        };
+
+        for (const part of expr.parts) {
+          if (part.kind === 'expr') {
+            const partType = this.checkExpression(part.expression);
+            if (!isInterpolable(partType)) {
+              throw new CraftError(
+                'TypeChecker',
+                `No se puede interpolar tipo '${typeToString(partType)}' en template string (usa .toString() o comprueba null)`,
+                part.expression.line,
+                part.expression.column
+              );
+            }
+          }
+        }
+        return STRING_TYPE;
+      }
+
+      case 'Update': {
+        let targetType: CraftType;
+        if (expr.target.kind === 'Identifier') {
+          const symbol = this.currentScope.lookup(
+            expr.target.name,
+            expr.target.line,
+            expr.target.column
+          );
+          if (symbol.isType) {
+            throw new CraftError(
+              'TypeChecker',
+              `No se puede modificar el tipo '${expr.target.name}'`,
+              expr.line,
+              expr.column
+            );
+          }
+          if (symbol.isConst) {
+            throw new CraftError(
+              'TypeChecker',
+              `No se puede modificar la constante '${expr.target.name}'`,
+              expr.line,
+              expr.column
+            );
+          }
+          targetType = symbol.type;
+        } else if (expr.target.kind === 'Member') {
+          const objType = this.checkExpression(expr.target.object);
+          if (containsNull(objType)) {
+            throw new CraftError(
+              'TypeChecker',
+              `El valor de tipo '${typeToString(objType)}' puede ser 'null'. Compruébalo antes de usar '${expr.operator}'`,
+              expr.target.line,
+              expr.target.column
+            );
+          }
+          if (objType.kind !== 'struct') {
+            throw new CraftError(
+              'TypeChecker',
+              `La propiedad '${expr.target.property}' de '${typeToString(objType)}' es de solo lectura`,
+              expr.target.line,
+              expr.target.column
+            );
+          }
+          const fieldType = objType.fields.get(expr.target.property);
+          if (!fieldType) {
+            throw new CraftError(
+              'TypeChecker',
+              `El struct '${objType.name}' no tiene el campo '${expr.target.property}'`,
+              expr.target.line,
+              expr.target.column
+            );
+          }
+          targetType = fieldType;
+        } else {
+          targetType = this.checkExpression(expr.target);
+        }
+
+        if (!areTypesEqual(targetType, NUMBER_TYPE)) {
+          throw new CraftError(
+            'TypeChecker',
+            `El operador '${expr.operator}' requiere 'number', se encontró '${typeToString(targetType)}'`,
+            expr.line,
+            expr.column
+          );
+        }
+        return NUMBER_TYPE;
+      }
     }
   }
 
+  private validateAssignmentOp(
+    op: AssignOp,
+    targetType: CraftType,
+    valueType: CraftType,
+    line: number,
+    column: number
+  ): void {
+    if (op === '=') {
+      if (!isAssignable(targetType, valueType)) {
+        throw new CraftError(
+          'TypeChecker',
+          `No se puede asignar tipo '${typeToString(valueType)}' a '${typeToString(targetType)}'`,
+          line,
+          column
+        );
+      }
+      return;
+    }
+
+    if (op === '+=') {
+      if (areTypesEqual(targetType, NUMBER_TYPE) && areTypesEqual(valueType, NUMBER_TYPE)) {
+        return;
+      }
+      const isConcatable = (t: CraftType) =>
+        t.kind === 'primitive' && t.name !== 'void' && t.name !== 'null';
+      if (areTypesEqual(targetType, STRING_TYPE) && isConcatable(valueType)) {
+        return;
+      }
+      throw new CraftError(
+        'TypeChecker',
+        `No se puede aplicar '+=' entre '${typeToString(targetType)}' y '${typeToString(valueType)}'`,
+        line,
+        column
+      );
+    }
+
+    if (!areTypesEqual(targetType, NUMBER_TYPE) || !areTypesEqual(valueType, NUMBER_TYPE)) {
+      throw new CraftError(
+        'TypeChecker',
+        `El operador '${op}' requiere operandos 'number', se encontró '${typeToString(targetType)}' y '${typeToString(valueType)}'`,
+        line,
+        column
+      );
+    }
+  }
+  
   private checkMemberProperty(expr: MemberExpr): CraftType {
     const objType = this.checkExpression(expr.object);
 

@@ -172,14 +172,16 @@ export interface ExprStmt extends Position {
 // --- Expresiones (Expressions) ---
 export type Expression =
   | AssignExpr
+  | UpdateExpr
   | BinaryExpr
   | UnaryExpr
   | CallExpr
   | IndexExpr
   | MemberExpr
   | StructLiteralExpr
-  | ArrowFnExpr  
+  | ArrowFnExpr
   | MatchExpr
+  | TemplateLiteralExpr
   | ArrayLiteralExpr
   | GroupingExpr
   | IdentifierExpr
@@ -227,10 +229,29 @@ export interface ArrowFnExpr extends Position {
   body: BlockStmt | Expression;
 }
 
+export type AssignOp = '=' | '+=' | '-=' | '*=' | '/=';
+
 export interface AssignExpr extends Position {
   kind: 'Assign';
+  operator: AssignOp;
   target: IdentifierExpr | IndexExpr | MemberExpr;
   value: Expression;
+}
+
+export interface UpdateExpr extends Position {
+  kind: 'Update';
+  operator: '++' | '--';
+  prefix: boolean;
+  target: IdentifierExpr | IndexExpr | MemberExpr;
+}
+
+export type TemplatePartNode =
+  | { kind: 'text'; value: string }
+  | { kind: 'expr'; expression: Expression };
+
+export interface TemplateLiteralExpr extends Position {
+  kind: 'TemplateLiteral';
+  parts: TemplatePartNode[];
 }
 
 export interface StructFieldInit extends Position {

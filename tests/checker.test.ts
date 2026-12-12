@@ -177,4 +177,48 @@ describe('TypeChecker', () => {
       (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
     );
   });
+
+  it('soporta template strings y operadores compuestos (++, --, +=, -=, *=, /=)', () => {
+    assert.doesNotThrow(() =>
+      check(`
+        struct Contador { valor: number; }
+        let c = Contador { valor: 10 };
+        c.valor++;
+        c.valor += 5;
+        c.valor -= 2;
+        c.valor *= 2;
+        c.valor /= 2;
+
+        let idx: number = 0;
+        ++idx;
+        let msg: string = "Hola";
+        msg += " mundo";
+
+        const nombre: string | null = "Ada";
+        if (nombre != null) {
+          const saludo: string = \`\${msg}, \${nombre}: valor=\${c.valor}, ok=\${true}\`;
+          print(saludo);
+        }
+      `)
+    );
+  });
+
+  it('bloquea interpolación de null/void y operadores compuestos inválidos', () => {
+    assert.throws(
+      () => check('const x: string | null = null; const s = `Hola ${x}`;'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('const c: number = 1; c++;'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('let s: string = "a"; s++;'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('let s: string = "a"; s -= "b";'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+  });
 });

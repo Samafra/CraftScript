@@ -123,16 +123,16 @@ SingleType     := ("number" | "string" | "boolean" | "void" | "null" | IDENTIFIE
 FunctionType   := "(" (Type ("," Type)*)? ")" "=>" Type ;
 
 Expression     := Assignment ;
-Assignment     := (IDENTIFIER | Call "[" Expression "]" | Call "." IDENTIFIER) "=" Assignment | LogicOr ;
+Assignment     := (IDENTIFIER | Call "[" Expression "]" | Call "." IDENTIFIER) ("=" | "+=" | "-=" | "*=" | "/=") Assignment | LogicOr ;
 LogicOr        := LogicAnd ("||" LogicAnd)* ;
 LogicAnd       := Equality ("&&" Equality)* ;
 Equality       := Comparison (("==" | "!=") Comparison)* ;
 Comparison     := Term (("<" | "<=" | ">" | ">=") Term)* ;
 Term           := Factor (("+" | "-") Factor)* ;
 Factor         := Unary (("*" | "/") Unary)* ;
-Unary          := ("!" | "-") Unary | Call ;
-Call           := Primary ("(" ArgList? ")" | "[" Expression "]" | "." IDENTIFIER)* ;
-Primary        := NUMBER | STRING | "true" | "false" | "null" | IDENTIFIER | MatchExpr | StructLiteral | ArrowFn | ArrayLiteral | "(" Expression ")" ;
+Unary          := ("!" | "-" | "++" | "--") Unary | Call ;
+Call           := Primary ("(" ArgList? ")" | "[" Expression "]" | "." IDENTIFIER)* ("++" | "--")? ;
+Primary        := NUMBER | STRING | TEMPLATE | "true" | "false" | "null" | IDENTIFIER | StructLiteral | ArrowFn | MatchExpr | ArrayLiteral | "(" Expression ")" ;
 ArrowFn        := "(" (IDENTIFIER (":" Type)? ("," IDENTIFIER (":" Type)?)*)? ")" (":" Type)? "=>" (Block | Expression) ;
 StructLiteral  := IDENTIFIER "{" (IDENTIFIER ":" Expression ("," IDENTIFIER ":" Expression)* ","?)? "}" ;
 ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
@@ -170,3 +170,8 @@ ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 - [x] v0.3: Funciones flecha (lambdas), tipos función y `.map()` / `.filter()` / `.find()`
 - [x] v0.3: Estructura de control `match`
 - [x] v0.3: Servidor de lenguaje (LSP) para errores en tiempo real en VS Code
+- [x] v0.4: Template Strings (`` `Hola ${x}` ``) y operadores compuestos (`+=`, `-=`, `*=`, `/=`, `++`, `--`)
+- [ ] v0.4: Métodos dentro de `struct` (`this`)
+- [ ] v0.4: Genéricos (`<T>`) en funciones y `struct`
+- [ ] v0.4: Asincronía (`async` / `await` y `Promise<T>`)
+- [ ] v0.4: LSP Avanzado en VS Code (Hover, Ir a Definición y Autocompletado)

@@ -1,13 +1,20 @@
 import { CraftError } from '../utils/errors.js';
-import { KEYWORDS, Token, TokenType } from './token.js';
+import { KEYWORDS, TemplateTokenPart, Token, TokenType } from './token.js';
 
 export class Lexer {
   private pos = 0;
-  private line = 1;
-  private column = 1;
+  private line: number;
+  private column: number;
   private tokens: Token[] = [];
 
-  constructor(private readonly source: string) {}
+  constructor(
+    private readonly source: string,
+    startLine = 1,
+    startColumn = 1
+  ) {
+    this.line = startLine;
+    this.column = startColumn;
+  }
 
   public tokenize(): Token[] {
     while (!this.isAtEnd()) {
@@ -29,10 +36,42 @@ export class Lexer {
         case ':': this.addToken(TokenType.COLON, ':', startLine, startColumn); break;
         case ';': this.addToken(TokenType.SEMICOLON, ';', startLine, startColumn); break;
         case '.': this.addToken(TokenType.DOT, '.', startLine, startColumn); break;
-        case '+': this.addToken(TokenType.PLUS, '+', startLine, startColumn); break;
-        case '-': this.addToken(TokenType.MINUS, '-', startLine, startColumn); break;
-        case '*': this.addToken(TokenType.STAR, '*', startLine, startColumn); break;
-        case '/': this.addToken(TokenType.SLASH, '/', startLine, startColumn); break;
+
+        case '+':
+          if (this.match('+')) {
+            this.addToken(TokenType.PLUS_PLUS, '++', startLine, startColumn);
+          } else if (this.match('=')) {
+            this.addToken(TokenType.PLUS_ASSIGN, '+=', startLine, startColumn);
+          } else {
+            this.addToken(TokenType.PLUS, '+', startLine, startColumn);
+          }
+          break;
+
+        case '-':
+          if (this.match('-')) {
+            this.addToken(TokenType.MINUS_MINUS, '--', startLine, startColumn);
+          } else if (this.match('=')) {
+            this.addToken(TokenType.MINUS_ASSIGN, '-=', startLine, startColumn);
+          } else {
+            this.addToken(TokenType.MINUS, '-', startLine, startColumn);
+          }
+          break;
+
+        case '*':
+          if (this.match('=')) {
+            this.addToken(TokenType.STAR_ASSIGN, '*=', startLine, startColumn);
+          } else {
+            this.addToken(TokenType.STAR, '*', startLine, startColumn);
+          }
+          break;
+
+        case '/':
+          if (this.match('=')) {
+            this.addToken(TokenType.SLASH_ASSIGN, '/=', startLine, startColumn);
+          } else {
+            this.addToken(TokenType.SLASH, '/', startLine, startColumn);
+          }
+          break;
 
         case '=':
           if (this.match('=')) {
@@ -43,6 +82,7 @@ export class Lexer {
             this.addToken(TokenType.ASSIGN, '=', startLine, startColumn);
           }
           break;
+
         case '!':
           if (this.match('=')) {
             this.addToken(TokenType.NEQ, '!=', startLine, startColumn);
@@ -50,6 +90,7 @@ export class Lexer {
             this.addToken(TokenType.BANG, '!', startLine, startColumn);
           }
           break;
+
         case '<':
           if (this.match('=')) {
             this.addToken(TokenType.LTE, '<=', startLine, startColumn);
@@ -57,6 +98,7 @@ export class Lexer {
             this.addToken(TokenType.LT, '<', startLine, startColumn);
           }
           break;
+
         case '>':
           if (this.match('=')) {
             this.addToken(TokenType.GTE, '>=', startLine, startColumn);
@@ -64,6 +106,7 @@ export class Lexer {
             this.addToken(TokenType.GT, '>', startLine, startColumn);
           }
           break;
+
         case '&':
           if (this.match('&')) {
             this.addToken(TokenType.AND, '&&', startLine, startColumn);
@@ -71,6 +114,7 @@ export class Lexer {
             throw new CraftError('Lexer', "Se esperaba '&&' después de '&'", startLine, startColumn);
           }
           break;
+
         case '|':
           if (this.match('|')) {
             this.addToken(TokenType.OR, '||', startLine, startColumn);
@@ -82,6 +126,10 @@ export class Lexer {
         case '"':
         case "'":
           this.scanString(char, startLine, startColumn);
+          break;
+
+        case '`':
+          this.scanTemplate(startLine, startColumn);
           break;
 
         default:
@@ -113,24 +161,22 @@ export class Lexer {
       if (char === ' ' || char === '\r' || char === '\t' || char === '\n') {
         this.advance();
       } else if (char === '/' && this.peek(1) === '/') {
-        // Comentario de línea
         while (!this.isAtEnd() && this.peek() !== '\n') {
           this.advance();
         }
       } else if (char === '/' && this.peek(1) === '*') {
-        // Comentario multilínea
         const startLine = this.line;
         const startCol = this.column;
-        this.advance(); // '/'
-        this.advance(); // '*'
+        this.advance();
+        this.advance();
         while (!this.isAtEnd() && !(this.peek() === '*' && this.peek(1) === '/')) {
           this.advance();
         }
         if (this.isAtEnd()) {
           throw new CraftError('Lexer', 'Comentario multilínea sin cerrar', startLine, startCol);
         }
-        this.advance(); // '*'
-        this.advance(); // '/'
+        this.advance();
+        this.advance();
       } else {
         break;
       }
@@ -162,8 +208,124 @@ export class Lexer {
       throw new CraftError('Lexer', 'Cadena de texto sin cerrar', startLine, startColumn);
     }
 
-    this.advance(); // Comilla de cierre
+    this.advance();
     this.addToken(TokenType.STRING, `${quote}${value}${quote}`, startLine, startColumn, value);
+  }
+
+  private skipQuotedRaw(quote: string): void {
+    while (!this.isAtEnd() && this.peek() !== quote) {
+      const ch = this.advance();
+      if (ch === '\\' && !this.isAtEnd()) {
+        this.advance();
+      }
+    }
+    if (!this.isAtEnd()) this.advance();
+  }
+
+  private skipTemplateRaw(): void {
+    while (!this.isAtEnd() && this.peek() !== '`') {
+      if (this.peek() === '$' && this.peek(1) === '{') {
+        this.advance();
+        this.advance();
+        let depth = 1;
+        while (!this.isAtEnd() && depth > 0) {
+          const ch = this.advance();
+          if (ch === '"' || ch === "'") this.skipQuotedRaw(ch);
+          else if (ch === '`') this.skipTemplateRaw();
+          else if (ch === '{') depth++;
+          else if (ch === '}') depth--;
+        }
+      } else {
+        const ch = this.advance();
+        if (ch === '\\' && !this.isAtEnd()) this.advance();
+      }
+    }
+    if (!this.isAtEnd()) this.advance();
+  }
+
+  private scanTemplate(startLine: number, startColumn: number): void {
+    const tokenStartPos = this.pos - 1;
+    const parts: TemplateTokenPart[] = [];
+    let text = '';
+
+    while (!this.isAtEnd() && this.peek() !== '`') {
+      if (this.peek() === '$' && this.peek(1) === '{') {
+        if (text.length > 0) {
+          parts.push({ kind: 'text', value: text });
+          text = '';
+        }
+        this.advance(); // '$'
+        this.advance(); // '{'
+
+        const exprStartLine = this.line;
+        const exprStartCol = this.column;
+        const exprStartPos = this.pos;
+        let braceDepth = 1;
+
+        while (!this.isAtEnd() && braceDepth > 0) {
+          const ch = this.advance();
+          if (ch === '"' || ch === "'") {
+            this.skipQuotedRaw(ch);
+          } else if (ch === '`') {
+            this.skipTemplateRaw();
+          } else if (ch === '{') {
+            braceDepth++;
+          } else if (ch === '}') {
+            braceDepth--;
+          }
+        }
+
+        if (braceDepth !== 0) {
+          throw new CraftError(
+            'Lexer',
+            'Expresión ${...} sin cerrar en template string',
+            exprStartLine,
+            exprStartCol
+          );
+        }
+
+        parts.push({
+          kind: 'expr',
+          source: this.source.slice(exprStartPos, this.pos - 1),
+          line: exprStartLine,
+          column: exprStartCol,
+        });
+      } else {
+        const ch = this.advance();
+        if (ch === '\\') {
+          if (this.isAtEnd()) break;
+          const escaped = this.advance();
+          switch (escaped) {
+            case 'n': text += '\n'; break;
+            case 't': text += '\t'; break;
+            case 'r': text += '\r'; break;
+            case '\\': text += '\\'; break;
+            case '`': text += '`'; break;
+            case '$': text += '$'; break;
+            default: text += escaped; break;
+          }
+        } else {
+          text += ch;
+        }
+      }
+    }
+
+    if (this.isAtEnd()) {
+      throw new CraftError('Lexer', 'Template string sin cerrar', startLine, startColumn);
+    }
+
+    if (text.length > 0) {
+      parts.push({ kind: 'text', value: text });
+    }
+
+    this.advance(); // '`' de cierre
+    this.tokens.push({
+      type: TokenType.TEMPLATE,
+      lexeme: this.source.slice(tokenStartPos, this.pos),
+      templateParts: parts,
+      line: startLine,
+      column: startColumn,
+    });
   }
 
   private scanNumber(firstDigit: string, startLine: number, startColumn: number): void {
@@ -174,7 +336,7 @@ export class Lexer {
     }
 
     if (this.peek() === '.' && this.isDigit(this.peek(1))) {
-      numStr += this.advance(); // '.'
+      numStr += this.advance();
       while (this.isDigit(this.peek())) {
         numStr += this.advance();
       }

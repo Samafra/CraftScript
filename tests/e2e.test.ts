@@ -197,4 +197,29 @@ describe('End-to-End (Compilación, Módulos, Ejecución y Source Maps)', () => 
     assert.equal(res.status, 0);
     assert.equal(res.stdout.trim(), 'OK\nERROR\nInvitado\nSAMAFRA');
   });
+
+  it('ejecuta template strings (incluidos anidados) y operadores compuestos', () => {
+    const res = runCraftFiles(
+      {
+        'ergonomia.csc': `
+          struct Jugador { nombre: string; puntos: number; }
+          let j = Jugador { nombre: "Ada", puntos: 10 };
+          j.puntos += 5;
+          j.puntos++;
+
+          let suma: number = 0;
+          for (let i: number = 1; i <= 3; i++) {
+            suma += i;
+          }
+
+          const etiqueta: string = \`Jugador: \${\`\${j.nombre.toUpperCase()}\`} | Puntos: \${j.puntos} | Suma: \${suma}\`;
+          print(etiqueta);
+        `,
+      },
+      'ergonomia.csc'
+    );
+
+    assert.equal(res.status, 0);
+    assert.equal(res.stdout.trim(), 'Jugador: ADA | Puntos: 16 | Suma: 6');
+  });
 });

@@ -73,7 +73,7 @@ craftscript/
 - `(T1, T2) => R`: Tipos de función para callbacks, variables y campos de struct.
 
 ### 4.2 Palabras Reservadas
-`let`, `const`, `fn`, `struct`, `return`, `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `true`, `false`, `null`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`, `match`.
+`let`, `const`, `fn`, `struct`, `return`, `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `true`, `false`, `null`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`, `match`, `this`.
 
 ### 4.3 Gramática Formal (EBNF simplificada)
 
@@ -83,7 +83,7 @@ Program        := (ImportStmt | ExportStmt | StructDecl | Statement)* EOF ;
 ImportStmt     := "import" "{" ImportSpec ("," ImportSpec)* ","? "}" "from" STRING ";" ;
 ImportSpec     := IDENTIFIER ("as" IDENTIFIER)? ;
 ExportStmt     := "export" (VarDecl | FnDecl | StructDecl) ;
-StructDecl     := "struct" IDENTIFIER "{" (IDENTIFIER ":" Type ";")* "}" ;
+StructDecl     := "struct" IDENTIFIER "{" (IDENTIFIER ":" Type ";" | FnDecl)* "}" ;
 
 Statement      := VarDecl
                 | FnDecl
@@ -132,7 +132,7 @@ Term           := Factor (("+" | "-") Factor)* ;
 Factor         := Unary (("*" | "/") Unary)* ;
 Unary          := ("!" | "-" | "++" | "--") Unary | Call ;
 Call           := Primary ("(" ArgList? ")" | "[" Expression "]" | "." IDENTIFIER)* ("++" | "--")? ;
-Primary        := NUMBER | STRING | TEMPLATE | "true" | "false" | "null" | IDENTIFIER | StructLiteral | ArrowFn | MatchExpr | ArrayLiteral | "(" Expression ")" ;
+Primary        := NUMBER | STRING | TEMPLATE | "true" | "false" | "null" | "this" | IDENTIFIER | StructLiteral | ArrowFn | MatchExpr | ArrayLiteral | "(" Expression ")" ;
 ArrowFn        := "(" (IDENTIFIER (":" Type)? ("," IDENTIFIER (":" Type)?)*)? ")" (":" Type)? "=>" (Block | Expression) ;
 StructLiteral  := IDENTIFIER "{" (IDENTIFIER ":" Expression ("," IDENTIFIER ":" Expression)* ","?)? "}" ;
 ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
@@ -171,7 +171,7 @@ ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 - [x] v0.3: Estructura de control `match`
 - [x] v0.3: Servidor de lenguaje (LSP) para errores en tiempo real en VS Code
 - [x] v0.4: Template Strings (`` `Hola ${x}` ``) y operadores compuestos (`+=`, `-=`, `*=`, `/=`, `++`, `--`)
-- [ ] v0.4: Métodos dentro de `struct` (`this`)
+- [x] v0.4: Métodos dentro de `struct` (`this`)
 - [ ] v0.4: Genéricos (`<T>`) en funciones y `struct`
 - [ ] v0.4: Asincronía (`async` / `await` y `Promise<T>`)
 - [ ] v0.4: LSP Avanzado en VS Code (Hover, Ir a Definición y Autocompletado)

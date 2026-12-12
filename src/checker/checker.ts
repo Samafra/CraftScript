@@ -112,6 +112,7 @@ export class TypeChecker {
   private currentReturnType: CraftType | null = null;
   private collectedReturns: CraftType[] | null = null;
   private loopDepth = 0;
+  private currentThisType: CraftType | null = null;
   private exhaustiveMatches = new WeakSet<MatchStmt>();
   private exports = new Map<string, ExportedSymbol>();
 
@@ -228,6 +229,7 @@ export class TypeChecker {
         kind: 'struct',
         name: stmt.name,
         fields: new Map<string, CraftType>(),
+        methods: new Map<string, Extract<CraftType, { kind: 'function' }>>(),
       },
       isConst: true,
       isType: true,
@@ -241,26 +243,115 @@ export class TypeChecker {
     if (symbol.type.kind !== 'struct') return;
 
     for (const field of stmt.fields) {
-      if (symbol.type.fields.has(field.name)) {
+      if (symbol.type.fields.has(field.name) || symbol.type.methods.has(field.name)) {
         throw new CraftError(
           'TypeChecker',
-          `Campo duplicado '${field.name}' en el struct '${stmt.name}'`,
+          `Miembro duplicado '${field.name}' en '${stmt.name}'`,
           field.line,
           field.column
         );
       }
-
       const fieldType = this.resolveType(field.typeAnnotation);
       if (areTypesEqual(fieldType, VOID_TYPE)) {
         throw new CraftError(
           'TypeChecker',
-          `El campo '${field.name}' del struct '${stmt.name}' no puede ser de tipo 'void'`,
+          `El campo '${field.name}' no puede ser 'void'`,
           field.line,
           field.column
         );
       }
-
       symbol.type.fields.set(field.name, fieldType);
+    }
+
+    for (const method of stmt.methods) {
+      if (symbol.type.fields.has(method.name) || symbol.type.methods.has(method.name)) {
+        throw new CraftError(
+          'TypeChecker',
+          `Miembro duplicado '${method.name}' en '${stmt.name}'`,
+          method.line,
+          method.column
+        );
+      }
+      const paramTypes: CraftType[] = [];
+      const seenParams = new Set<string>();
+      for (const param of method.params) {
+        if (seenParams.has(param.name)) {
+          throw new CraftError(
+            'TypeChecker',
+            `Parámetro duplicado '${param.name}'`,
+            param.line,
+            param.column
+          );
+        }
+        seenParams.add(param.name);
+        const pt = this.resolveType(param.typeAnnotation);
+        if (areTypesEqual(pt, VOID_TYPE)) {
+          throw new CraftError(
+            'TypeChecker',
+            `El parámetro '${param.name}' no puede ser 'void'`,
+            param.line,
+            param.column
+          );
+        }
+        paramTypes.push(pt);
+      }
+      const returnType = method.returnType ? this.resolveType(method.returnType) : VOID_TYPE;
+      symbol.type.methods.set(method.name, {
+        kind: 'function',
+        params: paramTypes,
+        returnType,
+      });
+    }
+  }
+
+  private checkStructMethods(stmt: StructDeclStmt): void {
+    const symbol = this.currentScope.lookup(stmt.name, stmt.line, stmt.column);
+    if (symbol.type.kind !== 'struct') return;
+
+    for (const method of stmt.methods) {
+      const sig = symbol.type.methods.get(method.name);
+      if (!sig) continue;
+
+      const prevScope = this.currentScope;
+      const prevReturn = this.currentReturnType;
+      const prevCollected = this.collectedReturns;
+      const prevLoop = this.loopDepth;
+      const prevThis = this.currentThisType;
+
+      this.currentScope = new Scope(prevScope, true);
+      this.currentReturnType = sig.returnType;
+      this.collectedReturns = null;
+      this.loopDepth = 0;
+      this.currentThisType = symbol.type;
+
+      method.params.forEach((p, idx) => {
+        this.currentScope.define(p.name, {
+          type: sig.params[idx],
+          isConst: false,
+          isType: false,
+          line: p.line,
+          column: p.column,
+        });
+      });
+
+      try {
+        this.checkStatements(method.body.statements);
+      } finally {
+        this.currentScope = prevScope;
+        this.currentReturnType = prevReturn;
+        this.collectedReturns = prevCollected;
+        this.loopDepth = prevLoop;
+        this.currentThisType = prevThis;
+      }
+
+      if (!areTypesEqual(sig.returnType, VOID_TYPE) && !this.definitelyReturns(method.body)) {
+        throw new CraftError(
+          'TypeChecker',
+          `El método '${stmt.name}.${method.name}' debe devolver '${typeToString(sig.returnType)}' en todas sus rutas`,
+          method.line,
+          method.column
+        );
+      }
     }
   }
 
@@ -285,10 +376,6 @@ export class TypeChecker {
           spec.line,
           spec.column
         );
-      }
-
-      if (exported.isType) {
-        spec.isTypeOnly = true;
       }
 
       this.currentScope.define(spec.local, {
@@ -346,7 +433,10 @@ export class TypeChecker {
   private checkStatement(stmt: Statement): void {
     switch (stmt.kind) {
       case 'Import':
+        break;
+
       case 'StructDecl':
+        this.checkStructMethods(stmt);
         break;
 
       case 'Export': {
@@ -436,6 +526,8 @@ export class TypeChecker {
         const previousReturnType = this.currentReturnType;
         const previousCollected = this.collectedReturns;
         const previousLoopDepth = this.loopDepth;
+        const previousThisType = this.currentThisType;
+        this.currentThisType = null;
 
         this.currentScope = new Scope(previousScope, true);
         this.currentReturnType = fnSymbol.type.returnType;
@@ -461,6 +553,7 @@ export class TypeChecker {
           this.currentReturnType = previousReturnType;
           this.collectedReturns = previousCollected;
           this.loopDepth = previousLoopDepth;
+          this.currentThisType = previousThisType;
         }
 
         if (!areTypesEqual(fnSymbol.type.returnType, VOID_TYPE) && !this.definitelyReturns(stmt.body)) {
@@ -1766,6 +1859,17 @@ export class TypeChecker {
         }
         return NUMBER_TYPE;
       }
+
+      case 'This':
+        if (!this.currentThisType) {
+          throw new CraftError(
+            'TypeChecker',
+            "'this' solo puede usarse dentro de un método de 'struct'",
+            expr.line,
+            expr.column
+          );
+        }
+        return this.currentThisType;
     }
   }
 
@@ -1830,6 +1934,14 @@ export class TypeChecker {
     if (objType.kind === 'struct') {
       const fieldType = objType.fields.get(expr.property);
       if (fieldType) return fieldType;
+      if (objType.methods.has(expr.property)) {
+        throw new CraftError(
+          'TypeChecker',
+          `El método '${expr.property}' de '${objType.name}' debe invocarse con '()'`,
+          expr.line,
+          expr.column
+        );
+      }
       throw new CraftError(
         'TypeChecker',
         `El struct '${objType.name}' no tiene el campo '${expr.property}'`,
@@ -1874,18 +1986,18 @@ export class TypeChecker {
 
     // Campos de tipo función dentro de un struct (ej. boton.onClick("ok"))
     if (objType.kind === 'struct') {
-      const fieldType = objType.fields.get(method);
-      if (fieldType && fieldType.kind === 'function') {
-        if (args.length !== fieldType.params.length) {
+      const fnType = objType.methods.get(method) ?? objType.fields.get(method);
+      if (fnType && fnType.kind === 'function') {
+        if (args.length !== fnType.params.length) {
           throw new CraftError(
             'TypeChecker',
-            `Se esperaban ${fieldType.params.length} argumento(s), pero se recibieron ${args.length}`,
+            `Se esperaban ${fnType.params.length} argumento(s), pero se recibieron ${args.length}`,
             callLine,
             callColumn
           );
         }
         args.forEach((arg, idx) => {
-          const expectedParam = fieldType.params[idx];
+          const expectedParam = fnType.params[idx];
           const argType = this.checkExpression(arg, expectedParam);
           if (!isAssignable(expectedParam, argType)) {
             throw new CraftError(
@@ -1896,7 +2008,7 @@ export class TypeChecker {
             );
           }
         });
-        return fieldType.returnType;
+        return fnType.returnType;
       }
     }
 

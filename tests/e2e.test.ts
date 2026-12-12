@@ -222,4 +222,47 @@ describe('End-to-End (Compilación, Módulos, Ejecución y Source Maps)', () => 
     assert.equal(res.status, 0);
     assert.equal(res.stdout.trim(), 'Jugador: ADA | Puntos: 16 | Suma: 6');
   });
+
+  it('ejecuta métodos de struct entre módulos y lambdas usando this', () => {
+    const res = runCraftFiles(
+      {
+        'geometria.csc': `
+          export struct Rectangulo {
+            ancho: number;
+            alto: number;
+
+            fn area(): number {
+              return this.ancho * this.alto;
+            }
+
+            fn escalar(factor: number): void {
+              this.ancho *= factor;
+              this.alto *= factor;
+            }
+          }
+        `,
+        'main.csc': `
+          import { Rectangulo } from "./geometria.csc";
+
+          struct Etiquetador {
+            prefijo: string;
+            valores: number[];
+
+            fn etiquetas(): string[] {
+              return this.valores.map((v) => \`\${this.prefijo}\${v}\`);
+            }
+          }
+
+          const r = Rectangulo { ancho: 3, alto: 5 };
+          r.escalar(2);
+          const e = Etiquetador { prefijo: "A=", valores: [r.area()] };
+          print(e.etiquetas().join(","));
+        `,
+      },
+      'main.csc'
+    );
+
+    assert.equal(res.status, 0);
+    assert.equal(res.stdout.trim(), 'A=60');
+  });
 });

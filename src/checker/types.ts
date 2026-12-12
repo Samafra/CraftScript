@@ -2,7 +2,7 @@ export type CraftType =
   | { kind: 'primitive'; name: 'number' | 'string' | 'boolean' | 'void' | 'null' }
   | { kind: 'array'; elementType: CraftType }
   | { kind: 'emptyArray' }
-  | { kind: 'struct'; name: string; fields: Map<string, CraftType> }
+  | { kind: 'struct'; name: string; fields: Map<string, CraftType>; methods: Map<string, Extract<CraftType, { kind: 'function' }>>; }
   | { kind: 'union'; types: CraftType[] }
   | { kind: 'function'; params: CraftType[]; returnType: CraftType };
 

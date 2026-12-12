@@ -8,6 +8,7 @@ import {
   Position,
   Program,
   Statement,
+  StructDeclStmt,
 } from '../parser/ast.js';
 import { RawSourceMap, SourceMapGenerator } from './sourcemap.js';
 
@@ -63,12 +64,7 @@ export class Emitter {
     };
   }
 
-  private isElidedStatement(stmt: Statement): boolean {
-    if (stmt.kind === 'StructDecl') return true;
-    if (stmt.kind === 'Export' && stmt.declaration.kind === 'StructDecl') return true;
-    if (stmt.kind === 'Import') {
-      return stmt.specifiers.every((s) => s.isTypeOnly);
-    }
+  private isElidedStatement(_stmt: Statement): boolean {
     return false;
   }
 
@@ -96,9 +92,6 @@ export class Emitter {
   private emitStatement(stmt: Statement): void {
     switch (stmt.kind) {
       case 'Import': {
-        const runtimeSpecs = stmt.specifiers.filter((s) => !s.isTypeOnly);
-        if (runtimeSpecs.length === 0) return;
-
         let jsSource = stmt.source;
         if (jsSource.endsWith('.csc')) {
           jsSource = jsSource.slice(0, -4) + '.js';
@@ -108,7 +101,7 @@ export class Emitter {
 
         this.write(this.indent());
         this.write('import { ', stmt);
-        runtimeSpecs.forEach((s, idx) => {
+        stmt.specifiers.forEach((s, idx) => {
           if (idx > 0) this.write(', ');
           if (s.imported === s.local) {
             this.write(s.imported, s);
@@ -121,15 +114,18 @@ export class Emitter {
       }
 
       case 'StructDecl':
+        this.emitStructDecl(stmt);
         break;
 
-      case 'Export': {
-        if (stmt.declaration.kind === 'StructDecl') break;
+      case 'Export':
         this.write(this.indent());
         this.write('export ', stmt);
-        this.emitStatementBodyWithoutIndent(stmt.declaration);
+        if (stmt.declaration.kind === 'StructDecl') {
+          this.emitStructDecl(stmt.declaration, false);
+        } else {
+          this.emitStatementBodyWithoutIndent(stmt.declaration);
+        }
         break;
-      }
 
       case 'VarDecl':
       case 'FnDecl':
@@ -253,6 +249,38 @@ export class Emitter {
     this.emitBlock(stmt.body);
   }
 
+  private emitStructDecl(stmt: StructDeclStmt, withIndent = true): void {
+    if (withIndent) {
+      this.write(this.indent());
+    }
+    this.write(`class ${stmt.name} {\n`, stmt);
+    this.indentLevel++;
+
+    if (stmt.fields.length > 0) {
+      this.write(`${this.indent()}constructor(data) {\n`);
+      this.indentLevel++;
+      for (const field of stmt.fields) {
+        this.write(`${this.indent()}this.${field.name} = data.${field.name};\n`, field);
+      }
+      this.indentLevel--;
+      this.write(`${this.indent()}}\n`);
+    }
+
+    for (const method of stmt.methods) {
+      this.write(`${this.indent()}${method.name}(`, method);
+      method.params.forEach((p, idx) => {
+        if (idx > 0) this.write(', ');
+        this.write(p.name, p);
+      });
+      this.write(') ');
+      this.emitBlock(method.body);
+      this.write('\n');
+    }
+
+    this.indentLevel--;
+    this.write(`${this.indent()}}`);
+  }
+
   private emitIf(stmt: IfStmt): void {
     this.write('if (', stmt);
     this.emitExpression(stmt.condition);
@@ -306,14 +334,18 @@ export class Emitter {
         this.write(')');
         break;
 
+      case 'This':
+        this.write('this', expr);
+        break;
+
       case 'StructLiteral':
-        this.write('{ ', expr);
+        this.write(`new ${expr.structName}({ `, expr);
         expr.fields.forEach((f, idx) => {
           if (idx > 0) this.write(', ');
           this.write(`${f.name}: `, f);
           this.emitExpression(f.value);
         });
-        this.write(' }');
+        this.write(' })');
         break;
 
       case 'ArrowFn': {

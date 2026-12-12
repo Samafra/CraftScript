@@ -216,21 +216,33 @@ export class Parser {
 
   private structDeclaration(): StructDeclStmt {
     const structToken = this.previous();
-    const nameToken = this.consume(TokenType.IDENTIFIER, "Se esperaba un nombre para el 'struct'");
+    const nameToken = this.consume(
+      TokenType.IDENTIFIER,
+      "Se esperaba un nombre para el 'struct'"
+    );
     this.consume(TokenType.LBRACE, "Se esperaba '{' después del nombre del 'struct'");
 
     const fields: StructField[] = [];
+    const methods: FnDeclStmt[] = [];
+
     while (!this.check(TokenType.RBRACE) && !this.isAtEnd()) {
-      const fieldName = this.consume(TokenType.IDENTIFIER, 'Se esperaba un nombre de campo');
-      this.consume(TokenType.COLON, "Se esperaba ':' después del nombre del campo");
-      const typeAnnotation = this.parseType();
-      this.consume(TokenType.SEMICOLON, "Se esperaba ';' después del tipo del campo");
-      fields.push({
-        name: fieldName.lexeme,
-        typeAnnotation,
-        line: fieldName.line,
-        column: fieldName.column,
-      });
+      if (this.match(TokenType.FN)) {
+        methods.push(this.fnDeclaration());
+      } else {
+        const fieldName = this.consume(
+          TokenType.IDENTIFIER,
+          'Se esperaba un campo o método (fn)'
+        );
+        this.consume(TokenType.COLON, "Se esperaba ':' después del nombre del campo");
+        const typeAnnotation = this.parseType();
+        this.consume(TokenType.SEMICOLON, "Se esperaba ';' después del tipo del campo");
+        fields.push({
+          name: fieldName.lexeme,
+          typeAnnotation,
+          line: fieldName.line,
+          column: fieldName.column,
+        });
+      }
     }
 
     this.consume(TokenType.RBRACE, "Se esperaba '}' al final del 'struct'");
@@ -239,6 +251,7 @@ export class Parser {
       kind: 'StructDecl',
       name: nameToken.lexeme,
       fields,
+      methods,
       line: structToken.line,
       column: structToken.column,
     };
@@ -917,6 +930,15 @@ private parseType(): TypeNode {
         kind: 'Literal',
         valueType: 'null',
         value: null,
+        line: t.line,
+        column: t.column,
+      };
+    }
+    
+    if (this.match(TokenType.THIS)) {
+      const t = this.previous();
+      return {
+        kind: 'This',
         line: t.line,
         column: t.column,
       };

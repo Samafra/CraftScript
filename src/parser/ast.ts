@@ -113,6 +113,7 @@ export interface StructDeclStmt extends Position {
   kind: 'StructDecl';
   name: string;
   fields: StructField[];
+  methods: FnDeclStmt[];
 }
 
 export interface VarDeclStmt extends Position {
@@ -185,7 +186,12 @@ export type Expression =
   | ArrayLiteralExpr
   | GroupingExpr
   | IdentifierExpr
+  | ThisExpr
   | LiteralExpr;
+
+  export interface ThisExpr extends Position {
+    kind: 'This';
+  }
 
   export type MatchPattern =
     | (Position & { kind: 'WildcardPattern' })

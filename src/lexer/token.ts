@@ -26,6 +26,7 @@ export enum TokenType {
   STRUCT = 'STRUCT',
   MATCH = 'MATCH',
   TEMPLATE = 'TEMPLATE',
+  THIS = 'THIS',
 
   // Operadores compuestos e incremento/decremento
   PLUS_ASSIGN = 'PLUS_ASSIGN',   // +=
@@ -114,4 +115,5 @@ export const KEYWORDS = new Map<string, TokenType>([
   ['struct', TokenType.STRUCT],
   ['null', TokenType.NULL],
   ['match', TokenType.MATCH],
+  ['this', TokenType.THIS],
 ]);

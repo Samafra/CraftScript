@@ -221,4 +221,58 @@ describe('TypeChecker', () => {
       (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
     );
   });
+
+  it('soporta métodos dentro de struct, this y lambdas que capturan this', () => {
+    assert.doesNotThrow(() =>
+      check(`
+        struct Rectangulo {
+          ancho: number;
+          alto: number;
+
+          fn area(): number {
+            return this.ancho * this.alto;
+          }
+
+          fn escalar(factor: number): void {
+            this.ancho *= factor;
+            this.alto *= factor;
+          }
+        }
+
+        struct ListaPrefijada {
+          prefijo: string;
+          items: string[];
+
+          fn formatear(): string[] {
+            return this.items.map((x) => \`\${this.prefijo}\${x}\`);
+          }
+        }
+
+        const r = Rectangulo { ancho: 3, alto: 4 };
+        r.escalar(2);
+        const a: number = r.area();
+        const l = ListaPrefijada { prefijo: "#", items: ["a", "b"] };
+        const res: string[] = l.formatear();
+      `)
+    );
+  });
+
+  it('bloquea usos inválidos de this y métodos de struct', () => {
+    assert.throws(
+      () => check('fn f(): void { print(this); }'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('struct S { x: number; fn x(): number { return 1; } }'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('struct S { x: number; fn m(): number { return this.x; } } const s = S { x: 1 }; const f = s.m;'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('struct S { x: number; fn m(): number { if (this.x > 0) { return 1; } } }'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+  });
 });

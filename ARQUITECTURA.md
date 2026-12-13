@@ -76,12 +76,12 @@ craftscript/
 - `Promise<T>`: Tipo para operaciones asíncronas devueltas por funciones async.
 
 ### 4.2 Palabras Reservadas
-`let`, `const`, `fn`, `struct`, `return`, `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `true`, `false`, `null`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`, `match`, `this`, `async`, `await`, `try`, `catch`, `finally`, `throw`.
+`let`, `const`, `fn`, `struct`, `return`, `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `true`, `false`, `null`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`, `match`, `this`, `async`, `await`, `try`, `catch`, `finally`, `throw`, `declare`.
 
 ### 4.3 Gramática Formal (EBNF simplificada)
 
 ```ebnf
-Program        := (ImportStmt | ExportStmt | StructDecl | Statement)* EOF ;
+Program        := (ImportStmt | ExportStmt | StructDecl | Statement | DeclareStmt)* EOF ;
 
 ImportStmt     := "import" "{" ImportSpec ("," ImportSpec)* ","? "}" "from" STRING ";" ;
 ImportSpec     := IDENTIFIER ("as" IDENTIFIER)? ;
@@ -126,6 +126,11 @@ MatchExpr      := "match" "(" Expression ")" "{" (MatchPattern "=>" Expression (
 MatchPattern   := ("_" | "-"? NUMBER | STRING | "true" | "false" | "null") ("|" ("_" | "-"? NUMBER | STRING | "true" | "false" | "null"))* ;
 TryStmt        := "try" Block ("catch" ("(" IDENTIFIER (":" Type)? ")")? Block)? ("finally" Block)? ;
 ThrowStmt      := "throw" Expression ";" ;
+DeclareStmt    := "declare" (DeclareVar | DeclareFn | DeclareStruct | DeclareModule) ;
+DeclareVar     := ("let" | "const") IDENTIFIER ":" Type ";" ;
+DeclareFn      := "fn" IDENTIFIER ("<" TypeParams ">")? "(" ParamList? ")" ":" Type ";" ;
+DeclareStruct  := "struct" IDENTIFIER ("<" TypeParams ">")? "{" (IDENTIFIER ":" Type ";" | DeclareFn)* "}" ;
+DeclareModule  := "module" STRING "{" ("export"? (DeclareVar | DeclareFn | DeclareStruct))* "}" ;
 
 Type           := SingleType ("|" SingleType)* ;
 SingleType     := ("number" | "string" | "boolean" | "void" | "null" | IDENTIFIER ("<" TypeArgs ">")? | FunctionType | "(" Type ")") ("[" "]")* ;
@@ -185,7 +190,7 @@ ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 - [x] v0.4: Asincronía (`async` / `await` y `Promise<T>`)
 - [x] v0.4: LSP Avanzado en VS Code (Hover, Ir a Definición y Autocompletado)
 - [x] v0.5: Manejo de errores (`try` / `catch` / `finally` y `throw`)
-- [ ] v0.5: Interoperabilidad con JS / Node (`declare` e imports externos)
+- [x] v0.5: Interoperabilidad con JS / Node (`declare` e imports externos)
 - [ ] v0.5: Interfaces (`interface`) y polimorfismo estructural
 - [ ] v0.5: Desestructuración y operador Spread (`...`)
 - [ ] v0.5: Rename Symbol (`F2`) en VS Code y formateador `craftc fmt`

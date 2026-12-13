@@ -428,4 +428,37 @@ describe('TypeChecker', () => {
       (err: unknown) => err instanceof CraftError && err.phase === 'Parser'
     );
   });
+
+  it('soporta declare global y declare module para interoperabilidad JS/Node', () => {
+    assert.doesNotThrow(() =>
+      check(`
+        declare struct MathAPI {
+          PI: number;
+          fn sqrt(x: number): number;
+        }
+        declare const Math: MathAPI;
+        declare fn parseInt(s: string): number;
+
+        declare module "node:path" {
+          fn join(a: string, b: string): string;
+        }
+        import { join } from "node:path";
+
+        const raiz: number = Math.sqrt(81);
+        const num: number = parseInt("42");
+        const ruta: string = join("src", "cli.ts");
+      `)
+    );
+  });
+
+  it('bloquea instanciar declare struct o importar módulos externos sin declarar', () => {
+    assert.throws(
+      () => check('declare struct Ext { x: number; } const e = Ext { x: 1 };'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('declare module "node:os" { fn homedir(): string; } import { nope } from "node:os";'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+  });
 });

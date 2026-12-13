@@ -76,7 +76,7 @@ export function compileProject(
         if (!importSource.startsWith('./') && !importSource.startsWith('../')) {
           throw new CraftError(
             'TypeChecker',
-            `Las rutas de importación deben ser relativas ('./' o '../'): '${importSource}'`,
+            `El módulo externo '${importSource}' debe declararse antes con: declare module "${importSource}" { ... }`,
             line,
             column
           );

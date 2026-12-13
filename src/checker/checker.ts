@@ -1,8 +1,11 @@
 import {
   ArrowFnExpr,
   AssignOp,
-  AwaitExpr,
   BlockStmt,
+  DeclareFnStmt,
+  DeclareModuleStmt,
+  DeclareStructStmt,
+  DeclareVarStmt,
   Expression,
   FnDeclStmt,
   ForInStmt,
@@ -126,11 +129,13 @@ export class TypeChecker {
   private currentIsAsync = false;
   private exhaustiveMatches = new WeakSet<MatchStmt>();
   private exports = new Map<string, ExportedSymbol>();
+  private declaredModules = new Map<string, Map<string, ExportedSymbol>>();
 
   constructor(private readonly resolveImport?: ImportResolver) {}
 
   public check(program: Program): Map<string, ExportedSymbol> {
     this.exports = new Map<string, ExportedSymbol>();
+    this.declaredModules = new Map<string, Map<string, ExportedSymbol>>();
     this.checkStatements(program.body, true);
     return this.exports;
   }
@@ -276,25 +281,44 @@ export class TypeChecker {
 
   private checkStatements(statements: Statement[], isTopLevel = false): void {
     if (isTopLevel) {
+      // 1. Pre-registro de structs locales y externos (declare struct)
       for (const stmt of statements) {
-        if (stmt.kind === 'Import') {
-          this.checkImport(stmt);
-        }
-      }
-
-      for (const stmt of statements) {
-        if (stmt.kind === 'StructDecl') {
+        if (stmt.kind === 'StructDecl' || stmt.kind === 'DeclareStruct') {
           this.registerStructShell(stmt);
         } else if (stmt.kind === 'Export' && stmt.declaration.kind === 'StructDecl') {
           this.registerStructShell(stmt.declaration);
         }
       }
 
+      // 2. Registrar módulos externos declarados (declare module "...")
       for (const stmt of statements) {
-        if (stmt.kind === 'StructDecl') {
+        if (stmt.kind === 'DeclareModule') {
+          this.registerDeclaredModule(stmt);
+        }
+      }
+
+      // 3. Resolver imports (primero módulos declarados, si no archivos .csc)
+      for (const stmt of statements) {
+        if (stmt.kind === 'Import') {
+          this.checkImport(stmt);
+        }
+      }
+
+      // 4. Resolver campos y métodos de structs
+      for (const stmt of statements) {
+        if (stmt.kind === 'StructDecl' || stmt.kind === 'DeclareStruct') {
           this.resolveStructFields(stmt);
         } else if (stmt.kind === 'Export' && stmt.declaration.kind === 'StructDecl') {
           this.resolveStructFields(stmt.declaration);
+        }
+      }
+
+      // 5. Registrar variables y funciones globales declaradas (declare let/const/fn)
+      for (const stmt of statements) {
+        if (stmt.kind === 'DeclareVar') {
+          this.registerDeclareVar(stmt);
+        } else if (stmt.kind === 'DeclareFn') {
+          this.registerFunctionSignature(stmt);
         }
       }
     }
@@ -314,7 +338,7 @@ export class TypeChecker {
     }
   }
 
-  private registerStructShell(stmt: StructDeclStmt): void {
+  private registerStructShell(stmt: StructDeclStmt | DeclareStructStmt): void {
     let typeParams: TypeVarType[] | undefined;
     if (stmt.typeParams && stmt.typeParams.length > 0) {
       const seen = new Set<string>();
@@ -336,6 +360,7 @@ export class TypeChecker {
       type: {
         kind: 'struct',
         name: stmt.name,
+        isAmbient: stmt.kind === 'DeclareStruct',
         typeParams,
         fields: new Map<string, CraftType>(),
         methods: new Map<string, FunctionType>(),
@@ -347,7 +372,7 @@ export class TypeChecker {
     });
   }
 
-  private resolveStructFields(stmt: StructDeclStmt): void {
+  private resolveStructFields(stmt: StructDeclStmt | DeclareStructStmt): void {
     const symbol = this.currentScope.lookup(stmt.name, stmt.line, stmt.column);
     if (symbol.type.kind !== 'struct') return;
 
@@ -429,8 +454,10 @@ export class TypeChecker {
           }
           paramTypes.push(pt);
         }
+
+        const isAsync = method.kind === 'FnDecl' && Boolean(method.isAsync);
         let returnType: CraftType;
-        if (method.isAsync) {
+        if (isAsync) {
           returnType = method.returnType
             ? this.resolveType(method.returnType)
             : { kind: 'promise', valueType: VOID_TYPE };
@@ -448,7 +475,7 @@ export class TypeChecker {
 
         structType.methods.set(method.name, {
           kind: 'function',
-          isAsync: method.isAsync,
+          isAsync,
           params: paramTypes,
           returnType,
         });
@@ -536,16 +563,22 @@ export class TypeChecker {
   }
 
   private checkImport(stmt: Extract<Statement, { kind: 'Import' }>): void {
-    if (!this.resolveImport) {
-      throw new CraftError(
-        'TypeChecker',
-        'No hay un resolvedor de módulos configurado para procesar importaciones',
-        stmt.line,
-        stmt.column
-      );
-    }
+    const declared = this.declaredModules.get(stmt.source);
+    let moduleExports: Map<string, ExportedSymbol>;
 
-    const moduleExports = this.resolveImport(stmt.source, stmt.line, stmt.column);
+    if (declared) {
+      moduleExports = declared;
+    } else {
+      if (!this.resolveImport) {
+        throw new CraftError(
+          'TypeChecker',
+          'No hay un resolvedor de módulos configurado para procesar importaciones',
+          stmt.line,
+          stmt.column
+        );
+      }
+      moduleExports = this.resolveImport(stmt.source, stmt.line, stmt.column);
+    }
 
     for (const spec of stmt.specifiers) {
       const exported = moduleExports.get(spec.imported);
@@ -558,6 +591,10 @@ export class TypeChecker {
         );
       }
 
+      if (exported.isType && exported.type.kind === 'struct' && exported.type.isAmbient) {
+        spec.isTypeOnly = true;
+      }
+
       this.currentScope.define(spec.local, {
         type: exported.type,
         isConst: true,
@@ -568,7 +605,7 @@ export class TypeChecker {
     }
   }
 
-  private registerFunctionSignature(stmt: FnDeclStmt): void {
+  private buildFunctionSignature(stmt: FnDeclStmt | DeclareFnStmt): FunctionType {
     let typeParams: TypeVarType[] | undefined;
     const prevScope = this.currentScope;
 
@@ -599,8 +636,9 @@ export class TypeChecker {
       });
     }
 
-    let paramTypes: CraftType[] = [];
+    const paramTypes: CraftType[] = [];
     let returnType: CraftType = VOID_TYPE;
+    const isAsync = stmt.kind === 'FnDecl' && Boolean(stmt.isAsync);
 
     try {
       const seenParams = new Set<string>();
@@ -608,7 +646,7 @@ export class TypeChecker {
         if (seenParams.has(param.name)) {
           throw new CraftError(
             'TypeChecker',
-            `Parámetro duplicado '${param.name}' en la función '${stmt.name}'`,
+            `Parámetro duplicado '${param.name}' en '${stmt.name}'`,
             param.line,
             param.column
           );
@@ -627,7 +665,7 @@ export class TypeChecker {
         paramTypes.push(paramType);
       }
 
-      if (stmt.isAsync) {
+      if (isAsync) {
         returnType = stmt.returnType
           ? this.resolveType(stmt.returnType)
           : { kind: 'promise', valueType: VOID_TYPE };
@@ -646,14 +684,19 @@ export class TypeChecker {
       this.currentScope = prevScope;
     }
 
+    return {
+      kind: 'function',
+      isAsync,
+      typeParams,
+      params: paramTypes,
+      returnType,
+    };
+  }
+
+  private registerFunctionSignature(stmt: FnDeclStmt | DeclareFnStmt): void {
+    const fnType = this.buildFunctionSignature(stmt);
     this.currentScope.define(stmt.name, {
-      type: {
-        kind: 'function',
-        isAsync: stmt.isAsync,
-        typeParams,
-        params: paramTypes,
-        returnType,
-      },
+      type: fnType,
       isConst: true,
       isType: false,
       line: stmt.line,
@@ -661,9 +704,83 @@ export class TypeChecker {
     });
   }
 
+  private registerDeclareVar(stmt: DeclareVarStmt): void {
+    const varType = this.resolveType(stmt.typeAnnotation);
+    if (areTypesEqual(varType, VOID_TYPE)) {
+      throw new CraftError(
+        'TypeChecker',
+        `La variable '${stmt.name}' no puede ser de tipo 'void'`,
+        stmt.line,
+        stmt.column
+      );
+    }
+    this.currentScope.define(stmt.name, {
+      type: varType,
+      isConst: stmt.isConst,
+      isType: false,
+      line: stmt.line,
+      column: stmt.column,
+    });
+  }
+
+  private registerDeclaredModule(stmt: DeclareModuleStmt): void {
+    if (this.declaredModules.has(stmt.moduleName)) {
+      throw new CraftError(
+        'TypeChecker',
+        `El módulo '${stmt.moduleName}' ya fue declarado`,
+        stmt.line,
+        stmt.column
+      );
+    }
+
+    const modExports = new Map<string, ExportedSymbol>();
+    const prevScope = this.currentScope;
+    this.currentScope = new Scope(prevScope);
+
+    try {
+      for (const decl of stmt.declarations) {
+        if (decl.kind === 'DeclareStruct') {
+          this.registerStructShell(decl);
+        }
+      }
+      for (const decl of stmt.declarations) {
+        if (decl.kind === 'DeclareStruct') {
+          this.resolveStructFields(decl);
+          const sym = this.currentScope.lookup(decl.name, decl.line, decl.column);
+          modExports.set(decl.name, { type: sym.type, isConst: true, isType: true });
+        }
+      }
+      for (const decl of stmt.declarations) {
+        if (decl.kind === 'DeclareVar') {
+          const varType = this.resolveType(decl.typeAnnotation);
+          if (areTypesEqual(varType, VOID_TYPE)) {
+            throw new CraftError(
+              'TypeChecker',
+              `La variable '${decl.name}' no puede ser de tipo 'void'`,
+              decl.line,
+              decl.column
+            );
+          }
+          modExports.set(decl.name, { type: varType, isConst: decl.isConst, isType: false });
+        } else if (decl.kind === 'DeclareFn') {
+          const fnType = this.buildFunctionSignature(decl);
+          modExports.set(decl.name, { type: fnType, isConst: true, isType: false });
+        }
+      }
+    } finally {
+      this.currentScope = prevScope;
+    }
+
+    this.declaredModules.set(stmt.moduleName, modExports);
+  }
+
   private checkStatement(stmt: Statement): void {
     switch (stmt.kind) {
       case 'Import':
+      case 'DeclareVar':
+      case 'DeclareFn':
+      case 'DeclareStruct':
+      case 'DeclareModule':
         break;
 
       case 'StructDecl':
@@ -1698,6 +1815,15 @@ export class TypeChecker {
         }
 
         const baseStruct = symbol.type;
+        if (baseStruct.isAmbient) {
+          throw new CraftError(
+            'TypeChecker',
+            `No se puede instanciar directamente un 'declare struct' externo ('${expr.structName}')`,
+            expr.line,
+            expr.column
+          );
+        }
+
         let targetStruct: StructType;
         const preChecked = new Map<string, CraftType>();
 

@@ -19,6 +19,7 @@ export interface PromiseType {
 export interface StructType {
   kind: 'struct';
   name: string;
+  isAmbient?: boolean;
   typeParams?: TypeVarType[];
   genericBase?: StructType;
   typeArgs?: CraftType[];

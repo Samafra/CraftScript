@@ -104,7 +104,7 @@
         },
         {
           "name": "storage.type.craftscript",
-          "match": "\\b(let|const|fn|struct|async)\\b"
+          "match": "\\b(let|const|fn|struct|async|declare)\\b"
         },
         {
           "name": "support.function.builtin.craftscript",

@@ -375,4 +375,51 @@ describe('End-to-End (Compilación, Módulos, Ejecución y Source Maps)', () => 
     assert.equal(res.status, 0);
     assert.equal(res.stdout.trim(), 'Hola ADA\nCapturado: División por cero\nFin');
   });
+
+  it('ejecuta código interoperable con APIs globales de JS y módulos de Node.js', () => {
+    const res = runCraftFiles(
+      {
+        'interop.csc': `
+          declare struct MathObj {
+            fn sqrt(x: number): number;
+          }
+          declare const Math: MathObj;
+
+          declare module "node:os" {
+            fn tmpdir(): string;
+          }
+          declare module "node:path" {
+            fn join(a: string, b: string): string;
+          }
+          declare module "node:fs/promises" {
+            fn mkdtemp(prefix: string): Promise<string>;
+            fn writeFile(path: string, data: string): Promise<void>;
+            fn readFile(path: string, encoding: string): Promise<string>;
+            fn unlink(path: string): Promise<void>;
+            fn rmdir(path: string): Promise<void>;
+          }
+
+          import { tmpdir } from "node:os";
+          import { join } from "node:path";
+          import { mkdtemp, writeFile, readFile, unlink, rmdir } from "node:fs/promises";
+
+          async fn main(): Promise<void> {
+            const dir = await mkdtemp(join(tmpdir(), "craft-interop-"));
+            const file = join(dir, "dato.txt");
+            await writeFile(file, \`sqrt=\${Math.sqrt(81)}\`);
+            const leido = await readFile(file, "utf-8");
+            await unlink(file);
+            await rmdir(dir);
+            print(leido);
+          }
+
+          main();
+        `,
+      },
+      'interop.csc'
+    );
+
+    assert.equal(res.status, 0);
+    assert.equal(res.stdout.trim(), 'sqrt=9');
+  });
 });

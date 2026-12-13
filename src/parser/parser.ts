@@ -11,6 +11,10 @@ import {
   BreakStmt,
   CatchClause,
   ContinueStmt,
+  DeclareFnStmt,
+  DeclareModuleStmt,
+  DeclareStructStmt,
+  DeclareVarStmt,
   ExportStmt,
   Expression,
   ExprStmt,
@@ -90,6 +94,18 @@ export class Parser {
         throw new CraftError('Parser', "'export' solo puede usarse en el nivel superior del archivo", t.line, t.column);
       }
       return this.exportStatement();
+    }
+    if (this.match(TokenType.DECLARE)) {
+      if (!isTopLevel) {
+        const t = this.previous();
+        throw new CraftError(
+          'Parser',
+          "'declare' solo puede usarse en el nivel superior del archivo",
+          t.line,
+          t.column
+        );
+      }
+      return this.declareStatement();
     }
     if (this.match(TokenType.STRUCT)) {
       if (!isTopLevel) {
@@ -1155,6 +1171,161 @@ private parseType(): TypeNode {
       this.current = savedPos;
       return undefined;
     }
+  }
+  
+  private declareStatement(): DeclareVarStmt | DeclareFnStmt | DeclareStructStmt | DeclareModuleStmt {
+    const declareToken = this.previous();
+
+    if (this.match(TokenType.LET, TokenType.CONST)) {
+      return this.declareVar(this.previous().type === TokenType.CONST);
+    }
+    if (this.match(TokenType.FN)) {
+      return this.declareFn();
+    }
+    if (this.match(TokenType.STRUCT)) {
+      return this.declareStruct();
+    }
+    if (this.check(TokenType.IDENTIFIER) && this.peek().lexeme === 'module') {
+      this.advance();
+      return this.declareModule(declareToken);
+    }
+
+    const unexpected = this.peek();
+    throw new CraftError(
+      'Parser',
+      "Después de 'declare' se esperaba 'let', 'const', 'fn', 'struct' o 'module'",
+      unexpected.line,
+      unexpected.column
+    );
+  }
+
+  private declareVar(isConst: boolean): DeclareVarStmt {
+    const kw = this.previous();
+    const nameToken = this.consume(TokenType.IDENTIFIER, 'Se esperaba nombre de variable declarada');
+    this.consume(TokenType.COLON, "Se esperaba ':' y el tipo en la declaración 'declare'");
+    const typeAnnotation = this.parseType();
+    this.consume(TokenType.SEMICOLON, "Se esperaba ';' al final de 'declare'");
+    return {
+      kind: 'DeclareVar',
+      isConst,
+      name: nameToken.lexeme,
+      typeAnnotation,
+      line: kw.line,
+      column: kw.column,
+    };
+  }
+
+  private declareFn(): DeclareFnStmt {
+    const fnToken = this.previous();
+    const nameToken = this.consume(TokenType.IDENTIFIER, 'Se esperaba nombre de función declarada');
+    const typeParams = this.parseTypeParams();
+
+    this.consume(TokenType.LPAREN, "Se esperaba '(' después del nombre de la función");
+    const params: Param[] = [];
+    if (!this.check(TokenType.RPAREN)) {
+      do {
+        const paramName = this.consume(TokenType.IDENTIFIER, 'Se esperaba nombre de parámetro');
+        this.consume(TokenType.COLON, "Se esperaba ':' después del parámetro");
+        const paramType = this.parseType();
+        params.push({
+          name: paramName.lexeme,
+          typeAnnotation: paramType,
+          line: paramName.line,
+          column: paramName.column,
+        });
+      } while (this.match(TokenType.COMMA));
+    }
+    this.consume(TokenType.RPAREN, "Se esperaba ')' después de los parámetros");
+    this.consume(TokenType.COLON, "Se esperaba ':' y el tipo de retorno en 'declare fn'");
+    const returnType = this.parseType();
+    this.consume(TokenType.SEMICOLON, "Se esperaba ';' al final de 'declare fn'");
+
+    return {
+      kind: 'DeclareFn',
+      name: nameToken.lexeme,
+      typeParams,
+      params,
+      returnType,
+      line: fnToken.line,
+      column: fnToken.column,
+    };
+  }
+
+  private declareStruct(): DeclareStructStmt {
+    const structToken = this.previous();
+    const nameToken = this.consume(TokenType.IDENTIFIER, "Se esperaba nombre para 'declare struct'");
+    const typeParams = this.parseTypeParams();
+    this.consume(TokenType.LBRACE, "Se esperaba '{' después del nombre");
+
+    const fields: StructField[] = [];
+    const methods: DeclareFnStmt[] = [];
+
+    while (!this.check(TokenType.RBRACE) && !this.isAtEnd()) {
+      if (this.match(TokenType.FN)) {
+        methods.push(this.declareFn());
+      } else {
+        const fieldName = this.consume(TokenType.IDENTIFIER, 'Se esperaba un campo o método (fn)');
+        this.consume(TokenType.COLON, "Se esperaba ':' después del campo");
+        const typeAnnotation = this.parseType();
+        this.consume(TokenType.SEMICOLON, "Se esperaba ';' después del tipo del campo");
+        fields.push({
+          name: fieldName.lexeme,
+          typeAnnotation,
+          line: fieldName.line,
+          column: fieldName.column,
+        });
+      }
+    }
+
+    this.consume(TokenType.RBRACE, "Se esperaba '}' al final de 'declare struct'");
+
+    return {
+      kind: 'DeclareStruct',
+      name: nameToken.lexeme,
+      typeParams,
+      fields,
+      methods,
+      line: structToken.line,
+      column: structToken.column,
+    };
+  }
+
+  private declareModule(declareToken: Token): DeclareModuleStmt {
+    const modToken = this.consume(
+      TokenType.STRING,
+      "Se esperaba el nombre del módulo entre comillas después de 'declare module'"
+    );
+    this.consume(TokenType.LBRACE, "Se esperaba '{' al inicio de 'declare module'");
+
+    const declarations: Array<DeclareVarStmt | DeclareFnStmt | DeclareStructStmt> = [];
+    while (!this.check(TokenType.RBRACE) && !this.isAtEnd()) {
+      this.match(TokenType.EXPORT); // 'export' opcional dentro de declare module
+      if (this.match(TokenType.LET, TokenType.CONST)) {
+        declarations.push(this.declareVar(this.previous().type === TokenType.CONST));
+      } else if (this.match(TokenType.FN)) {
+        declarations.push(this.declareFn());
+      } else if (this.match(TokenType.STRUCT)) {
+        declarations.push(this.declareStruct());
+      } else {
+        const unexpected = this.peek();
+        throw new CraftError(
+          'Parser',
+          "Dentro de 'declare module' solo se permiten 'let', 'const', 'fn' o 'struct'",
+          unexpected.line,
+          unexpected.column
+        );
+      }
+    }
+
+    this.consume(TokenType.RBRACE, "Se esperaba '}' al final de 'declare module'");
+
+    return {
+      kind: 'DeclareModule',
+      moduleName: String(modToken.literal ?? ''),
+      declarations,
+      line: declareToken.line,
+      column: declareToken.column,
+    };
   }
   
   // --- Utilidades del Parser ---

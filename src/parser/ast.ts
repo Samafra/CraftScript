@@ -52,6 +52,10 @@ export interface Program {
 export type Statement =
   | ImportStmt
   | ExportStmt
+  | DeclareVarStmt
+  | DeclareFnStmt
+  | DeclareStructStmt
+  | DeclareModuleStmt
   | StructDeclStmt
   | VarDeclStmt
   | FnDeclStmt
@@ -109,6 +113,35 @@ export interface ImportStmt extends Position {
 export interface ExportStmt extends Position {
   kind: 'Export';
   declaration: VarDeclStmt | FnDeclStmt | StructDeclStmt;
+}
+
+export interface DeclareVarStmt extends Position {
+  kind: 'DeclareVar';
+  isConst: boolean;
+  name: string;
+  typeAnnotation: TypeNode;
+}
+
+export interface DeclareFnStmt extends Position {
+  kind: 'DeclareFn';
+  name: string;
+  typeParams?: TypeParam[];
+  params: Param[];
+  returnType: TypeNode;
+}
+
+export interface DeclareStructStmt extends Position {
+  kind: 'DeclareStruct';
+  name: string;
+  typeParams?: TypeParam[];
+  fields: StructField[];
+  methods: DeclareFnStmt[];
+}
+
+export interface DeclareModuleStmt extends Position {
+  kind: 'DeclareModule';
+  moduleName: string;
+  declarations: Array<DeclareVarStmt | DeclareFnStmt | DeclareStructStmt>;
 }
 
 export interface StructField extends Position {

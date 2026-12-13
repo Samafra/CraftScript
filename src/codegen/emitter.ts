@@ -64,7 +64,18 @@ export class Emitter {
     };
   }
 
-  private isElidedStatement(_stmt: Statement): boolean {
+  private isElidedStatement(stmt: Statement): boolean {
+    if (
+      stmt.kind === 'DeclareVar' ||
+      stmt.kind === 'DeclareFn' ||
+      stmt.kind === 'DeclareStruct' ||
+      stmt.kind === 'DeclareModule'
+    ) {
+      return true;
+    }
+    if (stmt.kind === 'Import') {
+      return stmt.specifiers.every((s) => s.isTypeOnly);
+    }
     return false;
   }
 
@@ -91,17 +102,29 @@ export class Emitter {
 
   private emitStatement(stmt: Statement): void {
     switch (stmt.kind) {
+      case 'DeclareVar':
+      case 'DeclareFn':
+      case 'DeclareStruct':
+      case 'DeclareModule':
+        break;
+
       case 'Import': {
+        const runtimeSpecs = stmt.specifiers.filter((s) => !s.isTypeOnly);
+        if (runtimeSpecs.length === 0) break;
+
         let jsSource = stmt.source;
-        if (jsSource.endsWith('.csc')) {
-          jsSource = jsSource.slice(0, -4) + '.js';
-        } else if (!jsSource.endsWith('.js')) {
-          jsSource += '.js';
+        const isRelative = jsSource.startsWith('./') || jsSource.startsWith('../');
+        if (isRelative) {
+          if (jsSource.endsWith('.csc')) {
+            jsSource = jsSource.slice(0, -4) + '.js';
+          } else if (!jsSource.endsWith('.js')) {
+            jsSource += '.js';
+          }
         }
 
         this.write(this.indent());
         this.write('import { ', stmt);
-        stmt.specifiers.forEach((s, idx) => {
+        runtimeSpecs.forEach((s, idx) => {
           if (idx > 0) this.write(', ');
           if (s.imported === s.local) {
             this.write(s.imported, s);

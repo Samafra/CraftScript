@@ -220,6 +220,30 @@ export class SemanticAnalyzer {
           kind: d.kind === 'VarDecl' ? 'variable' : d.kind === 'StructDecl' ? 'struct' : 'function',
           type: { kind: 'primitive', name: 'string' },
         });
+      } else if (stmt.kind === 'DeclareVar') {
+        currentScope().set(stmt.name, {
+          filePath,
+          line: stmt.line,
+          column: stmt.column + (stmt.isConst ? 6 : 4),
+          kind: 'variable',
+          type: { kind: 'primitive', name: 'string' },
+        });
+      } else if (stmt.kind === 'DeclareFn') {
+        currentScope().set(stmt.name, {
+          filePath,
+          line: stmt.line,
+          column: stmt.column + 3,
+          kind: 'function',
+          type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
+        });
+      } else if (stmt.kind === 'DeclareStruct') {
+        currentScope().set(stmt.name, {
+          filePath,
+          line: stmt.line,
+          column: stmt.column + 7,
+          kind: 'struct',
+          type: { kind: 'struct', name: stmt.name, fields: new Map(), methods: new Map() },
+        });
       }
     }
 
@@ -622,6 +646,21 @@ export class SemanticAnalyzer {
       if (stmt.kind === 'Import') {
         for (const spec of stmt.specifiers) {
           if (spec.local === name) {
+            for (const mStmt of mod.ast.body) {
+              if (mStmt.kind === 'DeclareModule' && mStmt.moduleName === stmt.source) {
+                for (const d of mStmt.declarations) {
+                  if (d.name === spec.imported) {
+                    return {
+                      filePath: currentFile,
+                      line: d.line,
+                      column: d.column,
+                      kind: d.kind === 'DeclareVar' ? 'variable' : d.kind === 'DeclareStruct' ? 'struct' : 'function',
+                      type: { kind: 'primitive', name: 'string' },
+                    };
+                  }
+                }
+              }
+            }
             const depPath = resolve(dirname(currentFile), stmt.source.endsWith('.csc') ? stmt.source : `${stmt.source}.csc`);
             const depMod = this.modules.get(depPath) ?? this.findModuleByPath(depPath);
             if (!depMod) return null;

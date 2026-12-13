@@ -228,6 +228,30 @@ export class Emitter {
       case 'MatchStmt':
         this.emitMatchStmt(stmt);
         break;
+      
+      case 'Throw':
+        this.write(this.indent());
+        this.write('throw ', stmt);
+        this.emitExpression(stmt.expression);
+        this.write(';');
+        break;
+
+      case 'Try':
+        this.write(`${this.indent()}try `, stmt);
+        this.emitBlock(stmt.tryBlock);
+        if (stmt.catchClause) {
+          if (stmt.catchClause.paramName) {
+            this.write(` catch (${stmt.catchClause.paramName}) `, stmt.catchClause);
+          } else {
+            this.write(' catch ', stmt.catchClause);
+          }
+          this.emitBlock(stmt.catchClause.body);
+        }
+        if (stmt.finallyBlock) {
+          this.write(' finally ');
+          this.emitBlock(stmt.finallyBlock);
+        }
+        break;
     }
   }
 

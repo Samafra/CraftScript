@@ -28,7 +28,7 @@ export interface StructType {
 }
 
 export type CraftType =
-  | { kind: 'primitive'; name: 'number' | 'string' | 'boolean' | 'void' | 'null' }
+  | { kind: 'primitive'; name: 'number' | 'string' | 'boolean' | 'void' | 'null' | 'unknown' }
   | { kind: 'array'; elementType: CraftType }
   | { kind: 'emptyArray' }
   | PromiseType
@@ -43,6 +43,7 @@ export const BOOLEAN_TYPE: CraftType = { kind: 'primitive', name: 'boolean' };
 export const VOID_TYPE: CraftType = { kind: 'primitive', name: 'void' };
 export const NULL_TYPE: CraftType = { kind: 'primitive', name: 'null' };
 export const EMPTY_ARRAY_TYPE: CraftType = { kind: 'emptyArray' };
+export const UNKNOWN_TYPE: CraftType = { kind: 'primitive', name: 'unknown' };
 
 export function makeUnion(types: CraftType[]): CraftType {
   const unique: CraftType[] = [];
@@ -147,6 +148,10 @@ export function areTypesEqual(a: CraftType, b: CraftType): boolean {
 
 export function isAssignable(target: CraftType, source: CraftType): boolean {
   if (areTypesEqual(target, source)) return true;
+
+  if (areTypesEqual(source, VOID_TYPE)) return false;
+  
+  if (areTypesEqual(target, UNKNOWN_TYPE)) return true;
 
   if (target.kind === 'promise' && source.kind === 'promise') {
     return isAssignable(target.valueType, source.valueType);

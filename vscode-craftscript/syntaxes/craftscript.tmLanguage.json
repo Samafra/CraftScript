@@ -100,7 +100,7 @@
       "patterns": [
         {
           "name": "keyword.control.craftscript",
-          "match": "\\b(if|else|while|for|in|match|break|continue|return|import|export|from|as|await)\\b"
+          "match": "\\b(if|else|while|for|in|match|try|catch|finally|throw|break|continue|return|import|export|from|as|await)\\b"
         },
         {
           "name": "storage.type.craftscript",

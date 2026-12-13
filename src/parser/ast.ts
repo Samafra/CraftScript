@@ -64,6 +64,8 @@ export type Statement =
   | ContinueStmt
   | ReturnStmt
   | PrintStmt
+  | TryStmt
+  | ThrowStmt
   | MatchStmt
   | ExprStmt;
 
@@ -170,6 +172,24 @@ export interface ReturnStmt extends Position {
 
 export interface PrintStmt extends Position {
   kind: 'Print';
+  expression: Expression;
+}
+
+export interface CatchClause extends Position {
+  paramName?: string;
+  paramType?: TypeNode;
+  body: BlockStmt;
+}
+
+export interface TryStmt extends Position {
+  kind: 'Try';
+  tryBlock: BlockStmt;
+  catchClause?: CatchClause;
+  finallyBlock?: BlockStmt;
+}
+
+export interface ThrowStmt extends Position {
+  kind: 'Throw';
   expression: Expression;
 }
 

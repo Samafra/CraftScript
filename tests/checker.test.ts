@@ -373,4 +373,59 @@ describe('TypeChecker', () => {
       (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
     );
   });
+
+  it('soporta try/catch/finally, throw como retorno y narrowing tras throw', () => {
+    assert.doesNotThrow(() =>
+      check(`
+        fn dividir(a: number, b: number): number {
+          if (b == 0) {
+            throw "División por cero";
+          }
+          return a / b;
+        }
+
+        fn requerirTexto(s: string | null): string {
+          if (s == null) {
+            throw "Texto requerido";
+          }
+          return s.toUpperCase();
+        }
+
+        try {
+          print(dividir(10, 2));
+        } catch (err) {
+          print(\`Error: \${err}\`);
+        } finally {
+          print("limpieza");
+        }
+
+        try {
+          throw "Fallo controlado";
+        } catch (msg: string) {
+          print(msg.toUpperCase());
+        }
+
+        try {
+          print("sin parámetro en catch");
+        } catch {
+          print("capturado");
+        }
+      `)
+    );
+  });
+
+  it('bloquea usos inseguros de unknown en catch, throw void y try incompleto', () => {
+    assert.throws(
+      () => check('fn v(): void {} throw v();'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('try { throw "x"; } catch (err) { print(err.length); }'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('try { print("solo try"); }'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'Parser'
+    );
+  });
 });

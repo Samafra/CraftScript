@@ -9,6 +9,7 @@ import {
   BinaryOp,
   BlockStmt,
   BreakStmt,
+  CatchClause,
   ContinueStmt,
   ExportStmt,
   Expression,
@@ -36,6 +37,8 @@ import {
   StructLiteralExpr,
   TemplateLiteralExpr,
   TemplatePartNode,
+  ThrowStmt,
+  TryStmt,
   TypeNode,
   TypeParam,
   UnaryOp,
@@ -116,6 +119,12 @@ export class Parser {
     }
     if (this.match(TokenType.MATCH)) {
       return this.matchStatement();
+    }
+    if (this.match(TokenType.TRY)) {
+      return this.tryStatement();
+    }
+    if (this.match(TokenType.THROW)) {
+      return this.throwStatement();
     }
     if (this.match(TokenType.BREAK)) {
       return this.breakStatement();
@@ -1149,6 +1158,74 @@ private parseType(): TypeNode {
   }
   
   // --- Utilidades del Parser ---
+  private tryStatement(): TryStmt {
+    const tryToken = this.previous();
+    const tryBlock = this.blockStatement();
+
+    let catchClause: CatchClause | undefined;
+    if (this.match(TokenType.CATCH)) {
+      const catchToken = this.previous();
+      let paramName: string | undefined;
+      let paramType: TypeNode | undefined;
+
+      if (this.match(TokenType.LPAREN)) {
+        const paramToken = this.consume(
+          TokenType.IDENTIFIER,
+          "Se esperaba el nombre de la variable del 'catch'"
+        );
+        paramName = paramToken.lexeme;
+        if (this.match(TokenType.COLON)) {
+          paramType = this.parseType();
+        }
+        this.consume(TokenType.RPAREN, "Se esperaba ')' después del parámetro del 'catch'");
+      }
+
+      const body = this.blockStatement();
+      catchClause = {
+        paramName,
+        paramType,
+        body,
+        line: catchToken.line,
+        column: catchToken.column,
+      };
+    }
+
+    let finallyBlock: BlockStmt | undefined;
+    if (this.match(TokenType.FINALLY)) {
+      finallyBlock = this.blockStatement();
+    }
+
+    if (!catchClause && !finallyBlock) {
+      throw new CraftError(
+        'Parser',
+        "El bloque 'try' debe tener al menos un bloque 'catch' o 'finally'",
+        tryToken.line,
+        tryToken.column
+      );
+    }
+
+    return {
+      kind: 'Try',
+      tryBlock,
+      catchClause,
+      finallyBlock,
+      line: tryToken.line,
+      column: tryToken.column,
+    };
+  }
+
+  private throwStatement(): ThrowStmt {
+    const throwToken = this.previous();
+    const expression = this.expression();
+    this.consume(TokenType.SEMICOLON, "Se esperaba ';' después de 'throw'");
+    return {
+      kind: 'Throw',
+      expression,
+      line: throwToken.line,
+      column: throwToken.column,
+    };
+  }
+  
   private parseMatchPatterns(): MatchPattern[] {
     const patterns: MatchPattern[] = [];
     do {

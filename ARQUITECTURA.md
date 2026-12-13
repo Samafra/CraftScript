@@ -76,7 +76,7 @@ craftscript/
 - `Promise<T>`: Tipo para operaciones asíncronas devueltas por funciones async.
 
 ### 4.2 Palabras Reservadas
-`let`, `const`, `fn`, `struct`, `return`, `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `true`, `false`, `null`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`, `match`, `this`, `async`, `await`.
+`let`, `const`, `fn`, `struct`, `return`, `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `true`, `false`, `null`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`, `match`, `this`, `async`, `await`, `try`, `catch`, `finally`, `throw`.
 
 ### 4.3 Gramática Formal (EBNF simplificada)
 
@@ -100,7 +100,9 @@ Statement      := VarDecl
                 | ReturnStmt
                 | PrintStmt
                 | ExprStmt
-                | Block ;
+                | Block
+                | TryStmt
+                | ThrowStmt ;
 
 VarDecl        := ("let" | "const") IDENTIFIER (":" Type)? "=" Expression ";" ;
 FnDecl         := "async"? "fn" IDENTIFIER ("<" TypeParams ">")? "(" ParamList? ")" (":" Type)? Block ;
@@ -122,6 +124,8 @@ Block          := "{" Statement* "}" ;
 MatchStmt      := "match" "(" Expression ")" "{" (MatchPattern "=>" (Block | Statement | Expression) ","?)* "}" ";"? ;
 MatchExpr      := "match" "(" Expression ")" "{" (MatchPattern "=>" Expression ("," | (?="}")))* "}" ;
 MatchPattern   := ("_" | "-"? NUMBER | STRING | "true" | "false" | "null") ("|" ("_" | "-"? NUMBER | STRING | "true" | "false" | "null"))* ;
+TryStmt        := "try" Block ("catch" ("(" IDENTIFIER (":" Type)? ")")? Block)? ("finally" Block)? ;
+ThrowStmt      := "throw" Expression ";" ;
 
 Type           := SingleType ("|" SingleType)* ;
 SingleType     := ("number" | "string" | "boolean" | "void" | "null" | IDENTIFIER ("<" TypeArgs ">")? | FunctionType | "(" Type ")") ("[" "]")* ;
@@ -180,3 +184,8 @@ ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 - [x] v0.4: Genéricos (`<T>`) en funciones y `struct`
 - [x] v0.4: Asincronía (`async` / `await` y `Promise<T>`)
 - [x] v0.4: LSP Avanzado en VS Code (Hover, Ir a Definición y Autocompletado)
+- [x] v0.5: Manejo de errores (`try` / `catch` / `finally` y `throw`)
+- [ ] v0.5: Interoperabilidad con JS / Node (`declare` e imports externos)
+- [ ] v0.5: Interfaces (`interface`) y polimorfismo estructural
+- [ ] v0.5: Desestructuración y operador Spread (`...`)
+- [ ] v0.5: Rename Symbol (`F2`) en VS Code y formateador `craftc fmt`

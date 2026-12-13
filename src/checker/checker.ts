@@ -39,6 +39,7 @@ import {
   unifyTypes,
   VOID_TYPE,
   hasTypeVar,
+  UNKNOWN_TYPE,
 } from './types.js';
 
 export interface ExportedSymbol {
@@ -946,6 +947,59 @@ export class TypeChecker {
             stmt.expression.line,
             stmt.expression.column
           );
+        }
+        break;
+      }
+
+      case 'Throw': {
+        const exprType = this.checkExpression(stmt.expression);
+        if (areTypesEqual(exprType, VOID_TYPE)) {
+          throw new CraftError(
+            'TypeChecker',
+            "No se puede lanzar ('throw') una expresión de tipo 'void'",
+            stmt.expression.line,
+            stmt.expression.column
+          );
+        }
+        break;
+      }
+
+      case 'Try': {
+        this.checkBlock(stmt.tryBlock);
+
+        if (stmt.catchClause) {
+          const previousScope = this.currentScope;
+          this.currentScope = new Scope(previousScope);
+          try {
+            if (stmt.catchClause.paramName) {
+              let paramType: CraftType = UNKNOWN_TYPE;
+              if (stmt.catchClause.paramType) {
+                paramType = this.resolveType(stmt.catchClause.paramType);
+                if (areTypesEqual(paramType, VOID_TYPE)) {
+                  throw new CraftError(
+                    'TypeChecker',
+                    "El parámetro del 'catch' no puede ser de tipo 'void'",
+                    stmt.catchClause.line,
+                    stmt.catchClause.column
+                  );
+                }
+              }
+              this.currentScope.define(stmt.catchClause.paramName, {
+                type: paramType,
+                isConst: false,
+                isType: false,
+                line: stmt.catchClause.line,
+                column: stmt.catchClause.column,
+              });
+            }
+            this.checkStatements(stmt.catchClause.body.statements);
+          } finally {
+            this.currentScope = previousScope;
+          }
+        }
+
+        if (stmt.finallyBlock) {
+          this.checkBlock(stmt.finallyBlock);
         }
         break;
       }
@@ -2232,7 +2286,10 @@ export class TypeChecker {
           if (t.kind === 'union') return t.types.every(isInterpolable);
           return (
             t.kind === 'primitive' &&
-            (t.name === 'number' || t.name === 'string' || t.name === 'boolean')
+            (t.name === 'number' ||
+              t.name === 'string' ||
+              t.name === 'boolean' ||
+              t.name === 'unknown')
           );
         };
 
@@ -2692,6 +2749,16 @@ export class TypeChecker {
           this.exhaustiveMatches.has(stmt) &&
           stmt.arms.every((arm) => this.definitelyReturns(arm.body))
         );
+      case 'Throw':
+        return true;
+      case 'Try':
+        if (stmt.finallyBlock && this.definitelyReturns(stmt.finallyBlock)) {
+          return true;
+        }
+        if (this.definitelyReturns(stmt.tryBlock)) {
+          return !stmt.catchClause || this.definitelyReturns(stmt.catchClause.body);
+        }
+        return false;
       default:
         return false;
     }
@@ -2716,6 +2783,16 @@ export class TypeChecker {
           this.exhaustiveMatches.has(stmt) &&
           stmt.arms.every((arm) => this.definitelyTerminates(arm.body))
         );
+      case 'Throw':
+        return true;
+      case 'Try':
+        if (stmt.finallyBlock && this.definitelyTerminates(stmt.finallyBlock)) {
+          return true;
+        }
+        if (this.definitelyTerminates(stmt.tryBlock)) {
+          return !stmt.catchClause || this.definitelyTerminates(stmt.catchClause.body);
+        }
+        return false;
       default:
         return false;
     }

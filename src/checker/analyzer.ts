@@ -579,6 +579,33 @@ export class SemanticAnalyzer {
           case 'Export':
             checkStatements([stmt.declaration]);
             break;
+          case 'Throw':
+            checkExpr(stmt.expression);
+            break;
+          case 'Try':
+            pushScope();
+            checkStatements(stmt.tryBlock.statements);
+            popScope();
+            if (stmt.catchClause) {
+              pushScope();
+              if (stmt.catchClause.paramName) {
+                currentScope().set(stmt.catchClause.paramName, {
+                  filePath,
+                  line: stmt.catchClause.line,
+                  column: stmt.catchClause.column,
+                  kind: 'parameter',
+                  type: { kind: 'primitive', name: 'unknown' },
+                });
+              }
+              checkStatements(stmt.catchClause.body.statements);
+              popScope();
+            }
+            if (stmt.finallyBlock) {
+              pushScope();
+              checkStatements(stmt.finallyBlock.statements);
+              popScope();
+            }
+            break;
         }
       }
     };

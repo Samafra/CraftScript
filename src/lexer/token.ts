@@ -29,6 +29,10 @@ export enum TokenType {
   THIS = 'THIS',
   ASYNC = 'ASYNC',
   AWAIT = 'AWAIT',
+  TRY = 'TRY',
+  CATCH = 'CATCH',
+  FINALLY = 'FINALLY',
+  THROW = 'THROW',
 
   // Operadores compuestos e incremento/decremento
   PLUS_ASSIGN = 'PLUS_ASSIGN',   // +=
@@ -120,4 +124,8 @@ export const KEYWORDS = new Map<string, TokenType>([
   ['this', TokenType.THIS],
   ['async', TokenType.ASYNC],
   ['await', TokenType.AWAIT],
+  ['try', TokenType.TRY],
+  ['catch', TokenType.CATCH],
+  ['finally', TokenType.FINALLY],
+  ['throw', TokenType.THROW],
 ]);

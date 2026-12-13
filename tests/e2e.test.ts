@@ -340,4 +340,39 @@ describe('End-to-End (Compilación, Módulos, Ejecución y Source Maps)', () => 
     assert.equal(res.status, 0);
     assert.equal(res.stdout.trim(), 'Hola, CraftScript | Total: 42');
   });
+
+  it('ejecuta try/catch/finally con throw, narrowing y funciones async', () => {
+    const res = runCraftFiles(
+      {
+        'errores.csc': `
+          fn dividir(a: number, b: number): number {
+            if (b == 0) {
+              throw "División por cero";
+            }
+            return a / b;
+          }
+
+          async fn procesar(nombre: string | null): Promise<void> {
+            try {
+              if (nombre == null) {
+                throw "Nombre vacío";
+              }
+              print(\`Hola \${nombre.toUpperCase()}\`);
+              print(\`Resultado: \${dividir(10, 0)}\`);
+            } catch (err) {
+              print(\`Capturado: \${err}\`);
+            } finally {
+              print("Fin");
+            }
+          }
+
+          procesar("ada");
+        `,
+      },
+      'errores.csc'
+    );
+
+    assert.equal(res.status, 0);
+    assert.equal(res.stdout.trim(), 'Hola ADA\nCapturado: División por cero\nFin');
+  });
 });

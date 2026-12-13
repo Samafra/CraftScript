@@ -1,0 +1,6 @@
+{
+  "[craftscript]": {
+    "editor.defaultFormatter": "samafra.craftscript-lang",
+    "editor.formatOnSave": true
+  }
+}

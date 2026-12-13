@@ -2,12 +2,13 @@ import { Lexer } from '../lexer/lexer.js';
 import { Parser } from '../parser/parser.js';
 
 export function formatCraftScript(source: string): string {
-  // Verificación previa: si el código original tiene errores sintácticos, no lo alteramos
+  // 1. Verificación previa: comprobar que el código original no tenga errores de sintaxis
   try {
     const tokens = new Lexer(source).tokenize();
     new Parser(tokens).parse();
-  } catch {
-    return source;
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`Sintaxis inválida en el archivo: ${msg}`);
   }
 
   const lines = source.split('\n');
@@ -41,28 +42,26 @@ export function formatCraftScript(source: string): string {
       continue;
     }
 
-    // Calcular decremento de sangría antes de imprimir la línea (si empieza con '}' o ']')
     const startsWithClosing = /^(\}|\]|\))/.test(trimmed);
     const lineIndent = startsWithClosing ? Math.max(0, indentLevel - 1) : indentLevel;
 
-    // Formatear espaciado de la línea (operadores, estructuras, comas, dos puntos)
     const formattedText = formatLineSpacing(trimmed);
     formattedLines.push('  '.repeat(lineIndent) + formattedText);
 
-    // Calcular nuevo nivel de sangría para las siguientes líneas
     const delta = countBraceDelta(trimmed);
     indentLevel = Math.max(0, indentLevel + delta);
   }
 
   const result = formattedLines.join('\n').trimEnd() + '\n';
 
-  // Autoverificación de seguridad: el código formateado debe seguir siendo sintácticamente idéntico
+  // 2. Verificación posterior: comprobar que el resultado formateado sea sintácticamente válido
   try {
     const tokens = new Lexer(result).tokenize();
     new Parser(tokens).parse();
     return result;
-  } catch {
-    return source;
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`El formateador produjo un error de sintaxis: ${msg}`);
   }
 }
 
@@ -180,12 +179,12 @@ function formatLineSpacing(line: string): string {
     .replace(/\}\s*else\s*\{/g, '} else {')
     .replace(/\}\s*else\s+if\s*\(/g, '} else if (')
     .replace(/([a-zA-Z0-9_>\]])\s*\{/g, '$1 {')
-    // Operadores compuestos y asignación
+    // Operadores compuestos de comparación y asignación
     .replace(/\s*=>\s*/g, ' => ')
     .replace(/\s*===\s*/g, ' === ')
     .replace(/\s*!==\s*/g, ' !== ')
-    .replace(/\s*==\s*/g, ' == ')
-    .replace(/\s*!=\s*/g, ' != ')
+    .replace(/(?<!=)\s*==\s*(?!=)/g, ' == ')
+    .replace(/(?<![!])\s*!=\s*(?!=)/g, ' != ')
     .replace(/\s*<=\s*/g, ' <= ')
     .replace(/\s*>=\s*/g, ' >= ')
     .replace(/\s*&&=\s*/g, ' &&= ')
@@ -194,10 +193,12 @@ function formatLineSpacing(line: string): string {
     .replace(/\s*-=\s*/g, ' -= ')
     .replace(/\s*\*=\s*/g, ' *= ')
     .replace(/\s*\/=\s*/g, ' /= ')
-    .replace(/\s*=\s*(?![=>])/g, ' = ')
-    // Lógicos
+    // Asignación simple '=' (protegido para no tocar ==, !=, <=, >=, +=, -=, etc.)
+    .replace(/(?<![=!<>+\-*/&|])\s*=\s*(?![=>])/g, ' = ')
+    // Lógicos y unión de tipos
     .replace(/\s*&&\s*/g, ' && ')
     .replace(/\s*\|\|\s*/g, ' || ')
+    .replace(/(?<![|])\s*\|\s*(?![|])/g, ' | ')
     // Aritméticos binarios (+, -, *, /)
     .replace(/(?<=[a-zA-Z0-9_)\]])\s*([+*])\s*(?=[a-zA-Z0-9_(\[])/g, ' $1 ')
     .replace(/(?<=[a-zA-Z0-9_)\]])\s*(-)\s*(?=[a-zA-Z0-9_(\[])/g, ' $1 ')

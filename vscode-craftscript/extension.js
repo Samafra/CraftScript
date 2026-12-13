@@ -2,6 +2,7 @@ const vscode = require('vscode');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
 function findLspServerPath() {
   try {
@@ -9,7 +10,7 @@ function findLspServerPath() {
     const localLsp = path.resolve(realExtDir, '..', 'build', 'lsp.js');
     if (fs.existsSync(localLsp)) return localLsp;
   } catch {
-    // Ignorar y buscar en carpetas abiertas
+    // Ignorar
   }
 
   const folders = vscode.workspace.workspaceFolders || [];
@@ -21,7 +22,17 @@ function findLspServerPath() {
   return null;
 }
 
+function findFormatterPath() {
+  const lspPath = findLspServerPath();
+  if (!lspPath) return null;
+  const candidate = path.join(path.dirname(lspPath), 'formatter', 'formatter.js');
+  return fs.existsSync(candidate) ? candidate : null;
+}
+
 function activate(context) {
+  const output = vscode.window.createOutputChannel('CraftScript');
+  output.appendLine('[CraftScript] Extensión activada.');
+
   const lspPath = findLspServerPath();
   if (!lspPath) {
     vscode.window.showWarningMessage(
@@ -37,6 +48,8 @@ function activate(context) {
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
+
+  server.stderr.on('data', (d) => output.appendLine(`[LSP Error] ${d}`));
 
   let inputBuffer = Buffer.alloc(0);
   let nextId = 1;
@@ -158,7 +171,41 @@ function activate(context) {
     notifyOpen(doc);
   }
 
+  // Función de formateo directo e infalible
+  async function formatDocumentDirectly(doc) {
+    const formatterPath = findFormatterPath();
+    if (!formatterPath) {
+      output.appendLine('[Formatter Error] No se encontró build/formatter/formatter.js');
+      return [];
+    }
+
+    try {
+      const fileUrl = pathToFileURL(formatterPath).href;
+      const { formatCraftScript } = await import(fileUrl);
+      const originalText = doc.getText();
+      const formattedText = formatCraftScript(originalText);
+
+      if (formattedText === originalText) {
+        output.appendLine(`[Formatter] '${doc.fileName}' ya está formateado.`);
+        return [];
+      }
+
+      output.appendLine(`[Formatter] Aplicando formato a '${doc.fileName}'...`);
+      const fullRange = new vscode.Range(
+        doc.positionAt(0),
+        doc.positionAt(originalText.length)
+      );
+      return [new vscode.TextEdit(fullRange, formattedText)];
+    } catch (err) {
+      const msg = err.message || String(err);
+      output.appendLine(`[Formatter Error] ${msg}`);
+      vscode.window.showWarningMessage(`CraftScript: ${msg}`);
+      return [];
+    }
+  }
+
   context.subscriptions.push(
+    output,
     vscode.workspace.onDidOpenTextDocument(notifyOpen),
     vscode.workspace.onDidChangeTextDocument((e) => scheduleChange(e.document)),
     vscode.workspace.onDidSaveTextDocument((doc) => {
@@ -184,7 +231,7 @@ function activate(context) {
       diagnostics.delete(doc.uri);
     }),
 
-    // Proveedor de Hover (inspeccionar tipos al pasar el ratón)
+    // Proveedor de Hover
     vscode.languages.registerHoverProvider('craftscript', {
       provideHover(doc, pos) {
         return sendRequest('textDocument/hover', {
@@ -216,7 +263,7 @@ function activate(context) {
       },
     }),
 
-    // Proveedor de Autocompletado (incluyendo tras escribir '.')
+    // Proveedor de Autocompletado
     vscode.languages.registerCompletionItemProvider(
       'craftscript',
       {
@@ -238,24 +285,25 @@ function activate(context) {
       '.'
     ),
 
-    // Proveedor de Formateo (Shift + Option + F)
+    // Proveedor de Formateo oficial (Shift + Option + F y Format on Save)
     vscode.languages.registerDocumentFormattingEditProvider('craftscript', {
       provideDocumentFormattingEdits(doc) {
-        return sendRequest('textDocument/formatting', {
-          textDocument: { uri: doc.uri.toString() },
-        }).then((edits) => {
-          if (!Array.isArray(edits)) return [];
-          return edits.map((e) => {
-            const range = new vscode.Range(
-              new vscode.Position(e.range.start.line, e.range.start.character),
-              new vscode.Position(e.range.end.line, e.range.end.character)
-            );
-            return new vscode.TextEdit(range, e.newText);
-          });
-        });
+        return formatDocumentDirectly(doc);
       },
     }),
-    
+
+    // Comando manual alternativo desde Cmd + Shift + P
+    vscode.commands.registerCommand('craftscript.format', async () => {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor || editor.document.languageId !== 'craftscript') return;
+      const edits = await formatDocumentDirectly(editor.document);
+      if (edits.length > 0) {
+        const wsEdit = new vscode.WorkspaceEdit();
+        wsEdit.set(editor.document.uri, edits);
+        await vscode.workspace.applyEdit(wsEdit);
+      }
+    }),
+
     // Proveedor de Renombrado Seguro (F2)
     vscode.languages.registerRenameProvider('craftscript', {
       prepareRename(doc, pos) {
@@ -293,7 +341,7 @@ function activate(context) {
         });
       },
     }),
-    
+
     {
       dispose() {
         for (const t of timers.values()) clearTimeout(t);

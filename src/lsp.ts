@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SemanticAnalyzer } from './checker/analyzer.js';
@@ -302,6 +302,7 @@ function handleMessage(msg: LspMessage): void {
       }
       break;
     }
+
     case 'textDocument/formatting': {
       if (msg.id === undefined) break;
       const td = msg.params?.textDocument as { uri?: string } | undefined;
@@ -311,13 +312,16 @@ function handleMessage(msg: LspMessage): void {
       }
 
       const fsPath = fileURLToPath(td.uri);
-      const docText = openDocuments.get(fsPath) ?? '';
+      const liveText = typeof msg.params?.text === 'string' ? msg.params.text : undefined;
+      const docText = liveText ?? openDocuments.get(fsPath) ?? (existsSync(fsPath) ? readFileSync(fsPath, 'utf-8') : '');
       const formatted = formatCraftScript(docText);
 
-      if (formatted === docText) {
+      if (formatted === docText || docText.trim().length === 0) {
         sendMessage({ jsonrpc: '2.0', id: msg.id, result: [] });
       } else {
-        const lineCount = docText.split('\n').length;
+        const lines = docText.split('\n');
+        const lastLine = Math.max(0, lines.length - 1);
+        const lastChar = lines[lastLine].length;
         sendMessage({
           jsonrpc: '2.0',
           id: msg.id,
@@ -325,7 +329,7 @@ function handleMessage(msg: LspMessage): void {
             {
               range: {
                 start: { line: 0, character: 0 },
-                end: { line: lineCount, character: 0 },
+                end: { line: lastLine, character: lastChar },
               },
               newText: formatted,
             },
@@ -334,6 +338,7 @@ function handleMessage(msg: LspMessage): void {
       }
       break;
     }
+    
     case 'textDocument/prepareRename': {
       if (msg.id === undefined) break;
       const td = msg.params?.textDocument as { uri?: string } | undefined;

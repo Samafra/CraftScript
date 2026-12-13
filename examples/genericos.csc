@@ -1,24 +1,25 @@
 struct Caja<T> {
-    contenido: T;
+  contenido: T;
 
-    fn ver(): T {
-        return this.contenido;
-    }
+  fn ver(): T {
+    return this.contenido;
+  }
 }
 
 fn tomarPrimero<T>(lista: T[]): T | null {
-    if (lista.length == 0) {
-        return null;
-    }
-    return lista[0];
+  if (lista.length == 0) {
+    return null;
+  }
+  return lista[0];
 }
 
 const cajaNum = Caja<number> { contenido: 100 };
 print(`Caja: ${cajaNum.ver()}`);
+const x = 10;
 
 const nombres: string[] = ["Ada", "Alan", "Linus"];
 const primerNombre = tomarPrimero(nombres);
 
 if (primerNombre != null) {
-    print(`Primer nombre: ${primerNombre}`);
+  print(`Primer nombre: ${primerNombre}`);
 }

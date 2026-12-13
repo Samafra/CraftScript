@@ -1,8 +1,8 @@
 {
   "name": "craftscript-lang",
   "displayName": "CraftScript",
-  "description": "Resaltado de sintaxis y diagnósticos LSP para CraftScript (.csc)",
-  "version": "0.3.0",
+  "description": "Herramientas de lenguaje, formateo y LSP para CraftScript (.csc)",
+  "version": "0.5.0",
   "publisher": "samafra",
   "engines": {
     "vscode": "^1.80.0"
@@ -11,6 +11,15 @@
     "Programming Languages"
   ],
   "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "configurationDefaults": {
+    "[craftscript]": {
+      "editor.defaultFormatter": "samafra.craftscript-lang",
+      "editor.formatOnSave": true
+    }
+  },
   "contributes": {
     "languages": [
       {
@@ -30,6 +39,12 @@
         "language": "craftscript",
         "scopeName": "source.craftscript",
         "path": "./syntaxes/craftscript.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "craftscript.format",
+        "title": "CraftScript: Formatear Documento"
       }
     ]
   }

@@ -103,7 +103,8 @@ Statement      := VarDecl
                 | ExprStmt
                 | Block
                 | TryStmt
-                | ThrowStmt ;
+                | ThrowStmt
+                | DestructureDecl ;
 
 VarDecl        := ("let" | "const") IDENTIFIER (":" Type)? "=" Expression ";" ;
 FnDecl         := "async"? "fn" IDENTIFIER ("<" TypeParams ">")? "(" ParamList? ")" (":" Type)? Block ;
@@ -150,8 +151,11 @@ Unary          := ("!" | "-" | "++" | "--" | "await") Unary | Call ;
 Call           := Primary ("<" TypeArgs ">")? ("(" ArgList? ")" | "[" Expression "]" | "." IDENTIFIER)* ("++" | "--")? ;
 Primary        := NUMBER | STRING | TEMPLATE | "true" | "false" | "null" | "this" | IDENTIFIER | StructLiteral | ArrowFn | MatchExpr | ArrayLiteral | "(" Expression ")" ;
 ArrowFn        := "(" (IDENTIFIER (":" Type)? ("," IDENTIFIER (":" Type)?)*)? ")" (":" Type)? "=>" (Block | Expression) ;
-StructLiteral  := IDENTIFIER ("<" TypeArgs ">")? "{" (IDENTIFIER ":" Expression ("," IDENTIFIER ":" Expression)* ","?)? "}" ;
-ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
+StructLiteral   := IDENTIFIER ("<" TypeArgs ">")? "{" (("..." Expression | IDENTIFIER ":" Expression) ("," ("..." Expression | IDENTIFIER ":" Expression))* ","?)? "}" ;
+ArrayLiteral    := "[" (("..."? Expression) ("," ("..."? Expression))*)? ","? "]" ;
+DestructureDecl := ("let" | "const") ("{" DestructProp ("," DestructProp)* ","? "}" | "[" DestructElem ("," DestructElem)* ","? "]") (":" Type)? "=" Expression ";" ;
+DestructProp    := IDENTIFIER (":" IDENTIFIER)? ;
+DestructElem    := "..."? IDENTIFIER ;
 ```
 
 ### 4.4 Propiedades y Métodos Nativos
@@ -194,5 +198,5 @@ ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 - [x] v0.5: Manejo de errores (`try` / `catch` / `finally` y `throw`)
 - [x] v0.5: Interoperabilidad con JS / Node (`declare` e imports externos)
 - [x] v0.5: Interfaces (`interface`) y polimorfismo estructural
-- [ ] v0.5: Desestructuración y operador Spread (`...`)
+- [x] v0.5: Desestructuración y operador Spread (`...`)
 - [ ] v0.5: Rename Symbol (`F2`) en VS Code y formateador `craftc fmt`

@@ -162,6 +162,34 @@ export class Emitter {
         this.emitStatementBodyWithoutIndent(stmt);
         break;
 
+      case 'DestructureDecl': {
+        const kw = stmt.isConst ? 'const' : 'let';
+        this.write(`${this.indent()}${kw} `, stmt);
+        if (stmt.patternKind === 'object' && stmt.objectProps) {
+          this.write('{ ');
+          stmt.objectProps.forEach((p, idx) => {
+            if (idx > 0) this.write(', ');
+            if (p.property === p.alias) {
+              this.write(p.property, p);
+            } else {
+              this.write(`${p.property}: ${p.alias}`, p);
+            }
+          });
+          this.write(' }');
+        } else if (stmt.patternKind === 'array' && stmt.arrayElems) {
+          this.write('[');
+          stmt.arrayElems.forEach((el, idx) => {
+            if (idx > 0) this.write(', ');
+            this.write(el.isRest ? `...${el.name}` : el.name, el);
+          });
+          this.write(']');
+        }
+        this.write(' = ');
+        this.emitExpression(stmt.initializer);
+        this.write(';');
+        break;
+      }
+
       case 'Block':
         this.write(this.indent());
         this.emitBlock(stmt);
@@ -395,12 +423,31 @@ export class Emitter {
 
       case 'StructLiteral':
         this.write(`new ${expr.structName}({ `, expr);
-        expr.fields.forEach((f, idx) => {
+        expr.entries.forEach((entry, idx) => {
           if (idx > 0) this.write(', ');
-          this.write(`${f.name}: `, f);
-          this.emitExpression(f.value);
+          if (entry.kind === 'spread') {
+            this.write('...', entry);
+            this.emitExpression(entry.expression);
+          } else {
+            this.write(`${entry.name}: `, entry);
+            this.emitExpression(entry.value);
+          }
         });
         this.write(' })');
+        break;
+
+      case 'ArrayLiteral':
+        this.write('[', expr);
+        expr.elements.forEach((e, idx) => {
+          if (idx > 0) this.write(', ');
+          if (e.kind === 'Spread') {
+            this.write('...', e);
+            this.emitExpression(e.expression);
+          } else {
+            this.emitExpression(e);
+          }
+        });
+        this.write(']');
         break;
 
       case 'ArrowFn': {
@@ -422,15 +469,6 @@ export class Emitter {
         }
         break;
       }
-
-      case 'ArrayLiteral':
-        this.write('[', expr);
-        expr.elements.forEach((e, idx) => {
-          if (idx > 0) this.write(', ');
-          this.emitExpression(e);
-        });
-        this.write(']');
-        break;
 
       case 'Index':
         this.emitExpression(expr.object);

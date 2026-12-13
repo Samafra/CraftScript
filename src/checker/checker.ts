@@ -901,6 +901,89 @@ export class TypeChecker {
         break;
       }
 
+      case 'DestructureDecl': {
+        const declaredType = stmt.typeAnnotation ? this.resolveType(stmt.typeAnnotation) : undefined;
+        if (declaredType && areTypesEqual(declaredType, VOID_TYPE)) {
+          throw new CraftError(
+            'TypeChecker',
+            "No se puede desestructurar con tipo 'void'",
+            stmt.line,
+            stmt.column
+          );
+        }
+
+        const initType = this.checkExpression(stmt.initializer, declaredType);
+        if (declaredType && !isAssignable(declaredType, initType)) {
+          throw new CraftError(
+            'TypeChecker',
+            `No se puede asignar tipo '${typeToString(initType)}' a '${typeToString(declaredType)}'`,
+            stmt.line,
+            stmt.column
+          );
+        }
+
+        const targetType = declaredType ?? initType;
+
+        if (stmt.patternKind === 'object') {
+          if (targetType.kind !== 'struct' && targetType.kind !== 'interface') {
+            throw new CraftError(
+              'TypeChecker',
+              `Solo se puede desestructurar con '{ ... }' un 'struct' o 'interface', se encontró '${typeToString(targetType)}'`,
+              stmt.initializer.line,
+              stmt.initializer.column
+            );
+          }
+
+          for (const prop of stmt.objectProps ?? []) {
+            const fieldType = targetType.fields.get(prop.property);
+            if (!fieldType) {
+              throw new CraftError(
+                'TypeChecker',
+                `El tipo '${typeToString(targetType)}' no tiene el campo '${prop.property}'`,
+                prop.line,
+                prop.column
+              );
+            }
+            this.currentScope.define(prop.alias, {
+              type: fieldType,
+              isConst: stmt.isConst,
+              isType: false,
+              line: prop.line,
+              column: prop.column,
+            });
+          }
+        } else {
+          if (targetType.kind === 'emptyArray') {
+            throw new CraftError(
+              'TypeChecker',
+              "No se puede desestructurar un arreglo vacío '[]' sin tipo conocido",
+              stmt.initializer.line,
+              stmt.initializer.column
+            );
+          }
+          if (targetType.kind !== 'array') {
+            throw new CraftError(
+              'TypeChecker',
+              `Solo se puede desestructurar con '[ ... ]' un arreglo, se encontró '${typeToString(targetType)}'`,
+              stmt.initializer.line,
+              stmt.initializer.column
+            );
+          }
+
+          const elemType = targetType.elementType;
+          for (const el of stmt.arrayElems ?? []) {
+            this.currentScope.define(el.name, {
+              type: el.isRest ? targetType : elemType,
+              isConst: stmt.isConst,
+              isType: false,
+              line: el.line,
+              column: el.column,
+            });
+          }
+        }
+        break;
+      }
+
       case 'FnDecl': {
         const fnSymbol = this.currentScope.lookup(stmt.name, stmt.line, stmt.column);
         if (fnSymbol.type.kind !== 'function') break;
@@ -1868,7 +1951,7 @@ export class TypeChecker {
         }
 
         let targetStruct: StructType;
-        const preChecked = new Map<string, CraftType>();
+        const preChecked = new Map<number, CraftType>();
 
         if (baseStruct.typeParams && baseStruct.typeParams.length > 0) {
           if (expr.typeArgs && expr.typeArgs.length > 0) {
@@ -1894,35 +1977,44 @@ export class TypeChecker {
             });
             targetStruct = instantiateStruct(baseStruct, resolvedArgs);
           } else {
-            // Inferir parámetros genéricos desde los campos proporcionados
             const inferred = new Map<TypeVarType, CraftType>();
-            const seenInit = new Set<string>();
-            for (const fieldInit of expr.fields) {
-              if (seenInit.has(fieldInit.name)) {
-                throw new CraftError(
-                  'TypeChecker',
-                  `Campo duplicado '${fieldInit.name}' al instanciar '${expr.structName}'`,
-                  fieldInit.line,
-                  fieldInit.column
+
+            expr.entries.forEach((entry, idx) => {
+              if (entry.kind === 'spread') {
+                const spreadType = this.checkExpression(entry.expression);
+                preChecked.set(idx, spreadType);
+                if (
+                  spreadType.kind === 'struct' &&
+                  spreadType.genericBase === baseStruct &&
+                  spreadType.typeArgs
+                ) {
+                  baseStruct.typeParams!.forEach((tp, i) => {
+                    unifyTypes(tp, spreadType.typeArgs![i], inferred);
+                  });
+                } else if (spreadType.kind === 'struct' || spreadType.kind === 'interface') {
+                  for (const [k, sField] of spreadType.fields) {
+                    const pat = baseStruct.fields.get(k);
+                    if (pat) unifyTypes(pat, sField, inferred);
+                  }
+                }
+              } else {
+                const pattern = baseStruct.fields.get(entry.name);
+                if (!pattern) {
+                  throw new CraftError(
+                    'TypeChecker',
+                    `El struct '${expr.structName}' no tiene el campo '${entry.name}'`,
+                    entry.line,
+                    entry.column
+                  );
+                }
+                const actual = this.checkExpression(
+                  entry.value,
+                  hasTypeVar(pattern) ? undefined : pattern
                 );
+                preChecked.set(idx, actual);
+                unifyTypes(pattern, actual, inferred);
               }
-              seenInit.add(fieldInit.name);
-              const pattern = baseStruct.fields.get(fieldInit.name);
-              if (!pattern) {
-                throw new CraftError(
-                  'TypeChecker',
-                  `El struct '${expr.structName}' no tiene el campo '${fieldInit.name}'`,
-                  fieldInit.line,
-                  fieldInit.column
-                );
-              }
-              const actual = this.checkExpression(
-                fieldInit.value,
-                hasTypeVar(pattern) ? undefined : pattern
-              );
-              preChecked.set(fieldInit.name, actual);
-              unifyTypes(pattern, actual, inferred);
-            }
+            });
 
             const resolvedArgs = baseStruct.typeParams.map((tp) => {
               const t = inferred.get(tp);
@@ -1951,41 +2043,70 @@ export class TypeChecker {
         }
 
         const providedFields = new Set<string>();
+        const explicitFields = new Set<string>();
 
-        for (const fieldInit of expr.fields) {
-          if (providedFields.has(fieldInit.name)) {
-            throw new CraftError(
-              'TypeChecker',
-              `Campo duplicado '${fieldInit.name}' al instanciar '${expr.structName}'`,
-              fieldInit.line,
-              fieldInit.column
-            );
+        expr.entries.forEach((entry, idx) => {
+          if (entry.kind === 'spread') {
+            const spreadType = preChecked.get(idx) ?? this.checkExpression(entry.expression);
+            if (spreadType.kind !== 'struct' && spreadType.kind !== 'interface') {
+              throw new CraftError(
+                'TypeChecker',
+                `El operador '...' dentro de '${expr.structName}' requiere un 'struct' o 'interface', se encontró '${typeToString(spreadType)}'`,
+                entry.line,
+                entry.column
+              );
+            }
+
+            for (const [k, sField] of spreadType.fields) {
+              const expected = targetStruct.fields.get(k);
+              if (expected) {
+                if (!isAssignable(expected, sField)) {
+                  throw new CraftError(
+                    'TypeChecker',
+                    `Campo '${k}' propagado incompatible: se esperaba '${typeToString(expected)}', se encontró '${typeToString(sField)}'`,
+                    entry.line,
+                    entry.column
+                  );
+                }
+                providedFields.add(k);
+              }
+            }
+          } else {
+            if (explicitFields.has(entry.name)) {
+              throw new CraftError(
+                'TypeChecker',
+                `Campo duplicado '${entry.name}' al instanciar '${expr.structName}'`,
+                entry.line,
+                entry.column
+              );
+            }
+
+            const fieldExpected = targetStruct.fields.get(entry.name);
+            if (!fieldExpected) {
+              throw new CraftError(
+                'TypeChecker',
+                `El struct '${expr.structName}' no tiene el campo '${entry.name}'`,
+                entry.line,
+                entry.column
+              );
+            }
+
+            const actualType =
+              preChecked.get(idx) ?? this.checkExpression(entry.value, fieldExpected);
+
+            if (!isAssignable(fieldExpected, actualType)) {
+              throw new CraftError(
+                'TypeChecker',
+                `Campo '${entry.name}' incompatible: se esperaba '${typeToString(fieldExpected)}', se recibió '${typeToString(actualType)}'`,
+                entry.value.line,
+                entry.value.column
+              );
+            }
+
+            explicitFields.add(entry.name);
+            providedFields.add(entry.name);
           }
-
-          const fieldExpected = targetStruct.fields.get(fieldInit.name);
-          if (!fieldExpected) {
-            throw new CraftError(
-              'TypeChecker',
-              `El struct '${expr.structName}' no tiene el campo '${fieldInit.name}'`,
-              fieldInit.line,
-              fieldInit.column
-            );
-          }
-
-          const actualType =
-            preChecked.get(fieldInit.name) ?? this.checkExpression(fieldInit.value, fieldExpected);
-
-          if (!isAssignable(fieldExpected, actualType)) {
-            throw new CraftError(
-              'TypeChecker',
-              `Campo '${fieldInit.name}' incompatible: se esperaba '${typeToString(fieldExpected)}', se recibió '${typeToString(actualType)}'`,
-              fieldInit.value.line,
-              fieldInit.value.column
-            );
-          }
-
-          providedFields.add(fieldInit.name);
-        }
+        });
 
         for (const requiredField of targetStruct.fields.keys()) {
           if (!providedFields.has(requiredField)) {
@@ -2007,40 +2128,68 @@ export class TypeChecker {
         }
 
         const expectedElemType = this.getExpectedArrayElementType(expectedType);
-        if (expectedElemType) {
-          for (const elem of expr.elements) {
-            const elemType = this.checkExpression(elem, expectedElemType);
-            if (!isAssignable(expectedElemType, elemType)) {
+        const itemTypes: Array<{ type: CraftType; line: number; column: number }> = [];
+
+        for (const elem of expr.elements) {
+          if (elem.kind === 'Spread') {
+            const spreadExpected = expectedElemType
+              ? ({ kind: 'array', elementType: expectedElemType } as CraftType)
+              : undefined;
+            const spreadType = this.checkExpression(elem.expression, spreadExpected);
+
+            if (spreadType.kind === 'emptyArray') {
+              continue;
+            }
+            if (spreadType.kind !== 'array') {
               throw new CraftError(
                 'TypeChecker',
-                `Elemento incompatible en el arreglo: se esperaba '${typeToString(expectedElemType)}', se encontró '${typeToString(elemType)}'`,
+                `El operador '...' en arreglos requiere un arreglo, se encontró '${typeToString(spreadType)}'`,
                 elem.line,
                 elem.column
+              );
+            }
+            itemTypes.push({ type: spreadType.elementType, line: elem.line, column: elem.column });
+          } else {
+            const elemType = this.checkExpression(elem, expectedElemType);
+            if (areTypesEqual(elemType, VOID_TYPE)) {
+              throw new CraftError(
+                'TypeChecker',
+                "Un arreglo no puede contener elementos de tipo 'void'",
+                elem.line,
+                elem.column
+              );
+            }
+            itemTypes.push({ type: elemType, line: elem.line, column: elem.column });
+          }
+        }
+
+        if (expectedElemType) {
+          for (const item of itemTypes) {
+            if (!isAssignable(expectedElemType, item.type)) {
+              throw new CraftError(
+                'TypeChecker',
+                `Elemento incompatible en el arreglo: se esperaba '${typeToString(expectedElemType)}', se encontró '${typeToString(item.type)}'`,
+                item.line,
+                item.column
               );
             }
           }
           return { kind: 'array', elementType: expectedElemType };
         }
 
-        const firstType = this.checkExpression(expr.elements[0]);
-        if (areTypesEqual(firstType, VOID_TYPE)) {
-          throw new CraftError(
-            'TypeChecker',
-            "Un arreglo no puede contener elementos de tipo 'void'",
-            expr.elements[0].line,
-            expr.elements[0].column
-          );
+        if (itemTypes.length === 0) {
+          return EMPTY_ARRAY_TYPE;
         }
 
-        for (let i = 1; i < expr.elements.length; i++) {
-          const elem = expr.elements[i];
-          const elemType = this.checkExpression(elem);
-          if (!isAssignable(firstType, elemType)) {
+        const firstType = itemTypes[0].type;
+        for (let i = 1; i < itemTypes.length; i++) {
+          const item = itemTypes[i];
+          if (!isAssignable(firstType, item.type)) {
             throw new CraftError(
               'TypeChecker',
-              `Todos los elementos del arreglo deben ser de tipo '${typeToString(firstType)}', se encontró '${typeToString(elemType)}'`,
-              elem.line,
-              elem.column
+              `Todos los elementos del arreglo deben ser de tipo '${typeToString(firstType)}', se encontró '${typeToString(item.type)}'`,
+              item.line,
+              item.column
             );
           }
         }

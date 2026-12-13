@@ -59,6 +59,7 @@ export type Statement =
   | InterfaceDeclStmt
   | StructDeclStmt
   | VarDeclStmt
+  | DestructureDeclStmt
   | FnDeclStmt
   | BlockStmt
   | IfStmt
@@ -170,6 +171,26 @@ export interface VarDeclStmt extends Position {
   kind: 'VarDecl';
   isConst: boolean;
   name: string;
+  typeAnnotation?: TypeNode;
+  initializer: Expression;
+}
+
+export interface ObjectDestructureProp extends Position {
+  property: string;
+  alias: string;
+}
+
+export interface ArrayDestructureElem extends Position {
+  name: string;
+  isRest: boolean;
+}
+
+export interface DestructureDeclStmt extends Position {
+  kind: 'DestructureDecl';
+  isConst: boolean;
+  patternKind: 'object' | 'array';
+  objectProps?: ObjectDestructureProp[];
+  arrayElems?: ArrayDestructureElem[];
   typeAnnotation?: TypeNode;
   initializer: Expression;
 }
@@ -337,16 +358,25 @@ export interface TemplateLiteralExpr extends Position {
   parts: TemplatePartNode[];
 }
 
-export interface StructFieldInit extends Position {
-  name: string;
-  value: Expression;
-}
+export type StructLiteralEntry =
+  | (Position & { kind: 'field'; name: string; value: Expression })
+  | (Position & { kind: 'spread'; expression: Expression });
 
 export interface StructLiteralExpr extends Position {
   kind: 'StructLiteral';
   structName: string;
   typeArgs?: TypeNode[];
-  fields: StructFieldInit[];
+  entries: StructLiteralEntry[];
+}
+
+export interface SpreadElement extends Position {
+  kind: 'Spread';
+  expression: Expression;
+}
+
+export interface ArrayLiteralExpr extends Position {
+  kind: 'ArrayLiteral';
+  elements: Array<Expression | SpreadElement>;
 }
 
 export type BinaryOp =
@@ -395,11 +425,6 @@ export interface MemberExpr extends Position {
   kind: 'Member';
   object: Expression;
   property: string;
-}
-
-export interface ArrayLiteralExpr extends Position {
-  kind: 'ArrayLiteral';
-  elements: Expression[];
 }
 
 export interface GroupingExpr extends Position {

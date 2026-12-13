@@ -2,6 +2,7 @@ import { Token, TokenType } from '../lexer/token.js';
 import { CraftError } from '../utils/errors.js';
 import { Lexer } from '../lexer/lexer.js';
 import {
+  ArrayDestructureElem,
   ArrowFnExpr,
   ArrowParam,
   AssignOp,
@@ -15,6 +16,7 @@ import {
   DeclareModuleStmt,
   DeclareStructStmt,
   DeclareVarStmt,
+  DestructureDeclStmt,
   ExportStmt,
   Expression,
   ExprStmt,
@@ -31,14 +33,16 @@ import {
   MatchPattern,
   MatchStmt,
   MatchStmtArm,
+  ObjectDestructureProp,
   Param,
   PrintStmt,
   Program,
   ReturnStmt,
+  SpreadElement,
   Statement,
   StructDeclStmt,
   StructField,
-  StructFieldInit,
+  StructLiteralEntry,
   StructLiteralExpr,
   TemplateLiteralExpr,
   TemplatePartNode,
@@ -128,7 +132,15 @@ export class Parser {
       return this.interfaceDeclaration();
     }
     if (this.match(TokenType.LET, TokenType.CONST)) {
-      return this.varDeclaration(this.previous().type === TokenType.CONST);
+      const kw = this.previous();
+      const isConst = kw.type === TokenType.CONST;
+      if (this.check(TokenType.LBRACE)) {
+        return this.objectDestructuring(isConst, kw);
+      }
+      if (this.check(TokenType.LBRACKET)) {
+        return this.arrayDestructuring(isConst, kw);
+      }
+      return this.varDeclaration(isConst);
     }
     if (this.match(TokenType.ASYNC)) {
       this.consume(TokenType.FN, "Se esperaba 'fn' después de 'async'");
@@ -344,6 +356,112 @@ export class Parser {
       kind: 'VarDecl',
       isConst,
       name: nameToken.lexeme,
+      typeAnnotation,
+      initializer,
+      line: keywordToken.line,
+      column: keywordToken.column,
+    };
+  }
+
+  private objectDestructuring(isConst: boolean, keywordToken: Token): DestructureDeclStmt {
+    this.consume(TokenType.LBRACE, "Se esperaba '{'");
+    const objectProps: ObjectDestructureProp[] = [];
+
+    if (!this.check(TokenType.RBRACE)) {
+      do {
+        if (this.check(TokenType.RBRACE)) break;
+        const propToken = this.consume(TokenType.IDENTIFIER, 'Se esperaba nombre de propiedad');
+        let alias = propToken.lexeme;
+        if (this.match(TokenType.COLON)) {
+          const aliasToken = this.consume(TokenType.IDENTIFIER, "Se esperaba un alias después de ':'");
+          alias = aliasToken.lexeme;
+        }
+        objectProps.push({
+          property: propToken.lexeme,
+          alias,
+          line: propToken.line,
+          column: propToken.column,
+        });
+      } while (this.match(TokenType.COMMA));
+    }
+
+    if (objectProps.length === 0) {
+      throw new CraftError('Parser', 'La desestructuración de objeto no puede estar vacía', keywordToken.line, keywordToken.column);
+    }
+
+    this.consume(TokenType.RBRACE, "Se esperaba '}' en la desestructuración");
+
+    let typeAnnotation: TypeNode | undefined;
+    if (this.match(TokenType.COLON)) {
+      typeAnnotation = this.parseType();
+    }
+
+    this.consume(TokenType.ASSIGN, "Se esperaba '=' en la desestructuración");
+    const initializer = this.expression();
+    this.consume(TokenType.SEMICOLON, "Se esperaba ';' después de la desestructuración");
+
+    return {
+      kind: 'DestructureDecl',
+      isConst,
+      patternKind: 'object',
+      objectProps,
+      typeAnnotation,
+      initializer,
+      line: keywordToken.line,
+      column: keywordToken.column,
+    };
+  }
+
+  private arrayDestructuring(isConst: boolean, keywordToken: Token): DestructureDeclStmt {
+    this.consume(TokenType.LBRACKET, "Se esperaba '['");
+    const arrayElems: ArrayDestructureElem[] = [];
+    let sawRest = false;
+
+    if (!this.check(TokenType.RBRACKET)) {
+      do {
+        if (this.check(TokenType.RBRACKET)) break;
+        if (sawRest) {
+          const t = this.peek();
+          throw new CraftError(
+            'Parser',
+            "El elemento '...rest' debe ser el último en la desestructuración de arreglo",
+            t.line,
+            t.column
+          );
+        }
+        const isRest = this.match(TokenType.SPREAD);
+        if (isRest) sawRest = true;
+
+        const nameToken = this.consume(TokenType.IDENTIFIER, 'Se esperaba nombre de variable');
+        arrayElems.push({
+          name: nameToken.lexeme,
+          isRest,
+          line: nameToken.line,
+          column: nameToken.column,
+        });
+      } while (this.match(TokenType.COMMA));
+    }
+
+    if (arrayElems.length === 0) {
+      throw new CraftError('Parser', 'La desestructuración de arreglo no puede estar vacía', keywordToken.line, keywordToken.column);
+    }
+
+    this.consume(TokenType.RBRACKET, "Se esperaba ']' en la desestructuración");
+
+    let typeAnnotation: TypeNode | undefined;
+    if (this.match(TokenType.COLON)) {
+      typeAnnotation = this.parseType();
+    }
+
+    this.consume(TokenType.ASSIGN, "Se esperaba '=' en la desestructuración");
+    const initializer = this.expression();
+    this.consume(TokenType.SEMICOLON, "Se esperaba ';' después de la desestructuración");
+
+    return {
+      kind: 'DestructureDecl',
+      isConst,
+      patternKind: 'array',
+      arrayElems,
       typeAnnotation,
       initializer,
       line: keywordToken.line,
@@ -1086,10 +1204,22 @@ private parseType(): TypeNode {
 
     if (this.match(TokenType.LBRACKET)) {
       const bracket = this.previous();
-      const elements: Expression[] = [];
+      const elements: Array<Expression | SpreadElement> = [];
       if (!this.check(TokenType.RBRACKET)) {
         do {
-          elements.push(this.expression());
+          if (this.check(TokenType.RBRACKET)) break;
+          if (this.match(TokenType.SPREAD)) {
+            const spreadTok = this.previous();
+            const expr = this.expression();
+            elements.push({
+              kind: 'Spread',
+              expression: expr,
+              line: spreadTok.line,
+              column: spreadTok.column,
+            });
+          } else {
+            elements.push(this.expression());
+          }
         } while (this.match(TokenType.COMMA));
       }
       this.consume(TokenType.RBRACKET, "Se esperaba ']' al final del arreglo");
@@ -1130,19 +1260,31 @@ private parseType(): TypeNode {
   }
 
   private structLiteral(nameToken: Token, typeArgs?: TypeNode[]): StructLiteralExpr {
-    const fields: StructFieldInit[] = [];
+    const entries: StructLiteralEntry[] = [];
     if (!this.check(TokenType.RBRACE)) {
       do {
         if (this.check(TokenType.RBRACE)) break;
-        const fieldName = this.consume(TokenType.IDENTIFIER, 'Se esperaba el nombre del campo');
-        this.consume(TokenType.COLON, "Se esperaba ':' después del nombre del campo");
-        const value = this.expression();
-        fields.push({
-          name: fieldName.lexeme,
-          value,
-          line: fieldName.line,
-          column: fieldName.column,
-        });
+        if (this.match(TokenType.SPREAD)) {
+          const spreadTok = this.previous();
+          const expr = this.expression();
+          entries.push({
+            kind: 'spread',
+            expression: expr,
+            line: spreadTok.line,
+            column: spreadTok.column,
+          });
+        } else {
+          const fieldName = this.consume(TokenType.IDENTIFIER, 'Se esperaba el nombre del campo');
+          this.consume(TokenType.COLON, "Se esperaba ':' después del nombre del campo");
+          const value = this.expression();
+          entries.push({
+            kind: 'field',
+            name: fieldName.lexeme,
+            value,
+            line: fieldName.line,
+            column: fieldName.column,
+          });
+        }
       } while (this.match(TokenType.COMMA));
     }
 
@@ -1152,7 +1294,7 @@ private parseType(): TypeNode {
       kind: 'StructLiteral',
       structName: nameToken.lexeme,
       typeArgs,
-      fields,
+      entries,
       line: nameToken.line,
       column: nameToken.column,
     };

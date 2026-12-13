@@ -325,7 +325,7 @@ export class SemanticAnalyzer {
             defLine: structDef?.line ?? expr.line,
             defColumn: structDef?.column ?? expr.column,
           });
-          expr.fields.forEach((f) => checkExpr(f.value));
+          expr.entries.forEach((e) => checkExpr(e.kind === 'spread' ? e.expression : e.value));
           break;
         }
         case 'Call':
@@ -383,7 +383,7 @@ export class SemanticAnalyzer {
           expr.arms.forEach((a) => checkExpr(a.value));
           break;
         case 'ArrayLiteral':
-          expr.elements.forEach(checkExpr);
+          expr.elements.forEach((e) => checkExpr(e.kind === 'Spread' ? e.expression : e));
           break;
         case 'TemplateLiteral':
           expr.parts.forEach((p) => {
@@ -418,6 +418,62 @@ export class SemanticAnalyzer {
               defColumn: varCol,
             });
             checkExpr(stmt.initializer);
+            break;
+          }
+          case 'DestructureDecl': {
+            checkExpr(stmt.initializer);
+            const initType = nodeTypes.get(stmt.initializer);
+            if (stmt.patternKind === 'object' && stmt.objectProps) {
+              for (const prop of stmt.objectProps) {
+                let propType: CraftType = { kind: 'primitive', name: 'string' };
+                if (initType && (initType.kind === 'struct' || initType.kind === 'interface')) {
+                  propType = initType.fields.get(prop.property) ?? propType;
+                }
+                currentScope().set(prop.alias, {
+                  filePath,
+                  line: prop.line,
+                  column: prop.column,
+                  kind: 'variable',
+                  type: propType,
+                });
+                symbols.push({
+                  name: prop.alias,
+                  kind: 'variable',
+                  type: propType,
+                  line: prop.line,
+                  column: prop.column,
+                  length: prop.alias.length,
+                  defFilePath: filePath,
+                  defLine: prop.line,
+                  defColumn: prop.column,
+                });
+              }
+            } else if (stmt.patternKind === 'array' && stmt.arrayElems) {
+              for (const el of stmt.arrayElems) {
+                let elType: CraftType = { kind: 'primitive', name: 'string' };
+                if (initType && initType.kind === 'array') {
+                  elType = el.isRest ? initType : initType.elementType;
+                }
+                currentScope().set(el.name, {
+                  filePath,
+                  line: el.line,
+                  column: el.column,
+                  kind: 'variable',
+                  type: elType,
+                });
+                symbols.push({
+                  name: el.name,
+                  kind: 'variable',
+                  type: elType,
+                  line: el.line,
+                  column: el.column,
+                  length: el.name.length,
+                  defFilePath: filePath,
+                  defLine: el.line,
+                  defColumn: el.column,
+                });
+              }
+            }
             break;
           }
           case 'FnDecl': {

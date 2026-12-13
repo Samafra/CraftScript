@@ -512,4 +512,41 @@ describe('TypeChecker', () => {
       (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
     );
   });
+
+  it('soporta desestructuración de struct/array y operador spread (...)', () => {
+    assert.doesNotThrow(() =>
+      check(`
+        struct Usuario { nombre: string; edad: number; }
+        const u1 = Usuario { nombre: "Ada", edad: 28 };
+        const u2 = Usuario { ...u1, edad: 29 };
+
+        const { nombre, edad: anios } = u2;
+        const msg: string = \`\${nombre} (\${anios})\`;
+
+        const base: number[] = [10, 20, 30];
+        const [primero, ...resto] = base;
+        const nuevo: number[] = [0, ...resto, 40];
+        const suma: number = primero + nuevo[0];
+      `)
+    );
+  });
+
+  it('bloquea desestructuraciones y spreads inválidos', () => {
+    assert.throws(
+      () => check('struct S { x: number; } const { noExiste } = S { x: 1 };'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('const [a, ...b, c] = [1, 2, 3];'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'Parser'
+    );
+    assert.throws(
+      () => check('const mal = [1, ...42];'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('struct S { x: number; } const { x } = S { x: 1 }; x = 2;'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+  });
 });

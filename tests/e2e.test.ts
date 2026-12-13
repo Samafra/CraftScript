@@ -464,4 +464,31 @@ describe('End-to-End (Compilación, Módulos, Ejecución y Source Maps)', () => 
     assert.equal(res.status, 0);
     assert.equal(res.stdout.trim(), 'Persona:Ada\nArticulo:Libro(25)');
   });
+
+  it('ejecuta desestructuración de structs/arreglos y operador spread (...)', () => {
+    const res = runCraftFiles(
+      {
+        'spread.csc': `
+          struct Perfil {
+            nombre: string;
+            edad: number;
+          }
+
+          const p1 = Perfil { nombre: "Ada", edad: 28 };
+          const p2 = Perfil { ...p1, edad: 29 };
+          const { nombre: n, edad } = p2;
+
+          const nums: number[] = [10, 20, 30];
+          const [primero, ...resto] = nums;
+          const combinados: number[] = [0, ...resto, 99];
+
+          print(\`\${n}:\${edad}|\${primero}|\${combinados.join(",")}\`);
+        `,
+      },
+      'spread.csc'
+    );
+
+    assert.equal(res.status, 0);
+    assert.equal(res.stdout.trim(), 'Ada:29|10|0,20,30,99');
+  });
 });

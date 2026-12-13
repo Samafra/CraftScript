@@ -35,6 +35,7 @@ export enum TokenType {
   THROW = 'THROW',
   DECLARE = 'DECLARE',
   INTERFACE = 'INTERFACE',
+  SPREAD = 'SPREAD',     // ...
 
   // Operadores compuestos e incremento/decremento
   PLUS_ASSIGN = 'PLUS_ASSIGN',   // +=

@@ -13,6 +13,8 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { CompiledModule, compileProject } from './compiler.js';
 import { CraftError } from './utils/errors.js';
 import { formatCraftScript } from './formatter/formatter.js';
+import { Lexer } from './lexer/lexer.js';
+import { Parser } from './parser/parser.js';
 
 const VERSION = '0.2.0-dev';
 
@@ -29,6 +31,7 @@ Uso:
 Opciones:
   -o, --out <ruta>   Ruta o carpeta de salida para 'build' (por defecto: dist/)
   --no-map           No generar archivos .js.map en 'build'
+  --check            Comprueba formato sin escribir (solo 'fmt'; 0 correcto, 1 cambios/error)
   --ast              Muestra el AST del archivo de entrada en consola
   -h, --help         Muestra esta ayuda
   -v, --version      Muestra la versión
@@ -86,10 +89,13 @@ function main(): void {
   let outOption: string | undefined;
   let showAst = false;
   let includeMap = true;
+  let checkFormat = false;
 
   for (let i = 1; i < args.length; i++) {
     const arg = args[i];
-    if (arg === '--ast') {
+    if (arg === '--check' && command === 'fmt') {
+      checkFormat = true;
+    } else if (arg === '--ast') {
       showAst = true;
     } else if (arg === '--no-map') {
       includeMap = false;
@@ -118,21 +124,18 @@ function main(): void {
   }
 
   try {
-    const project = compileProject(filePath);
-    const entryModule = project.modules.get(project.entryPath)!;
-
-    if (showAst) {
-      console.log('=== AST (archivo de entrada) ===');
-      console.log(JSON.stringify(entryModule.ast, null, 2));
-      console.log('');
-    }
-
     if (command === 'fmt') {
       const fullPath = resolve(filePath);
       const original = readFileSync(fullPath, 'utf-8');
       const formatted = formatCraftScript(original);
+      // fmt no depende de tipos ni de módulos externos, ni siquiera con --ast.
+      if (showAst) {
+        console.log('=== AST (archivo de entrada) ===');
+        console.log(JSON.stringify(new Parser(new Lexer(original).tokenize()).parse(), null, 2));
+        console.log('');
+      }
 
-      if (args.includes('--check')) {
+      if (checkFormat) {
         if (original !== formatted) {
           console.error(`✗ '${filePath}' necesita formateo.`);
           process.exit(1);
@@ -148,6 +151,15 @@ function main(): void {
         console.log(`✓ '${filePath}' ya estaba formateado.`);
       }
       return;
+    }
+
+    const project = compileProject(filePath);
+    const entryModule = project.modules.get(project.entryPath)!;
+
+    if (showAst) {
+      console.log('=== AST (archivo de entrada) ===');
+      console.log(JSON.stringify(entryModule.ast, null, 2));
+      console.log('');
     }
 
     if (command === 'check') {

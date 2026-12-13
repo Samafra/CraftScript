@@ -202,3 +202,12 @@ DestructElem    := "..."? IDENTIFIER ;
 - [x] v0.5: Interfaces (`interface`) y polimorfismo estructural
 - [x] v0.5: Desestructuración y operador Spread (`...`)
 - [x] v0.5: Rename Symbol (`F2`) en VS Code y formateador `craftc fmt`
+
+
+## 6. Estabilización posterior a v0.5 — Auditoría A
+
+- `craftc fmt archivo.csc`: solo requiere sintaxis válida del archivo, sin resolver módulos ni comprobar tipos. Aplica dos espacios de sangría en bloques y normaliza el espaciado sin reescribir los tokens.
+- `craftc fmt archivo.csc --check`: nunca escribe el archivo; código de salida 0 si ya cumple el formato, 1 si necesita cambios o existe un error.
+- Las cadenas, plantillas (incluidas las interpolaciones) y comentarios se conservan literalmente. El lexer proporciona rangos de texto original; el formateador verifica nuevamente la sintaxis y la identidad de todos los tokens y comentarios antes de devolver una edición.
+- CLI, LSP y el formateador de VS Code comparten el mismo motor. El LSP devuelve una lista vacía de ediciones ante un documento sintácticamente inválido.
+- El formateo es conservador: no reorganiza sentencias ni reformatea internamente plantillas o comentarios.

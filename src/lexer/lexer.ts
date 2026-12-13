@@ -1,7 +1,15 @@
 import { CraftError } from '../utils/errors.js';
 import { KEYWORDS, TemplateTokenPart, Token, TokenType } from './token.js';
 
+// Rangos UTF-16 de texto original; los comentarios son trivia, no tokens del parser.
+export interface SourceSpan {
+  type: TokenType | 'comment';
+  start: number;
+  end: number;
+}
+
 export class Lexer {
+  public readonly sourceSpans: SourceSpan[] = [];
   private pos = 0;
   private line: number;
   private column: number;
@@ -10,7 +18,8 @@ export class Lexer {
   constructor(
     private readonly source: string,
     startLine = 1,
-    startColumn = 1
+    startColumn = 1,
+    private readonly captureSpans = false
   ) {
     this.line = startLine;
     this.column = startColumn;
@@ -21,6 +30,7 @@ export class Lexer {
       this.skipWhitespaceAndComments();
       if (this.isAtEnd()) break;
 
+      const start = this.pos;
       const startLine = this.line;
       const startColumn = this.column;
       const char = this.advance();
@@ -150,6 +160,9 @@ export class Lexer {
           }
           break;
       }
+      if (this.captureSpans) {
+        this.sourceSpans.push({ type: this.tokens[this.tokens.length - 1].type, start, end: this.pos });
+      }
     }
 
     this.tokens.push({
@@ -169,10 +182,15 @@ export class Lexer {
       if (char === ' ' || char === '\r' || char === '\t' || char === '\n') {
         this.advance();
       } else if (char === '/' && this.peek(1) === '/') {
+        const start = this.pos;
         while (!this.isAtEnd() && this.peek() !== '\n') {
           this.advance();
         }
+        // CRLF pertenece al espacio entre tokens, no al comentario.
+        const end = this.peek() === '\n' && this.source[this.pos - 1] === '\r' ? this.pos - 1 : this.pos;
+        if (this.captureSpans) this.sourceSpans.push({ type: 'comment', start, end });
       } else if (char === '/' && this.peek(1) === '*') {
+        const start = this.pos;
         const startLine = this.line;
         const startCol = this.column;
         this.advance();
@@ -185,6 +203,7 @@ export class Lexer {
         }
         this.advance();
         this.advance();
+        if (this.captureSpans) this.sourceSpans.push({ type: 'comment', start, end: this.pos });
       } else {
         break;
       }

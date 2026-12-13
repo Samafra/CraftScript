@@ -141,6 +141,24 @@ describe('LSP Server Avanzado', () => {
       });
       const fmtRes = await waitFor((m) => m.id === 5);
       assert.ok(Array.isArray(fmtRes.result));
+      // El texto del editor puede no haberse guardado ni superar el checker.
+      const dirtyText = 'let value:number="a+b"; // x+y';
+      send({
+        jsonrpc: '2.0', id: 8, method: 'textDocument/formatting',
+        params: { textDocument: { uri: docUri }, text: dirtyText },
+      });
+      const dirtyRes = await waitFor((m) => m.id === 8);
+      const edits = dirtyRes.result as Array<{ newText: string }>;
+      assert.equal(edits.length, 1);
+      assert.equal(edits[0].newText, 'let value: number = "a+b"; // x+y\n');
+
+      for (const [id, text] of [[9, 'let = ;'], [10, edits[0].newText]] as const) {
+        send({
+          jsonrpc: '2.0', id, method: 'textDocument/formatting',
+          params: { textDocument: { uri: docUri }, text },
+        });
+        assert.deepEqual((await waitFor((m) => m.id === id)).result, []);
+      }
 
       // 7. Prepare Rename y Rename (F2) sobre 'u'
       send({

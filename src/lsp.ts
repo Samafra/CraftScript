@@ -314,9 +314,17 @@ function handleMessage(msg: LspMessage): void {
       const fsPath = fileURLToPath(td.uri);
       const liveText = typeof msg.params?.text === 'string' ? msg.params.text : undefined;
       const docText = liveText ?? openDocuments.get(fsPath) ?? (existsSync(fsPath) ? readFileSync(fsPath, 'utf-8') : '');
-      const formatted = formatCraftScript(docText);
+      let formatted: string;
+      try {
+        formatted = formatCraftScript(docText);
+      } catch {
+        // Un documento todavía incompleto no debe modificarse ni dejar
+        // pendiente la solicitud de formato del editor.
+        sendMessage({ jsonrpc: '2.0', id: msg.id, result: [] });
+        break;
+      }
 
-      if (formatted === docText || docText.trim().length === 0) {
+      if (formatted === docText) {
         sendMessage({ jsonrpc: '2.0', id: msg.id, result: [] });
       } else {
         const lines = docText.split('\n');

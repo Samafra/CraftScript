@@ -11,6 +11,7 @@ import {
   StructDeclStmt,
 } from '../parser/ast.js';
 import { RawSourceMap, SourceMapGenerator } from './sourcemap.js';
+import type { CraftType } from '../checker/types.js';
 
 export interface EmitOptions {
   file: string;
@@ -32,6 +33,8 @@ export class Emitter {
   private matchTemps = new WeakMap<MatchExpr, string>();
   private mapGen: SourceMapGenerator | null = null;
 
+  constructor(private readonly nodeTypes: ReadonlyMap<Expression, CraftType> = new Map()) {}
+
   public emit(program: Program): string {
     return this.emitWithSourceMap(program, {
       file: 'out.js',
@@ -50,6 +53,7 @@ export class Emitter {
     this.mapGen = new SourceMapGenerator();
 
     this.write('// Generado automáticamente por CraftScript v0.2\n\n');
+    if (this.needsArrayRuntime(program)) this.emitArrayRuntime();
 
     // Los structs son declaraciones de módulo, conocidas por el checker desde
     // el inicio. Sus clases no tienen inicializadores estáticos con efectos.
@@ -195,7 +199,15 @@ export class Emitter {
           this.write(']');
         }
         this.write(' = ');
-        this.emitExpression(stmt.initializer);
+        if (stmt.patternKind === 'array' && stmt.arrayElems) {
+          const fixed = stmt.arrayElems.filter(el => !el.isRest).length;
+          const rest = stmt.arrayElems.some(el => el.isRest);
+          this.write('$craft$destructure(');
+          this.emitExpression(stmt.initializer);
+          this.write(`, ${fixed}, ${rest})`);
+        } else {
+          this.emitExpression(stmt.initializer);
+        }
         this.write(';');
         break;
       }
@@ -246,8 +258,9 @@ export class Emitter {
         const kw = stmt.isConst ? 'const' : 'let';
         this.write(this.indent());
         this.write(`for (${kw} ${stmt.variable} of `, stmt);
+        this.write('$craft$iterate(');
         this.emitExpression(stmt.iterable);
-        this.write(') ');
+        this.write(')) ');
         this.emitBlock(stmt.body);
         break;
       }
@@ -500,10 +513,7 @@ export class Emitter {
       }
 
       case 'Index':
-        this.emitExpression(expr.object);
-        this.write('[', expr);
-        this.emitExpression(expr.index);
-        this.write(']');
+        this.emitIndex(expr, false);
         break;
 
       case 'Member':
@@ -520,7 +530,7 @@ export class Emitter {
         break;
 
       case 'Assign':
-        this.emitExpression(expr.target);
+        this.emitLValue(expr.target);
         this.write(` ${expr.operator} `, expr);
         this.emitExpression(expr.value);
         break;
@@ -556,16 +566,22 @@ export class Emitter {
       }
 
       case 'Call':
-        if (expr.callee.kind === 'Member' && expr.callee.property === 'find') {
-          this.write('(', expr);
-          this.emitExpression(expr.callee);
-          this.write('(');
-          expr.args.forEach((a, idx) => {
-            if (idx > 0) this.write(', ');
-            this.emitExpression(a);
-          });
-          this.write(') ?? null)');
-          break;
+        if (expr.callee.kind === 'Member' && this.isArrayMethod(expr)) {
+          const method = expr.callee.property;
+          if (method === 'pop') {
+            this.write('$craft$pop(', expr);
+            this.emitExpression(expr.callee.object);
+            this.write(')');
+            break;
+          }
+          if (this.isArrayCallback(method)) {
+            this.write('$craft$arrayCall(', expr);
+            this.emitExpression(expr.callee.object);
+            this.write(`, ${JSON.stringify(method)}, `);
+            this.emitExpression(expr.args[0]);
+            this.write(')');
+            break;
+          }
         }
         this.emitExpression(expr.callee);
         this.write('(', expr);
@@ -605,13 +621,103 @@ export class Emitter {
       case 'Update':
         if (expr.prefix) {
           this.write(expr.operator, expr);
-          this.emitExpression(expr.target);
+          this.emitLValue(expr.target);
         } else {
-          this.emitExpression(expr.target);
+          this.emitLValue(expr.target);
           this.write(expr.operator, expr);
         }
         break;
     }
+  }
+
+
+  private isArrayMethod(expr: Extract<Expression, { kind: 'Call' }>): boolean {
+    return expr.callee.kind === 'Member' && this.nodeTypes.get(expr.callee.object)?.kind === 'array';
+  }
+
+  private isArrayCallback(method: string): boolean {
+    return ['forEach', 'map', 'filter', 'find', 'some', 'every'].includes(method);
+  }
+
+  private needsArrayRuntime(node: unknown): boolean {
+    if (!node || typeof node !== 'object') return false;
+    const obj = node as Record<string, unknown>;
+    if (obj.kind === 'Index' || obj.kind === 'ForIn' ||
+        (obj.kind === 'DestructureDecl' && obj.patternKind === 'array')) return true;
+    if (obj.kind === 'Call') {
+      const call = node as Extract<Expression, { kind: 'Call' }>;
+      if (call.callee.kind === 'Member' && this.isArrayMethod(call) &&
+          (call.callee.property === 'pop' || this.isArrayCallback(call.callee.property))) return true;
+    }
+    return Object.values(obj).some(child => this.needsArrayRuntime(child));
+  }
+
+  private emitIndex(expr: Extract<Expression, { kind: 'Index' }>, lvalue: boolean): void {
+    this.write(lvalue ? '$craft$slot(' : '$craft$get(', expr);
+    this.emitExpression(expr.object);
+    this.write(', ');
+    this.emitExpression(expr.index);
+    this.write(lvalue ? ').value' : ')');
+  }
+
+  private emitLValue(expr: Expression): void {
+    if (expr.kind === 'Index') this.emitIndex(expr, true);
+    else this.emitExpression(expr);
+  }
+
+  private emitArrayRuntime(): void {
+    // Solo se emite en módulos que utilizan estas operaciones. Los nombres
+    // con '$' no pueden colisionar con los identificadores de CraftScript.
+    this.write(`function $craft$assertIndex(a, i) {
+  if (!globalThis.Array.isArray(a) || !globalThis.Number.isInteger(i) ||
+      i < 0 || i >= a.length || !globalThis.Object.hasOwn(a, i)) {
+    throw new globalThis.RangeError('CraftScript: índice de arreglo fuera de rango o sin elemento: ' + i);
+  }
+}
+function $craft$value(value) {
+  if (value === void 0) {
+    throw new globalThis.RangeError('CraftScript: elemento de arreglo ausente');
+  }
+  return value;
+}
+function $craft$get(a, i) {
+  $craft$assertIndex(a, i);
+  return $craft$value(a[i]);
+}
+function $craft$slot(a, i) {
+  $craft$assertIndex(a, i);
+  // Mantiene objeto e índice evaluados una vez, el orden del RHS y el valor
+  // devuelto por asignaciones compuestas y ++/--. El RHS puede vaciar el array.
+  return {
+    get value() { return $craft$get(a, i); },
+    set value(v) { $craft$assertIndex(a, i); a[i] = $craft$value(v); }
+  };
+}
+function $craft$pop(a) {
+  const value = $craft$get(a, a.length - 1);
+  a.pop();
+  return value;
+}
+function $craft$destructure(a, count, rest) {
+  const values = [];
+  const end = rest && a.length > count ? a.length : count;
+  for (let i = 0; i < end; i++) values.push($craft$get(a, i));
+  return values;
+}
+function* $craft$iterate(a) {
+  for (let i = 0; i < a.length; i++) yield $craft$get(a, i);
+}
+function $craft$arrayCall(a, method, callback) {
+  const result = a[method](value => callback($craft$value(value)));
+  // map puede crear huecos si un callback elimina elementos pendientes.
+  // Nunca se devuelve un T[] disperso creado por esa operación.
+  if (method === 'map') {
+    for (let i = 0; i < result.length; i++) $craft$get(result, i);
+  }
+  return method === 'find' ? result ?? null : result;
+}
+
+`);
   }
 
   private emitMatchCondition(tempVar: string, patterns: MatchPattern[]): void {

@@ -656,3 +656,93 @@ describe('Auditoría B: generación segura de JavaScript', () => {
     assert.equal(res.stdout.trim(), 'contratos\notro\n11');
   });
 });
+
+describe('Auditoría C: arrays y refinamientos seguros', () => {
+  it('las lecturas, pop y desestructuraciones sin elemento fallan con RangeError y no undefined', () => {
+    for (const source of [
+      'const a: string[] = []; print(a[0].toUpperCase());',
+      'const a: string[] = []; const v: string = a.pop(); print(v);',
+      'const a: string[] = []; const [x] = a; print(x);',
+      'const a: number[] = [1]; print(a[-1]);',
+      'const a: number[] = [1]; print(a[0.5]);',
+      'const a: number[] = [1]; print(a[0 / 0]);',
+      'const a: number[] = [1]; const [x, y, ...rest] = a; print(y);',
+      'const a: number[] = [1]; a[1] = 2;',
+      'const a: number[] = [1]; a[4]++;',
+    ]) {
+      const result = runCraftFiles({ 'main.csc': source }, 'main.csc');
+      assert.notEqual(result.status, 0, source);
+      assert.match(result.stderr, /RangeError: CraftScript:/, source);
+      assert.match(result.stderr, /main\.csc:1/, source);
+    }
+  });
+
+  it('mantiene lecturas, escrituras, actualizaciones, rest y pop válidos con evaluación única', () => {
+    const result = runCraftFiles({
+      'main.csc': `
+        let a: number[] = [10, 20];
+        let calls: number = 0;
+        fn get(): number[] { calls += 1; return a; }
+        fn index(): number { calls += 1; return 0; }
+        get()[index()] += 5;
+        print(get()[index()]++);
+        print(++a[0]);
+        print(calls);
+        const [first, ...rest] = a;
+        print(first);
+        print(rest[0]);
+        print(a.pop());
+        print(a.length);
+        const empty: number[] = [];
+        const [...all] = empty;
+        print(all.length);
+        const nullable: (number | null)[] = [null];
+        print(nullable[0] == null);
+        print(nullable.pop() == null);
+        struct S { fn pop(): number { return 7; } fn find(): string { return "real"; } }
+        const s = S {};
+        print(s.pop());
+        print(s.find());
+      `,
+    }, 'main.csc');
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), '15\n17\n4\n17\n20\n20\n1\n0\ntrue\ntrue\n7\nreal');
+  });
+
+  it('revalida escrituras después del RHS y evita huecos causados por callbacks', () => {
+    const result = runCraftFiles({
+      'main.csc': `
+        const a: number[] = [1];
+        fn shrink(): number { return a.pop(); }
+        try { a[0] = shrink(); } catch { print(a.length); }
+        a.push(2);
+        for (const x in a) { print(x); }
+        print(a[0]);
+      `,
+    }, 'main.csc');
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), '0\n2\n2');
+    for (const operation of [
+      'const b = a.map((n) => { a.pop(); return n; });',
+      'const b = a.find((n) => { a.pop(); return false; });',
+    ]) {
+      const res = runCraftFiles({ 'main.csc': 'const a = [1, 2]; ' + operation }, 'main.csc');
+      assert.notEqual(res.status, 0);
+      assert.match(res.stderr, /RangeError: CraftScript:/);
+    }
+  });
+
+  it('invalida imports vivos y permite copiar el binding a una constante estable', () => {
+    const dep = 'export let value: string | null = "hi"; export fn clear(): void { value = null; }';
+    assert.throws(() => runCraftFiles({
+      'dep.csc': dep,
+      'main.csc': 'import { value, clear } from "./dep.csc"; if (value != null) { clear(); print(value.length); }',
+    }, 'main.csc'), /null/);
+    const result = runCraftFiles({
+      'dep.csc': dep,
+      'main.csc': 'import { value, clear } from "./dep.csc"; const snapshot: string | null = value; if (snapshot != null) { clear(); print(snapshot.toUpperCase()); } print(value == null);',
+    }, 'main.csc');
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), 'HI\ntrue');
+  });
+});

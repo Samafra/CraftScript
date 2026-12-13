@@ -63,6 +63,10 @@ export type ImportResolver = (
 interface SymbolInfo {
   type: CraftType;
   isConst: boolean;
+  // Imports de variables exportadas con let son bindings vivos, aunque no
+  // puedan reasignarse localmente.
+  liveImport?: boolean;
+  ambient?: boolean;
   isType: boolean;
   line: number;
   column: number;
@@ -90,7 +94,7 @@ class Scope {
 
   public define(name: string, info: SymbolInfo): void {
     const runtimeBinding = !info.isType || (info.type.kind === 'struct' && !info.type.isAmbient);
-    if (runtimeBinding && JS_RESERVED_BINDINGS.has(name)) {
+    if (runtimeBinding && (JS_RESERVED_BINDINGS.has(name) || (name === 'globalThis' && !info.ambient))) {
       throw new CraftError('TypeChecker', `Identificador reservado por el backend JavaScript: '${name}'`, info.line, info.column);
     }
     if (this.symbols.has(name)) {
@@ -101,6 +105,8 @@ class Scope {
         info.column
       );
     }
+    // Un binding nuevo puede ocultar un nombre refinado de un ámbito exterior.
+    this.narrowed.delete(name);
     this.symbols.set(name, info);
   }
 
@@ -127,6 +133,20 @@ class Scope {
 
   public narrow(name: string, type: CraftType): void {
     this.narrowed.set(name, type);
+  }
+
+  public isStable(name: string): boolean {
+    const symbol = this.lookup(name, 1, 1);
+    return symbol.isConst && !symbol.liveImport;
+  }
+
+  public invalidateMutableNarrowing(): void {
+    // No atravesar una declaración de función que solo estamos analizando:
+    // sus efectos se invalidarán al comprobar una llamada real.
+    for (const name of this.narrowed.keys()) {
+      if (!this.isStable(name)) this.narrowed.delete(name);
+    }
+    if (!this.isFunctionBoundary) this.parent?.invalidateMutableNarrowing();
   }
 
   public clearNarrowing(name: string): void {
@@ -650,6 +670,7 @@ export class TypeChecker {
       this.currentScope.define(spec.local, {
         type: exported.type,
         isConst: true,
+        liveImport: !exported.isConst,
         isType: exported.isType,
         line: spec.line,
         column: spec.column,
@@ -750,6 +771,7 @@ export class TypeChecker {
     this.currentScope.define(stmt.name, {
       type: fnType,
       isConst: true,
+      ambient: stmt.kind === 'DeclareFn',
       isType: false,
       line: stmt.line,
       column: stmt.column,
@@ -769,6 +791,7 @@ export class TypeChecker {
     this.currentScope.define(stmt.name, {
       type: varType,
       isConst: stmt.isConst,
+      ambient: true,
       isType: false,
       line: stmt.line,
       column: stmt.column,
@@ -1082,6 +1105,11 @@ export class TypeChecker {
         break;
 
       case 'While': {
+        // Una iteración anterior pudo mutar las variables refinadas fuera del
+        // bucle. Solo el guard de esta iteración aporta hechos nuevos.
+        if (this.mayInvalidateFacts(stmt.condition) || this.mayInvalidateFacts(stmt.body)) {
+          this.currentScope.invalidateMutableNarrowing();
+        }
         const condType = this.checkExpression(stmt.condition);
         if (!areTypesEqual(condType, BOOLEAN_TYPE)) {
           throw new CraftError(
@@ -1276,6 +1304,9 @@ export class TypeChecker {
         this.checkStatement(stmt.initializer);
       }
 
+      if (this.mayInvalidateFacts(stmt.condition) || this.mayInvalidateFacts(stmt.increment) || this.mayInvalidateFacts(stmt.body)) {
+        this.currentScope.invalidateMutableNarrowing();
+      }
       if (stmt.condition) {
         const condType = this.checkExpression(stmt.condition);
         if (!areTypesEqual(condType, BOOLEAN_TYPE)) {
@@ -1362,6 +1393,7 @@ export class TypeChecker {
         column: stmt.column,
       });
 
+      if (this.mayInvalidateFacts(stmt.body)) this.currentScope.invalidateMutableNarrowing();
       this.loopDepth++;
       try {
         this.checkBlock(stmt.body);
@@ -1414,11 +1446,11 @@ export class TypeChecker {
     const elseExits = stmt.elseBranch ? this.definitelyTerminates(stmt.elseBranch) : false;
 
     if (thenExits && !elseExits) {
-      for (const [name, type] of narrow.whenFalse) {
+      for (const [name, type] of this.retainedFacts(narrow.whenFalse, stmt.elseBranch)) {
         this.currentScope.narrow(name, type);
       }
     } else if (!thenExits && elseExits) {
-      for (const [name, type] of narrow.whenTrue) {
+      for (const [name, type] of this.retainedFacts(narrow.whenTrue, stmt.thenBranch)) {
         this.currentScope.narrow(name, type);
       }
     }
@@ -1633,6 +1665,36 @@ export class TypeChecker {
     }
   }
 
+  // Análisis conservador: una llamada (incluidos callbacks), una asignación
+  // o una suspensión pueden cambiar un binding mutable. No inspeccionamos el
+  // cuerpo de una función que se declara pero todavía no se ejecuta.
+  private callMayMutateBindings(expr: Extract<Expression, { kind: 'Call' }>): boolean {
+    if (expr.callee.kind !== 'Member') return true;
+    const receiver = this.nodeTypes.get(expr.callee.object);
+    if (!receiver) return true;
+    if (receiver.kind === 'array') {
+      // Los callbacks son código arbitrario; los demás métodos nativos no
+      // pueden reasignar bindings. Los argumentos se analizan por separado.
+      return ['forEach', 'map', 'filter', 'find', 'some', 'every'].includes(expr.callee.property);
+    }
+    return !(areTypesEqual(receiver, STRING_TYPE) || areTypesEqual(receiver, NUMBER_TYPE) ||
+      areTypesEqual(receiver, BOOLEAN_TYPE));
+  }
+
+  private mayInvalidateFacts(node: unknown): boolean {
+    if (!node || typeof node !== 'object') return false;
+    const obj = node as Record<string, unknown>;
+    if (obj.kind === 'FnDecl' || obj.kind === 'ArrowFn' || obj.kind === 'StructDecl') return false;
+    if (obj.kind === 'Call' && this.callMayMutateBindings(node as Extract<Expression, { kind: 'Call' }>)) return true;
+    if (obj.kind === 'Await' || obj.kind === 'Assign' || obj.kind === 'Update') return true;
+    return Object.values(obj).some(child => this.mayInvalidateFacts(child));
+  }
+
+  private retainedFacts(facts: Map<string, CraftType>, subsequent: unknown): Map<string, CraftType> {
+    if (!this.mayInvalidateFacts(subsequent)) return new Map(facts);
+    return new Map([...facts].filter(([name]) => this.currentScope.isStable(name)));
+  }
+
   private analyzeCondition(expr: Expression): {
     whenTrue: Map<string, CraftType>;
     whenFalse: Map<string, CraftType>;
@@ -1670,11 +1732,13 @@ export class TypeChecker {
         }
 
         if (varNode && varNode.kind === 'Identifier') {
-          const currentType = this.currentScope.lookupType(
+          // Un guard nuevo debe poder restablecer el tipo tras una llamada,
+          // incluso si el mismo nombre fue refinado por una condición anterior.
+          const currentType = this.currentScope.lookup(
             varNode.name,
             varNode.line,
             varNode.column
-          );
+          ).type;
           if (containsNull(currentType)) {
             const nonNull = removeNull(currentType);
             const whenTrue = new Map<string, CraftType>();
@@ -1695,7 +1759,7 @@ export class TypeChecker {
       if (expr.operator === '&&') {
         const left = this.analyzeCondition(expr.left);
         const right = this.withNarrowing(left.whenTrue, () => this.analyzeCondition(expr.right));
-        const whenTrue = new Map(left.whenTrue);
+        const whenTrue = this.retainedFacts(left.whenTrue, expr.right);
         for (const [k, v] of right.whenTrue) whenTrue.set(k, v);
         return { whenTrue, whenFalse: new Map() };
       }
@@ -1703,7 +1767,7 @@ export class TypeChecker {
       if (expr.operator === '||') {
         const left = this.analyzeCondition(expr.left);
         const right = this.withNarrowing(left.whenFalse, () => this.analyzeCondition(expr.right));
-        const whenFalse = new Map(left.whenFalse);
+        const whenFalse = this.retainedFacts(left.whenFalse, expr.right);
         for (const [k, v] of right.whenFalse) whenFalse.set(k, v);
         return { whenTrue: new Map(), whenFalse };
       }
@@ -1924,6 +1988,9 @@ export class TypeChecker {
   private checkExpression(expr: Expression, expectedType?: CraftType): CraftType {
     const type = this.computeExpression(expr, expectedType);
     this.nodeTypes.set(expr, type);
+    if ((expr.kind === 'Call' && this.callMayMutateBindings(expr)) || expr.kind === 'Await') {
+      this.currentScope.invalidateMutableNarrowing();
+    }
     return type;
   }
   
@@ -2725,6 +2792,7 @@ export class TypeChecker {
             expr.column
           );
         }
+        if (expr.target.kind === 'Identifier') this.currentScope.clearNarrowing(expr.target.name);
         return NUMBER_TYPE;
       }
 

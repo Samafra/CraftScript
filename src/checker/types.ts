@@ -195,7 +195,12 @@ export function isAssignable(
 
     for (const [fieldName, targetFieldType] of target.fields) {
       const sourceFieldType = source.fields.get(fieldName);
-      if (!sourceFieldType || !isAssignable(targetFieldType, sourceFieldType, nextPairs)) {
+      // Los campos pueden leerse Y escribirse por cualquiera de los alias.
+      // La compatibilidad debe ser bidireccional; las firmas de métodos
+      // conservan la contravarianza de parámetros y covarianza de resultados.
+      if (!sourceFieldType ||
+          !isAssignable(targetFieldType, sourceFieldType, nextPairs) ||
+          !isAssignable(sourceFieldType, targetFieldType, nextPairs)) {
         return false;
       }
     }

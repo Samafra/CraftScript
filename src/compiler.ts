@@ -108,7 +108,7 @@ export function compileProject(
       });
 
       const exports = checker.check(ast);
-      const emitter = new Emitter();
+      const emitter = new Emitter(checker.nodeTypes);
       const { code: jsCode, map: sourceMap } = emitter.emitWithSourceMap(ast, {
         file: basename(absPath, '.csc') + '.js',
         sourceFile: absPath,

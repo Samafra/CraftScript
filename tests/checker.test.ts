@@ -550,3 +550,53 @@ describe('TypeChecker', () => {
     );
   });
 });
+
+describe('Auditoría C: garantías de tipos', () => {
+  it('impide alias incompatibles de campos mutables y conserva interfaces equivalentes', () => {
+    const bad = [
+      'interface I { value: string | null; } struct S { value: string; } let s = S { value: "hi" }; let i: I = s;',
+      'interface I { value: string; } interface J { value: string | null; } struct S { value: string | null; } const j: J = S { value: null }; const i: I = j;',
+      'interface I<T> { value: T; } struct S { value: string; } const i: I<string | null> = S { value: "hi" };',
+      'interface Inner { x: number; } interface Outer { field: Inner; } struct S { x: number; } struct Box { field: S; } const b: Outer = Box { field: S { x: 1 } };',
+    ];
+    for (const source of bad) assert.throws(() => check(source), (err: unknown) =>
+      err instanceof CraftError && err.phase === 'TypeChecker', source);
+    assert.doesNotThrow(() => check(`
+      interface I<T> { value: T; }
+      struct S<T> { value: T; }
+      const s = S<string | null> { value: "hi" };
+      const i: I<string | null> = s;
+      i.value = null;
+      print(s.value == null);
+      interface A { next: A | null; }
+      interface B { next: B | null; }
+      fn compatible(b: B): A { return b; }
+    `));
+  });
+
+  it('invalida refinamientos mutables ante llamadas, callbacks, suspensión y caminos de control', () => {
+    const prefix = 'let x: string | null = "hi"; fn clear(): boolean { x = null; return true; } ';
+    for (const code of [
+      'if (x != null) { clear(); print(x.length); }',
+      'if (x != null && clear()) { print(x.length); }',
+      'if (x != null && clear() && x.length > 0) {}',
+      'if (x == null || !clear()) {} else { print(x.length); }',
+      'fn run(): void { if (x == null) { return; } else { clear(); } print(x.length); }',
+      'if (x != null) { while (true) { print(x.length); clear(); } }',
+      'if (x != null) { for (const n in [1, 2]) { print(x.length); clear(); } }',
+      'if (x != null) { const a = [1]; a.forEach((n) => { clear(); }); print(x.length); }',
+      'async fn run(): Promise<void> { if (x != null) { await 1; print(x.length); } }',
+      'fn run(): void { if (x == null) { return; } let x: string | null = null; print(x.length); }',
+    ]) {
+      assert.throws(() => check(prefix + code), (err: unknown) =>
+        err instanceof CraftError && err.phase === 'TypeChecker' && /null/.test(err.message), code);
+    }
+    assert.doesNotThrow(() => check(prefix + `
+      const copy: string | null = x;
+      if (copy != null) { clear(); print(copy.length); }
+      if (clear() && x != null) { print(x.length); }
+      if (x != null && x.toUpperCase() == "HI") { print(x.length); print(x.trim()); }
+      while (x != null) { print(x.length); clear(); }
+    `));
+  });
+});

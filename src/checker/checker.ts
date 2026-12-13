@@ -68,6 +68,17 @@ interface SymbolInfo {
   column: number;
 }
 
+// Restricción de bindings del backend ESM estricto. Los nombres de miembros
+// y los nombres puramente de tipo no son bindings JS y no se restringen.
+const JS_RESERVED_BINDINGS = new Set([
+  'await', 'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger',
+  'default', 'delete', 'do', 'else', 'enum', 'export', 'extends', 'false', 'finally',
+  'for', 'function', 'if', 'implements', 'import', 'in', 'instanceof', 'interface',
+  'let', 'new', 'null', 'package', 'private', 'protected', 'public', 'return',
+  'static', 'super', 'switch', 'this', 'throw', 'true', 'try', 'typeof', 'var',
+  'void', 'while', 'with', 'yield', 'eval', 'arguments',
+]);
+
 class Scope {
   private symbols = new Map<string, SymbolInfo>();
   private narrowed = new Map<string, CraftType>();
@@ -78,6 +89,10 @@ class Scope {
   ) {}
 
   public define(name: string, info: SymbolInfo): void {
+    const runtimeBinding = !info.isType || (info.type.kind === 'struct' && !info.type.isAmbient);
+    if (runtimeBinding && JS_RESERVED_BINDINGS.has(name)) {
+      throw new CraftError('TypeChecker', `Identificador reservado por el backend JavaScript: '${name}'`, info.line, info.column);
+    }
     if (this.symbols.has(name)) {
       throw new CraftError(
         'TypeChecker',
@@ -445,6 +460,9 @@ export class TypeChecker {
       }
 
       for (const method of stmt.methods) {
+        if (stmt.kind === 'StructDecl' && method.name === 'constructor') {
+          throw new CraftError('TypeChecker', "El método 'constructor' está reservado para la inicialización de structs", method.line, method.column);
+        }
         if (structType.fields.has(method.name) || structType.methods.has(method.name)) {
           throw new CraftError(
             'TypeChecker',
@@ -1768,16 +1786,29 @@ export class TypeChecker {
       resolvedParams.push(paramType);
     });
 
-    const explicitReturn = expr.returnType ? this.resolveType(expr.returnType) : undefined;
-    const targetReturn = explicitReturn ?? (!allowAnyReturn ? expectedFn?.returnType : undefined);
+    const isAsync = Boolean(expr.isAsync);
+    const declaredReturn = expr.returnType ? this.resolveType(expr.returnType) : undefined;
+    if (isAsync && declaredReturn && declaredReturn.kind !== 'promise') {
+      throw new CraftError('TypeChecker', "Una función flecha 'async' debe retornar 'Promise<T>'", expr.line, expr.column);
+    }
+    const contextualReturn = !allowAnyReturn ? expectedFn?.returnType : undefined;
+    const explicitReturn = isAsync && declaredReturn?.kind === 'promise' ? declaredReturn.valueType : declaredReturn;
+    const targetReturn = explicitReturn ?? (isAsync
+      ? contextualReturn?.kind === 'promise' ? contextualReturn.valueType : undefined
+      : contextualReturn);
+    // JS adopta las promesas devueltas por funciones asíncronas.
+    const awaited = (type: CraftType): CraftType =>
+      isAsync && type.kind === 'promise' ? awaited(type.valueType) : type;
 
     const previousScope = this.currentScope;
     const previousReturnType = this.currentReturnType;
     const previousCollected = this.collectedReturns;
     const previousLoopDepth = this.loopDepth;
+    const previousIsAsync = this.currentIsAsync;
 
     this.currentScope = new Scope(previousScope, true);
     this.loopDepth = 0;
+    this.currentIsAsync = isAsync;
 
     expr.params.forEach((param, idx) => {
       this.currentScope.define(param.name, {
@@ -1793,7 +1824,7 @@ export class TypeChecker {
 
     try {
       if (expr.body.kind !== 'Block') {
-        const bodyType = this.checkExpression(expr.body, targetReturn);
+        const bodyType = awaited(this.checkExpression(expr.body, targetReturn));
         if (explicitReturn) {
           if (areTypesEqual(explicitReturn, VOID_TYPE) && !areTypesEqual(bodyType, VOID_TYPE)) {
             throw new CraftError(
@@ -1827,7 +1858,7 @@ export class TypeChecker {
         }
       } else {
         if (targetReturn) {
-          this.currentReturnType = targetReturn;
+          this.currentReturnType = isAsync ? { kind: 'promise', valueType: targetReturn } : targetReturn;
           this.collectedReturns = null;
           this.checkStatements(expr.body.statements);
           if (!areTypesEqual(targetReturn, VOID_TYPE) && !this.definitelyReturns(expr.body)) {
@@ -1843,7 +1874,7 @@ export class TypeChecker {
           this.currentReturnType = null;
           this.collectedReturns = [];
           this.checkStatements(expr.body.statements);
-          const returns = this.collectedReturns;
+          const returns = this.collectedReturns.map(awaited);
 
           if (returns.length === 0) {
             finalReturnType = VOID_TYPE;
@@ -1879,12 +1910,14 @@ export class TypeChecker {
       this.currentReturnType = previousReturnType;
       this.collectedReturns = previousCollected;
       this.loopDepth = previousLoopDepth;
+      this.currentIsAsync = previousIsAsync;
     }
 
     return {
       kind: 'function',
+      isAsync,
       params: resolvedParams,
-      returnType: finalReturnType,
+      returnType: isAsync ? { kind: 'promise', valueType: finalReturnType } : finalReturnType,
     };
   }
 

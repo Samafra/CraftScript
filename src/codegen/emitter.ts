@@ -29,6 +29,7 @@ export class Emitter {
   private genLine = 0;
   private genCol = 0;
   private tempCounter = 0;
+  private matchTemps = new WeakMap<MatchExpr, string>();
   private mapGen: SourceMapGenerator | null = null;
 
   public emit(program: Program): string {
@@ -45,11 +46,18 @@ export class Emitter {
     this.genLine = 0;
     this.genCol = 0;
     this.tempCounter = 0;
+    this.matchTemps = new WeakMap<MatchExpr, string>();
     this.mapGen = new SourceMapGenerator();
 
     this.write('// Generado automáticamente por CraftScript v0.2\n\n');
 
-    for (const stmt of program.body) {
+    // Los structs son declaraciones de módulo, conocidas por el checker desde
+    // el inicio. Sus clases no tienen inicializadores estáticos con efectos.
+    // Inicializarlas antes de las sentencias permite referencias adelantadas.
+    this.emitTempDeclarations(this.collectMatchTemps(program));
+    const isStruct = (stmt: Statement): boolean => stmt.kind === 'StructDecl' ||
+      (stmt.kind === 'Export' && stmt.declaration.kind === 'StructDecl');
+    for (const stmt of [...program.body.filter(isStruct), ...program.body.filter(stmt => !isStruct(stmt))]) {
       if (this.isElidedStatement(stmt)) continue;
       this.emitStatement(stmt);
       this.write('\n');
@@ -76,9 +84,6 @@ export class Emitter {
     }
     if (stmt.kind === 'Export' && stmt.declaration.kind === 'InterfaceDecl') {
       return true;
-    }
-    if (stmt.kind === 'Import') {
-      return stmt.specifiers.every((s) => s.isTypeOnly);
     }
     return false;
   }
@@ -115,7 +120,6 @@ export class Emitter {
 
       case 'Import': {
         const runtimeSpecs = stmt.specifiers.filter((s) => !s.isTypeOnly);
-        if (runtimeSpecs.length === 0) break;
 
         let jsSource = stmt.source;
         const isRelative = jsSource.startsWith('./') || jsSource.startsWith('../');
@@ -128,6 +132,12 @@ export class Emitter {
         }
 
         this.write(this.indent());
+        // Un import de tipos borra los bindings pero conserva la evaluación
+        // del módulo importado en el orden de dependencias de ESM.
+        if (runtimeSpecs.length === 0) {
+          this.write(`import ${JSON.stringify(jsSource)};`, stmt);
+          break;
+        }
         this.write('import { ', stmt);
         runtimeSpecs.forEach((s, idx) => {
           if (idx > 0) this.write(', ');
@@ -328,7 +338,7 @@ export class Emitter {
       this.write(p.name, p);
     });
     this.write(') ');
-    this.emitBlock(stmt.body);
+    this.emitBlock(stmt.body, true);
   }
 
   private emitStructDecl(stmt: StructDeclStmt, withIndent = true): void {
@@ -338,6 +348,11 @@ export class Emitter {
     this.write(`class ${stmt.name} {\n`, stmt);
     this.indentLevel++;
 
+    // __proto__ es un nombre de campo ordinario en CraftScript, no un setter
+    // de Object.prototype. Una propiedad propia evita invocar ese setter.
+    if (stmt.fields.some(field => field.name === '__proto__')) {
+      this.write(`${this.indent()}["__proto__"];\n`);
+    }
     if (stmt.fields.length > 0) {
       this.write(`${this.indent()}constructor(data) {\n`);
       this.indentLevel++;
@@ -356,7 +371,7 @@ export class Emitter {
         this.write(p.name, p);
       });
       this.write(') ');
-      this.emitBlock(method.body);
+      this.emitBlock(method.body, true);
       this.write('\n');
     }
 
@@ -380,15 +395,17 @@ export class Emitter {
     }
   }
 
-  private emitBlock(block: BlockStmt): void {
+  private emitBlock(block: BlockStmt, functionScope = false): void {
     const active = block.statements.filter((s) => !this.isElidedStatement(s));
-    if (active.length === 0) {
+    const temps = functionScope ? this.collectMatchTemps(block) : [];
+    if (active.length === 0 && temps.length === 0) {
       this.write('{}');
       return;
     }
 
     this.write('{\n');
     this.indentLevel++;
+    this.emitTempDeclarations(temps);
     for (const s of active) {
       this.emitStatement(s);
       this.write('\n');
@@ -429,7 +446,7 @@ export class Emitter {
             this.write('...', entry);
             this.emitExpression(entry.expression);
           } else {
-            this.write(`${entry.name}: `, entry);
+            this.write(entry.name === "__proto__" ? '["__proto__"]: ' : `${entry.name}: `, entry);
             this.emitExpression(entry.value);
           }
         });
@@ -459,13 +476,25 @@ export class Emitter {
         });
         this.write(') => ');
         if (expr.body.kind === 'Block') {
-          this.emitBlock(expr.body);
-        } else if (expr.body.kind === 'StructLiteral') {
-          this.write('(');
-          this.emitExpression(expr.body);
-          this.write(')');
+          this.emitBlock(expr.body, true);
         } else {
-          this.emitExpression(expr.body);
+          const temps = this.collectMatchTemps(expr.body);
+          if (temps.length > 0) {
+            // Una flecha de expresión necesita sus propias variables por
+            // invocación, incluso si se llama de forma concurrente.
+            this.write('{\n');
+            this.indentLevel++;
+            this.emitTempDeclarations(temps);
+            this.write(`${this.indent()}return `);
+            this.emitExpression(expr.body);
+            this.write(';\n');
+            this.indentLevel--;
+            this.write(`${this.indent()}}`);
+          } else {
+            this.write('(');
+            this.emitExpression(expr.body);
+            this.write(')');
+          }
         }
         break;
       }
@@ -585,7 +614,7 @@ export class Emitter {
     }
   }
 
-private emitMatchCondition(tempVar: string, patterns: MatchPattern[]): void {
+  private emitMatchCondition(tempVar: string, patterns: MatchPattern[]): void {
     patterns.forEach((p, idx) => {
       if (idx > 0) this.write(' || ');
       if (p.kind === 'LiteralPattern') {
@@ -596,7 +625,7 @@ private emitMatchCondition(tempVar: string, patterns: MatchPattern[]): void {
   }
 
   private emitMatchStmt(stmt: MatchStmt): void {
-    const tempVar = `__match_${this.tempCounter++}`;
+    const tempVar = this.nextTemp();
     this.write(`${this.indent()}{\n`, stmt);
     this.indentLevel++;
 
@@ -646,29 +675,59 @@ private emitMatchCondition(tempVar: string, patterns: MatchPattern[]): void {
     this.write(`${this.indent()}}`);
   }
 
-  private emitMatchExpr(expr: MatchExpr): void {
-    const tempVar = `__match_${this.tempCounter++}`;
-    this.write(`((${tempVar}) => {\n`, expr);
-    this.indentLevel++;
+  // '$' no pertenece al alfabeto de identificadores CraftScript. Ningún
+  // nombre del usuario (incluidas importaciones) puede capturar estos nombres.
+  private nextTemp(): string {
+    return `$craft$match${this.tempCounter++}`;
+  }
 
-    for (const arm of expr.arms) {
-      const isWildcard = arm.patterns[0]?.kind === 'WildcardPattern';
-      if (isWildcard) {
-        this.write(`${this.indent()}return `, arm);
-        this.emitExpression(arm.value);
-        this.write(';\n');
-      } else {
-        this.write(`${this.indent()}if (`, arm);
-        this.emitMatchCondition(tempVar, arm.patterns);
-        this.write(') return ');
-        this.emitExpression(arm.value);
-        this.write(';\n');
+  private collectMatchTemps(root: unknown): string[] {
+    const names: string[] = [];
+    const visit = (node: unknown): void => {
+      if (!node || typeof node !== 'object') return;
+      const obj = node as Record<string, unknown>;
+      // Las funciones anidadas y métodos tienen un ámbito independiente.
+      if (obj.kind === 'FnDecl' || obj.kind === 'ArrowFn' || obj.kind === 'StructDecl') return;
+      if (obj.kind === 'MatchExpr') {
+        const name = this.nextTemp();
+        this.matchTemps.set(node as MatchExpr, name);
+        names.push(name);
       }
-    }
+      for (const child of Object.values(obj)) visit(child);
+    };
+    visit(root);
+    return names;
+  }
 
-    this.indentLevel--;
-    this.write(`${this.indent()}})(`);
+  private emitTempDeclarations(names: string[]): void {
+    if (names.length > 0) this.write(`${this.indent()}let ${names.join(', ')};\n`);
+  }
+
+  private emitMatchExpr(expr: MatchExpr): void {
+    const tempVar = this.matchTemps.get(expr)!;
+    // Evaluar el sujeto una sola vez; los condicionales solo evalúan la rama
+    // elegida. No usamos una IIFE: await conserva su contexto y un resultado
+    // Promise no se desenvuelve accidentalmente por una función async auxiliar.
+    this.write(`(${tempVar} = (`, expr);
     this.emitExpression(expr.subject);
+    this.write('), ');
+    let hasWildcard = false;
+    for (const arm of expr.arms) {
+      if (arm.patterns[0]?.kind === 'WildcardPattern') {
+        hasWildcard = true;
+      } else {
+        this.write('(');
+        this.emitMatchCondition(tempVar, arm.patterns);
+        this.write(') ? ');
+      }
+      this.write('(');
+      this.emitExpression(arm.value);
+      this.write(')');
+      if (!hasWildcard) this.write(' : ');
+    }
+    // El checker exige exhaustividad. El fallback solo puede alcanzarse si
+    // JS externo incumple los tipos, igual que el retorno implícito anterior.
+    if (!hasWildcard) this.write('void 0');
     this.write(')');
   }
 }

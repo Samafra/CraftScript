@@ -211,3 +211,11 @@ DestructElem    := "..."? IDENTIFIER ;
 - Las cadenas, plantillas (incluidas las interpolaciones) y comentarios se conservan literalmente. El lexer proporciona rangos de texto original; el formateador verifica nuevamente la sintaxis y la identidad de todos los tokens y comentarios antes de devolver una edición.
 - CLI, LSP y el formateador de VS Code comparten el mismo motor. El LSP devuelve una lista vacía de ediciones ante un documento sintácticamente inválido.
 - El formateo es conservador: no reorganiza sentencias ni reformatea internamente plantillas o comentarios.
+
+## 7. Estabilización posterior a v0.5 — Auditoría B
+
+- Los identificadores que el backend JavaScript ESM estricto prohíbe como bindings (por ejemplo `class`, `yield`, `eval` y `arguments`) se rechazan con un diagnóstico del checker. Esta restricción no se aplica a nombres de miembros ni a tipos sin binding de ejecución. Los nombres exportados no se renombran.
+- Los símbolos temporales del compilador contienen `$`, que no es válido en los identificadores de CraftScript. Se mantienen independientes de los nombres aportados por el usuario.
+- Una expresión `match` evalúa su sujeto una vez y solo ejecuta la rama elegida. Los temporales son locales a cada invocación o al módulo; no se crea una función asíncrona artificial ni se desenvuelven las promesas resultantes de las ramas. Las flechas no heredan el contexto `async` de la función envolvente. Una flecha `async` retorna `Promise<T>` (inferida o anotada).
+- Los structs de módulo (incluidos los exportados) se inicializan antes de las demás sentencias ejecutables, manteniendo el orden de estas últimas y los Source Maps. Un método propio denominado `constructor` está reservado; el compilador genera la inicialización de campos. Los campos `constructor` y `__proto__` siguen siendo campos ordinarios.
+- Los imports de interfaces u otros tipos sin binding de ejecución se traducen en imports de efectos si no hay valores que importar. Se conserva la evaluación de ESM, una vez por módulo, también si se mezcla la importación de tipos y valores. No se introduce aún una sintaxis de importación sin efectos.

@@ -238,6 +238,62 @@ function activate(context) {
       '.'
     ),
 
+    // Proveedor de Formateo (Shift + Option + F)
+    vscode.languages.registerDocumentFormattingEditProvider('craftscript', {
+      provideDocumentFormattingEdits(doc) {
+        return sendRequest('textDocument/formatting', {
+          textDocument: { uri: doc.uri.toString() },
+        }).then((edits) => {
+          if (!Array.isArray(edits)) return [];
+          return edits.map((e) => {
+            const range = new vscode.Range(
+              new vscode.Position(e.range.start.line, e.range.start.character),
+              new vscode.Position(e.range.end.line, e.range.end.character)
+            );
+            return new vscode.TextEdit(range, e.newText);
+          });
+        });
+      },
+    }),
+    
+    // Proveedor de Renombrado Seguro (F2)
+    vscode.languages.registerRenameProvider('craftscript', {
+      prepareRename(doc, pos) {
+        return sendRequest('textDocument/prepareRename', {
+          textDocument: { uri: doc.uri.toString() },
+          position: { line: pos.line, character: pos.character },
+        }).then((prep) => {
+          if (!prep) return Promise.reject('No se puede renombrar este elemento');
+          const range = new vscode.Range(
+            new vscode.Position(prep.range.start.line, prep.range.start.character),
+            new vscode.Position(prep.range.end.line, prep.range.end.character)
+          );
+          return { range, placeholder: prep.placeholder };
+        });
+      },
+      provideRenameEdits(doc, pos, newName) {
+        return sendRequest('textDocument/rename', {
+          textDocument: { uri: doc.uri.toString() },
+          position: { line: pos.line, character: pos.character },
+          newName,
+        }).then((workspaceEdit) => {
+          if (!workspaceEdit || !workspaceEdit.changes) return null;
+          const edit = new vscode.WorkspaceEdit();
+          for (const [uriStr, edits] of Object.entries(workspaceEdit.changes)) {
+            const targetUri = vscode.Uri.parse(uriStr);
+            for (const e of edits) {
+              const range = new vscode.Range(
+                new vscode.Position(e.range.start.line, e.range.start.character),
+                new vscode.Position(e.range.end.line, e.range.end.character)
+              );
+              edit.replace(targetUri, range, e.newText);
+            }
+          }
+          return edit;
+        });
+      },
+    }),
+    
     {
       dispose() {
         for (const t of timers.values()) clearTimeout(t);

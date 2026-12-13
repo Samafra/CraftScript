@@ -131,6 +131,37 @@ describe('LSP Server Avanzado', () => {
       const compRes = await waitFor((m) => m.id === 4);
       const items = compRes.result as Array<{ label: string }>;
       assert.ok(items.some((it) => it.label === 'nombre'));
+
+      // 6. Formatting
+      send({
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'textDocument/formatting',
+        params: { textDocument: { uri: docUri } },
+      });
+      const fmtRes = await waitFor((m) => m.id === 5);
+      assert.ok(Array.isArray(fmtRes.result));
+
+      // 7. Prepare Rename y Rename (F2) sobre 'u'
+      send({
+        jsonrpc: '2.0',
+        id: 6,
+        method: 'textDocument/prepareRename',
+        params: { textDocument: { uri: docUri }, position: { line: 1, character: 6 } },
+      });
+      const prepRes = await waitFor((m) => m.id === 6);
+      assert.equal((prepRes.result as { placeholder?: string })?.placeholder, 'u');
+
+      send({
+        jsonrpc: '2.0',
+        id: 7,
+        method: 'textDocument/rename',
+        params: { textDocument: { uri: docUri }, position: { line: 1, character: 6 }, newName: 'usuarioPrincipal' },
+      });
+      const renameRes = await waitFor((m) => m.id === 7);
+      const changes = (renameRes.result as { changes?: Record<string, Array<{ newText: string }>> })?.changes;
+      assert.ok(changes && changes[docUri].length >= 2);
+      assert.equal(changes[docUri][0].newText, 'usuarioPrincipal');
     } finally {
       server.kill();
       rmSync(tempDir, { recursive: true, force: true });

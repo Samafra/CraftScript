@@ -53,7 +53,9 @@ craftscript/
     │   └── analyzer.ts    # Motor semántico para LSP (Hover, Definición y Completado)
     ├── codegen/
     │   ├── emitter.ts     # Generador de código JavaScript
-    │   └── sourcemap.ts   # Generador de Source Maps v3 (Base64-VLQ)    
+    │   └── sourcemap.ts   # Generador de Source Maps v3 (Base64-VLQ)  
+    ├── formatter/
+    │   └── formatter.ts   # Formateador oficial y pretty-printer  
     └── utils/
         └── errors.ts      # Formateo de errores con línea/columna
 ```
@@ -199,4 +201,4 @@ DestructElem    := "..."? IDENTIFIER ;
 - [x] v0.5: Interoperabilidad con JS / Node (`declare` e imports externos)
 - [x] v0.5: Interfaces (`interface`) y polimorfismo estructural
 - [x] v0.5: Desestructuración y operador Spread (`...`)
-- [ ] v0.5: Rename Symbol (`F2`) en VS Code y formateador `craftc fmt`
+- [x] v0.5: Rename Symbol (`F2`) en VS Code y formateador `craftc fmt`

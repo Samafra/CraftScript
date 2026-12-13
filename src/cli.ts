@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -11,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { CompiledModule, compileProject } from './compiler.js';
 import { CraftError } from './utils/errors.js';
+import { formatCraftScript } from './formatter/formatter.js';
 
 const VERSION = '0.2.0-dev';
 
@@ -22,6 +24,7 @@ Uso:
   craftc run <archivo.csc> [--ast]              Compila y ejecuta con Source Maps activos
   craftc build <archivo.csc> [-o <salida>]      Transpila a .js y genera .js.map
   craftc check <archivo.csc>                    Valida sintaxis y tipos de todo el árbol
+  craftc fmt <archivo.csc> [--check]            Formatea el código a las normas estándar
 
 Opciones:
   -o, --out <ruta>   Ruta o carpeta de salida para 'build' (por defecto: dist/)
@@ -74,7 +77,7 @@ function main(): void {
   }
 
   const command = args[0];
-  if (command !== 'run' && command !== 'build' && command !== 'check') {
+  if (command !== 'run' && command !== 'build' && command !== 'check' && command !== 'fmt') {
     console.error(`Comando desconocido: '${command}'. Usa 'craftc --help' para ver las opciones.`);
     process.exit(1);
   }
@@ -122,6 +125,29 @@ function main(): void {
       console.log('=== AST (archivo de entrada) ===');
       console.log(JSON.stringify(entryModule.ast, null, 2));
       console.log('');
+    }
+
+    if (command === 'fmt') {
+      const fullPath = resolve(filePath);
+      const original = readFileSync(fullPath, 'utf-8');
+      const formatted = formatCraftScript(original);
+
+      if (args.includes('--check')) {
+        if (original !== formatted) {
+          console.error(`✗ '${filePath}' necesita formateo.`);
+          process.exit(1);
+        }
+        console.log(`✓ '${filePath}' ya está correctamente formateado.`);
+        return;
+      }
+
+      if (original !== formatted) {
+        writeFileSync(fullPath, formatted, 'utf-8');
+        console.log(`✓ Formateado: ${filePath}`);
+      } else {
+        console.log(`✓ '${filePath}' ya estaba formateado.`);
+      }
+      return;
     }
 
     if (command === 'check') {

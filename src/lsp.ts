@@ -8,6 +8,7 @@ import { compileProject } from './compiler.js';
 import { Lexer } from './lexer/lexer.js';
 import { Parser } from './parser/parser.js';
 import { CraftError } from './utils/errors.js';
+import { formatCraftScript } from './formatter/formatter.js';
 
 interface LspMessage {
   jsonrpc: '2.0';
@@ -156,6 +157,10 @@ function handleMessage(msg: LspMessage): void {
               textDocumentSync: 1,
               hoverProvider: true,
               definitionProvider: true,
+              documentFormattingProvider: true,
+              renameProvider: {
+                prepareProvider: true,
+              },
               completionProvider: {
                 triggerCharacters: ['.'],
               },
@@ -295,6 +300,74 @@ function handleMessage(msg: LspMessage): void {
         openDocuments.delete(fileURLToPath(td.uri));
         publishDiagnostics(td.uri, []);
       }
+      break;
+    }
+    case 'textDocument/formatting': {
+      if (msg.id === undefined) break;
+      const td = msg.params?.textDocument as { uri?: string } | undefined;
+      if (!td?.uri || !td.uri.startsWith('file://')) {
+        sendMessage({ jsonrpc: '2.0', id: msg.id, result: [] });
+        break;
+      }
+
+      const fsPath = fileURLToPath(td.uri);
+      const docText = openDocuments.get(fsPath) ?? '';
+      const formatted = formatCraftScript(docText);
+
+      if (formatted === docText) {
+        sendMessage({ jsonrpc: '2.0', id: msg.id, result: [] });
+      } else {
+        const lineCount = docText.split('\n').length;
+        sendMessage({
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: [
+            {
+              range: {
+                start: { line: 0, character: 0 },
+                end: { line: lineCount, character: 0 },
+              },
+              newText: formatted,
+            },
+          ],
+        });
+      }
+      break;
+    }
+    case 'textDocument/prepareRename': {
+      if (msg.id === undefined) break;
+      const td = msg.params?.textDocument as { uri?: string } | undefined;
+      const pos = msg.params?.position as { line?: number; character?: number } | undefined;
+
+      if (!td?.uri || pos?.line === undefined || pos?.character === undefined || !td.uri.startsWith('file://')) {
+        sendMessage({ jsonrpc: '2.0', id: msg.id, result: null });
+        break;
+      }
+
+      const fsPath = fileURLToPath(td.uri);
+      const docText = openDocuments.get(fsPath) ?? '';
+      const analyzer = getAnalyzer(fsPath, docText);
+      const prep = analyzer.prepareRename(fsPath, pos.line + 1, pos.character + 1);
+      sendMessage({ jsonrpc: '2.0', id: msg.id, result: prep });
+      break;
+    }
+
+    case 'textDocument/rename': {
+      if (msg.id === undefined) break;
+      const td = msg.params?.textDocument as { uri?: string } | undefined;
+      const pos = msg.params?.position as { line?: number; character?: number } | undefined;
+      const newName = msg.params?.newName as string | undefined;
+
+      if (!td?.uri || pos?.line === undefined || pos?.character === undefined || !newName || !td.uri.startsWith('file://')) {
+        sendMessage({ jsonrpc: '2.0', id: msg.id, result: null });
+        break;
+      }
+
+      const fsPath = fileURLToPath(td.uri);
+      const docText = openDocuments.get(fsPath) ?? '';
+      const analyzer = getAnalyzer(fsPath, docText);
+      const edits = analyzer.getRenameEdits(fsPath, pos.line + 1, pos.character + 1, newName);
+      sendMessage({ jsonrpc: '2.0', id: msg.id, result: edits });
       break;
     }
   }

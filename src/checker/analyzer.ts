@@ -12,6 +12,7 @@ import {
   STRING_TYPE,
   typeToString,
 } from './types.js';
+import { pathToFileURL } from 'node:url';
 
 export interface SymbolOccurrence {
   name: string;
@@ -35,6 +36,13 @@ export interface DefinitionLocation {
   line: number;
   column: number;
   length: number;
+}
+
+export interface RenameResult {
+  changes: Record<string, Array<{
+    range: { start: { line: number; character: number }; end: { line: number; character: number } };
+    newText: string;
+  }>>;
 }
 
 export interface CompletionItemData {
@@ -97,6 +105,72 @@ export class SemanticAnalyzer {
     };
   }
 
+  public prepareRename(
+    filePath: string,
+    line1: number,
+    col1: number
+  ): { range: { start: { line: number; character: number }; end: { line: number; character: number } }; placeholder: string } | null {
+    const symbol = this.findSymbolAt(filePath, line1, col1);
+    if (!symbol) return null;
+
+    return {
+      range: {
+        start: { line: symbol.line - 1, character: symbol.column - 1 },
+        end: { line: symbol.line - 1, character: symbol.column - 1 + symbol.length },
+      },
+      placeholder: symbol.name,
+    };
+  }
+
+  public getRenameEdits(
+    filePath: string,
+    line1: number,
+    col1: number,
+    newName: string
+  ): RenameResult | null {
+    const target = this.findSymbolAt(filePath, line1, col1);
+    if (!target) return null;
+
+    const changes: RenameResult['changes'] = {};
+
+    const addEdit = (fPath: string, line: number, col: number, length: number) => {
+      const uri = pathToFileURL(fPath).toString();
+      if (!changes[uri]) changes[uri] = [];
+      const already = changes[uri].some(
+        (e) => e.range.start.line === line - 1 && e.range.start.character === col - 1
+      );
+      if (!already) {
+        changes[uri].push({
+          range: {
+            start: { line: line - 1, character: col - 1 },
+            end: { line: line - 1, character: col - 1 + length },
+          },
+          newText: newName,
+        });
+      }
+    };
+
+    // 1. Renombrar la definición
+    addEdit(target.defFilePath, target.defLine, target.defColumn, target.name.length);
+
+    // 2. Renombrar todas las referencias que apunten a esa misma definición
+    for (const [fPath, mod] of this.modules) {
+      const occurrences = this.collectAllSymbolsInModule(fPath, mod);
+      for (const occ of occurrences) {
+        if (
+          occ.name === target.name &&
+          occ.defFilePath === target.defFilePath &&
+          occ.defLine === target.defLine &&
+          occ.defColumn === target.defColumn
+        ) {
+          addEdit(fPath, occ.line, occ.column, occ.length);
+        }
+      }
+    }
+
+    return { changes };
+  }
+  
   public getCompletions(
     filePath: string,
     line1: number,

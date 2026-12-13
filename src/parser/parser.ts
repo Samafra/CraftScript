@@ -25,6 +25,7 @@ import {
   IfStmt,
   ImportSpecifier,
   ImportStmt,
+  InterfaceDeclStmt,
   MatchExpr,
   MatchExprArm,
   MatchPattern,
@@ -113,6 +114,18 @@ export class Parser {
         throw new CraftError('Parser', "'struct' solo puede declararse en el nivel superior del archivo", t.line, t.column);
       }
       return this.structDeclaration();
+    }
+    if (this.match(TokenType.INTERFACE)) {
+      if (!isTopLevel) {
+        const t = this.previous();
+        throw new CraftError(
+          'Parser',
+          "'interface' solo puede declararse en el nivel superior del archivo",
+          t.line,
+          t.column
+        );
+      }
+      return this.interfaceDeclaration();
     }
     if (this.match(TokenType.LET, TokenType.CONST)) {
       return this.varDeclaration(this.previous().type === TokenType.CONST);
@@ -239,6 +252,16 @@ export class Parser {
     if (this.match(TokenType.ASYNC)) {
       this.consume(TokenType.FN, "Se esperaba 'fn' después de 'async'");
       const decl = this.fnDeclaration(true);
+      return {
+        kind: 'Export',
+        declaration: decl,
+        line: exportToken.line,
+        column: exportToken.column,
+      };
+    }
+
+    if (this.match(TokenType.INTERFACE)) {
+      const decl = this.interfaceDeclaration();
       return {
         kind: 'Export',
         declaration: decl,
@@ -1290,6 +1313,45 @@ private parseType(): TypeNode {
     };
   }
 
+  private interfaceDeclaration(): InterfaceDeclStmt {
+    const ifaceToken = this.previous();
+    const nameToken = this.consume(TokenType.IDENTIFIER, "Se esperaba un nombre para la 'interface'");
+    const typeParams = this.parseTypeParams();
+    this.consume(TokenType.LBRACE, "Se esperaba '{' después del nombre de la 'interface'");
+
+    const fields: StructField[] = [];
+    const methods: DeclareFnStmt[] = [];
+
+    while (!this.check(TokenType.RBRACE) && !this.isAtEnd()) {
+      if (this.match(TokenType.FN)) {
+        methods.push(this.declareFn());
+      } else {
+        const fieldName = this.consume(TokenType.IDENTIFIER, 'Se esperaba un campo o firma de método (fn)');
+        this.consume(TokenType.COLON, "Se esperaba ':' después del nombre del campo");
+        const typeAnnotation = this.parseType();
+        this.consume(TokenType.SEMICOLON, "Se esperaba ';' después del tipo del campo");
+        fields.push({
+          name: fieldName.lexeme,
+          typeAnnotation,
+          line: fieldName.line,
+          column: fieldName.column,
+        });
+      }
+    }
+
+    this.consume(TokenType.RBRACE, "Se esperaba '}' al final de la 'interface'");
+
+    return {
+      kind: 'InterfaceDecl',
+      name: nameToken.lexeme,
+      typeParams,
+      fields,
+      methods,
+      line: ifaceToken.line,
+      column: ifaceToken.column,
+    };
+  }
+  
   private declareModule(declareToken: Token): DeclareModuleStmt {
     const modToken = this.consume(
       TokenType.STRING,

@@ -461,4 +461,55 @@ describe('TypeChecker', () => {
       (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
     );
   });
+
+  it('soporta interfaces con tipado estructural y genéricos', () => {
+    assert.doesNotThrow(() =>
+      check(`
+        interface Imprimible {
+          fn aTexto(): string;
+        }
+
+        interface ConEtiqueta<T> {
+          valor: T;
+          fn etiqueta(): string;
+        }
+
+        struct Usuario {
+          nombre: string;
+          fn aTexto(): string { return this.nombre; }
+        }
+
+        struct NumeroCaja {
+          valor: number;
+          fn etiqueta(): string { return this.valor.toString(); }
+        }
+
+        fn mostrar(item: Imprimible): void {
+          print(item.aTexto());
+        }
+
+        const u = Usuario { nombre: "Ada" };
+        mostrar(u);
+
+        const lista: Imprimible[] = [u];
+        const caja: ConEtiqueta<number> = NumeroCaja { valor: 7 };
+        print(caja.etiqueta());
+      `)
+    );
+  });
+
+  it('bloquea instanciar interfaces y detecta structs incompatibles', () => {
+    assert.throws(
+      () => check('interface I { x: number; } const i = I { x: 1 };'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('interface I { fn m(): string; } struct S { x: number; } const i: I = S { x: 1 };'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+    assert.throws(
+      () => check('interface I { fn m(): string; } struct S { fn m(): number { return 1; } } const i: I = S {};'),
+      (err: unknown) => err instanceof CraftError && err.phase === 'TypeChecker'
+    );
+  });
 });

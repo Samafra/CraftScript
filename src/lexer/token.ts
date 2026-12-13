@@ -34,6 +34,7 @@ export enum TokenType {
   FINALLY = 'FINALLY',
   THROW = 'THROW',
   DECLARE = 'DECLARE',
+  INTERFACE = 'INTERFACE',
 
   // Operadores compuestos e incremento/decremento
   PLUS_ASSIGN = 'PLUS_ASSIGN',   // +=
@@ -130,4 +131,5 @@ export const KEYWORDS = new Map<string, TokenType>([
   ['finally', TokenType.FINALLY],
   ['throw', TokenType.THROW],
   ['declare', TokenType.DECLARE],
+  ['interface', TokenType.INTERFACE],
 ]);

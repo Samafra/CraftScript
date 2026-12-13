@@ -69,8 +69,12 @@ export class Emitter {
       stmt.kind === 'DeclareVar' ||
       stmt.kind === 'DeclareFn' ||
       stmt.kind === 'DeclareStruct' ||
-      stmt.kind === 'DeclareModule'
+      stmt.kind === 'DeclareModule' ||
+      stmt.kind === 'InterfaceDecl'
     ) {
+      return true;
+    }
+    if (stmt.kind === 'Export' && stmt.declaration.kind === 'InterfaceDecl') {
       return true;
     }
     if (stmt.kind === 'Import') {
@@ -106,6 +110,7 @@ export class Emitter {
       case 'DeclareFn':
       case 'DeclareStruct':
       case 'DeclareModule':
+      case 'InterfaceDecl':
         break;
 
       case 'Import': {
@@ -141,6 +146,7 @@ export class Emitter {
         break;
 
       case 'Export':
+        if (stmt.declaration.kind === 'InterfaceDecl') break;
         this.write(this.indent());
         this.write('export ', stmt);
         if (stmt.declaration.kind === 'StructDecl') {

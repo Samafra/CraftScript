@@ -11,6 +11,7 @@ import {
   ForInStmt,
   ForStmt,
   IfStmt,
+  InterfaceDeclStmt,
   MatchExpr,
   MatchPattern,
   MatchStmt,
@@ -43,6 +44,8 @@ import {
   VOID_TYPE,
   hasTypeVar,
   UNKNOWN_TYPE,
+  instantiateInterface,
+  InterfaceType,
 } from './types.js';
 
 export interface ExportedSymbol {
@@ -220,7 +223,7 @@ export class TypeChecker {
           return symbol.type;
         }
 
-        if (symbol.type.kind !== 'struct') {
+        if (symbol.type.kind !== 'struct' && symbol.type.kind !== 'interface') {
           throw new CraftError(
             'TypeChecker',
             `'${node.name}' no es un tipo válido`,
@@ -235,7 +238,7 @@ export class TypeChecker {
         if (expectedCount === 0 && providedCount > 0) {
           throw new CraftError(
             'TypeChecker',
-            `El struct '${node.name}' no es genérico`,
+            `El tipo '${node.name}' no es genérico`,
             node.line,
             node.column
           );
@@ -243,7 +246,7 @@ export class TypeChecker {
         if (expectedCount > 0 && providedCount === 0) {
           throw new CraftError(
             'TypeChecker',
-            `El struct genérico '${node.name}' requiere ${expectedCount} argumento(s) de tipo`,
+            `El tipo genérico '${node.name}' requiere ${expectedCount} argumento(s) de tipo`,
             node.line,
             node.column
           );
@@ -251,7 +254,7 @@ export class TypeChecker {
         if (expectedCount !== providedCount) {
           throw new CraftError(
             'TypeChecker',
-            `El struct '${node.name}' espera ${expectedCount} argumento(s) de tipo, se recibieron ${providedCount}`,
+            `El tipo '${node.name}' espera ${expectedCount} argumento(s) de tipo, se recibieron ${providedCount}`,
             node.line,
             node.column
           );
@@ -274,7 +277,9 @@ export class TypeChecker {
           return t;
         });
 
-        return instantiateStruct(symbol.type, resolvedArgs);
+        return symbol.type.kind === 'interface'
+          ? instantiateInterface(symbol.type, resolvedArgs)
+          : instantiateStruct(symbol.type, resolvedArgs);
       }
     }
   }
@@ -283,9 +288,16 @@ export class TypeChecker {
     if (isTopLevel) {
       // 1. Pre-registro de structs locales y externos (declare struct)
       for (const stmt of statements) {
-        if (stmt.kind === 'StructDecl' || stmt.kind === 'DeclareStruct') {
+        if (
+          stmt.kind === 'StructDecl' ||
+          stmt.kind === 'DeclareStruct' ||
+          stmt.kind === 'InterfaceDecl'
+        ) {
           this.registerStructShell(stmt);
-        } else if (stmt.kind === 'Export' && stmt.declaration.kind === 'StructDecl') {
+        } else if (
+          stmt.kind === 'Export' &&
+          (stmt.declaration.kind === 'StructDecl' || stmt.declaration.kind === 'InterfaceDecl')
+        ) {
           this.registerStructShell(stmt.declaration);
         }
       }
@@ -306,9 +318,16 @@ export class TypeChecker {
 
       // 4. Resolver campos y métodos de structs
       for (const stmt of statements) {
-        if (stmt.kind === 'StructDecl' || stmt.kind === 'DeclareStruct') {
+        if (
+          stmt.kind === 'StructDecl' ||
+          stmt.kind === 'DeclareStruct' ||
+          stmt.kind === 'InterfaceDecl'
+        ) {
           this.resolveStructFields(stmt);
-        } else if (stmt.kind === 'Export' && stmt.declaration.kind === 'StructDecl') {
+        } else if (
+          stmt.kind === 'Export' &&
+          (stmt.declaration.kind === 'StructDecl' || stmt.declaration.kind === 'InterfaceDecl')
+        ) {
           this.resolveStructFields(stmt.declaration);
         }
       }
@@ -338,7 +357,7 @@ export class TypeChecker {
     }
   }
 
-  private registerStructShell(stmt: StructDeclStmt | DeclareStructStmt): void {
+  private registerStructShell(stmt: StructDeclStmt | DeclareStructStmt | InterfaceDeclStmt): void {
     let typeParams: TypeVarType[] | undefined;
     if (stmt.typeParams && stmt.typeParams.length > 0) {
       const seen = new Set<string>();
@@ -346,7 +365,7 @@ export class TypeChecker {
         if (seen.has(tp.name)) {
           throw new CraftError(
             'TypeChecker',
-            `Parámetro de tipo duplicado '${tp.name}' en el struct '${stmt.name}'`,
+            `Parámetro de tipo duplicado '${tp.name}' en '${stmt.name}'`,
             tp.line,
             tp.column
           );
@@ -356,15 +375,26 @@ export class TypeChecker {
       });
     }
 
+    const baseObj =
+      stmt.kind === 'InterfaceDecl'
+        ? {
+            kind: 'interface' as const,
+            name: stmt.name,
+            typeParams,
+            fields: new Map<string, CraftType>(),
+            methods: new Map<string, FunctionType>(),
+          }
+        : {
+            kind: 'struct' as const,
+            name: stmt.name,
+            isAmbient: stmt.kind === 'DeclareStruct',
+            typeParams,
+            fields: new Map<string, CraftType>(),
+            methods: new Map<string, FunctionType>(),
+          };
+
     this.currentScope.define(stmt.name, {
-      type: {
-        kind: 'struct',
-        name: stmt.name,
-        isAmbient: stmt.kind === 'DeclareStruct',
-        typeParams,
-        fields: new Map<string, CraftType>(),
-        methods: new Map<string, FunctionType>(),
-      },
+      type: baseObj,
       isConst: true,
       isType: true,
       line: stmt.line,
@@ -372,11 +402,11 @@ export class TypeChecker {
     });
   }
 
-  private resolveStructFields(stmt: StructDeclStmt | DeclareStructStmt): void {
+  private resolveStructFields(stmt: StructDeclStmt | DeclareStructStmt | InterfaceDeclStmt): void {
     const symbol = this.currentScope.lookup(stmt.name, stmt.line, stmt.column);
-    if (symbol.type.kind !== 'struct') return;
+    if (symbol.type.kind !== 'struct' && symbol.type.kind !== 'interface') return;
 
-    const structType: StructType = symbol.type;
+    const structType: StructType | InterfaceType = symbol.type;
     const prevScope = this.currentScope;
 
     if (structType.typeParams && stmt.typeParams) {
@@ -591,7 +621,11 @@ export class TypeChecker {
         );
       }
 
-      if (exported.isType && exported.type.kind === 'struct' && exported.type.isAmbient) {
+      if (
+        exported.isType &&
+        (exported.type.kind === 'interface' ||
+          (exported.type.kind === 'struct' && exported.type.isAmbient))
+      ) {
         spec.isTypeOnly = true;
       }
 
@@ -781,6 +815,7 @@ export class TypeChecker {
       case 'DeclareFn':
       case 'DeclareStruct':
       case 'DeclareModule':
+      case 'InterfaceDecl':
         break;
 
       case 'StructDecl':
@@ -1805,6 +1840,14 @@ export class TypeChecker {
 
       case 'StructLiteral': {
         const symbol = this.currentScope.lookup(expr.structName, expr.line, expr.column);
+        if (symbol.isType && symbol.type.kind === 'interface') {
+          throw new CraftError(
+            'TypeChecker',
+            `No se puede instanciar la interfaz '${expr.structName}' directamente; usa un 'struct' compatible`,
+            expr.line,
+            expr.column
+          );
+        }
         if (!symbol.isType || symbol.type.kind !== 'struct') {
           throw new CraftError(
             'TypeChecker',
@@ -2076,7 +2119,7 @@ export class TypeChecker {
               expr.target.column
             );
           }
-          if (objType.kind !== 'struct') {
+          if (objType.kind !== 'struct' && objType.kind !== 'interface') {
             throw new CraftError(
               'TypeChecker',
               `La propiedad '${expr.target.property}' de '${typeToString(objType)}' es de solo lectura`,
@@ -2470,7 +2513,7 @@ export class TypeChecker {
               expr.target.column
             );
           }
-          if (objType.kind !== 'struct') {
+          if (objType.kind !== 'struct' && objType.kind !== 'interface') {
             throw new CraftError(
               'TypeChecker',
               `La propiedad '${expr.target.property}' de '${typeToString(objType)}' es de solo lectura`,
@@ -2590,7 +2633,7 @@ export class TypeChecker {
       );
     }
 
-    if (objType.kind === 'struct') {
+    if (objType.kind === 'struct' || objType.kind === 'interface') {
       const fieldType = objType.fields.get(expr.property);
       if (fieldType) return fieldType;
       if (objType.methods.has(expr.property)) {
@@ -2644,7 +2687,7 @@ export class TypeChecker {
     }
 
     // Campos de tipo función dentro de un struct (ej. boton.onClick("ok"))
-    if (objType.kind === 'struct') {
+    if (objType.kind === 'struct' || objType.kind === 'interface') {
       const fnType = objType.methods.get(method) ?? objType.fields.get(method);
       if (fnType && fnType.kind === 'function') {
         if (args.length !== fnType.params.length) {

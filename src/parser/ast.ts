@@ -56,6 +56,7 @@ export type Statement =
   | DeclareFnStmt
   | DeclareStructStmt
   | DeclareModuleStmt
+  | InterfaceDeclStmt
   | StructDeclStmt
   | VarDeclStmt
   | FnDeclStmt
@@ -112,7 +113,15 @@ export interface ImportStmt extends Position {
 
 export interface ExportStmt extends Position {
   kind: 'Export';
-  declaration: VarDeclStmt | FnDeclStmt | StructDeclStmt;
+  declaration: VarDeclStmt | FnDeclStmt | StructDeclStmt | InterfaceDeclStmt;
+}
+
+export interface InterfaceDeclStmt extends Position {
+  kind: 'InterfaceDecl';
+  name: string;
+  typeParams?: TypeParam[];
+  fields: StructField[];
+  methods: DeclareFnStmt[];
 }
 
 export interface DeclareVarStmt extends Position {

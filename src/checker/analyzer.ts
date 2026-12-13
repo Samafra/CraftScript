@@ -1,6 +1,7 @@
 import { dirname, resolve } from 'node:path';
 import {
   Expression,
+  InterfaceDeclStmt,
   Program,
   Statement,
   StructDeclStmt,
@@ -244,6 +245,14 @@ export class SemanticAnalyzer {
           kind: 'struct',
           type: { kind: 'struct', name: stmt.name, fields: new Map(), methods: new Map() },
         });
+      } else if (stmt.kind === 'InterfaceDecl') {
+        currentScope().set(stmt.name, {
+          filePath,
+          line: stmt.line,
+          column: stmt.column + 10,
+          kind: 'struct',
+          type: { kind: 'struct', name: stmt.name, fields: new Map(), methods: new Map() },
+        });
       }
     }
 
@@ -272,7 +281,7 @@ export class SemanticAnalyzer {
           let memberDef: { filePath: string; line: number; column: number } | null = null;
           let isMethod = false;
 
-          if (objType && objType.kind === 'struct') {
+          if (objType && (objType.kind === 'struct' || objType.kind === 'interface')) {
             const field = objType.fields.get(expr.property);
             const method = objType.methods.get(expr.property);
             if (method) {
@@ -519,6 +528,45 @@ export class SemanticAnalyzer {
               popScope();
             }
             break;
+          case 'InterfaceDecl':
+            symbols.push({
+              name: stmt.name,
+              kind: 'struct',
+              type: { kind: 'struct', name: stmt.name, fields: new Map(), methods: new Map() },
+              line: stmt.line,
+              column: stmt.column + 10,
+              length: stmt.name.length,
+              defFilePath: filePath,
+              defLine: stmt.line,
+              defColumn: stmt.column + 10,
+            });
+            for (const f of stmt.fields) {
+              symbols.push({
+                name: f.name,
+                kind: 'field',
+                type: { kind: 'primitive', name: 'string' },
+                line: f.line,
+                column: f.column,
+                length: f.name.length,
+                defFilePath: filePath,
+                defLine: f.line,
+                defColumn: f.column,
+              });
+            }
+            for (const m of stmt.methods) {
+              symbols.push({
+                name: m.name,
+                kind: 'method',
+                type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
+                line: m.line,
+                column: m.column + 3,
+                length: m.name.length,
+                defFilePath: filePath,
+                defLine: m.line,
+                defColumn: m.column + 3,
+              });
+            }
+            break;
           case 'If':
             checkExpr(stmt.condition);
             pushScope();
@@ -692,10 +740,14 @@ export class SemanticAnalyzer {
   ): { filePath: string; line: number; column: number } | null {
     for (const [fPath, mod] of this.modules) {
       for (const stmt of mod.ast.body) {
-        let sDecl: StructDeclStmt | null = null;
-        if (stmt.kind === 'StructDecl' && stmt.name === structName) {
+        let sDecl: StructDeclStmt | InterfaceDeclStmt | null = null;
+        if ((stmt.kind === 'StructDecl' || stmt.kind === 'InterfaceDecl') && stmt.name === structName) {
           sDecl = stmt;
-        } else if (stmt.kind === 'Export' && stmt.declaration.kind === 'StructDecl' && stmt.declaration.name === structName) {
+        } else if (
+          stmt.kind === 'Export' &&
+          (stmt.declaration.kind === 'StructDecl' || stmt.declaration.kind === 'InterfaceDecl') &&
+          stmt.declaration.name === structName
+        ) {
           sDecl = stmt.declaration;
         }
 

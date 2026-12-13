@@ -422,4 +422,46 @@ describe('End-to-End (Compilación, Módulos, Ejecución y Source Maps)', () => 
     assert.equal(res.status, 0);
     assert.equal(res.stdout.trim(), 'sqrt=9');
   });
+
+  it('ejecuta polimorfismo estructural con interfaces exportadas entre módulos', () => {
+    const res = runCraftFiles(
+      {
+        'contratos.csc': `
+          export interface Imprimible {
+            fn aTexto(): string;
+          }
+        `,
+        'main.csc': `
+          import { Imprimible } from "./contratos.csc";
+
+          struct Persona {
+            nombre: string;
+            fn aTexto(): string { return \`Persona:\${this.nombre}\`; }
+          }
+
+          struct Articulo {
+            titulo: string;
+            precio: number;
+            fn aTexto(): string { return \`Articulo:\${this.titulo}(\${this.precio})\`; }
+          }
+
+          fn imprimirTodos(items: Imprimible[]): void {
+            for (const item in items) {
+              print(item.aTexto());
+            }
+          }
+
+          const lista: Imprimible[] = [
+            Persona { nombre: "Ada" },
+            Articulo { titulo: "Libro", precio: 25 }
+          ];
+          imprimirTodos(lista);
+        `,
+      },
+      'main.csc'
+    );
+
+    assert.equal(res.status, 0);
+    assert.equal(res.stdout.trim(), 'Persona:Ada\nArticulo:Libro(25)');
+  });
 });

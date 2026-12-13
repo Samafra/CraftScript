@@ -93,6 +93,13 @@
             "1": { "name": "storage.type.struct.craftscript" },
             "2": { "name": "entity.name.type.struct.craftscript" }
           }
+        },
+        {
+          "match": "\\b(interface)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.interface.craftscript" },
+            "2": { "name": "entity.name.type.interface.craftscript" }
+          }
         }
       ]
     },
@@ -104,7 +111,7 @@
         },
         {
           "name": "storage.type.craftscript",
-          "match": "\\b(let|const|fn|struct|async|declare)\\b"
+          "match": "\\b(let|const|fn|struct|interface|async|declare)\\b"
         },
         {
           "name": "support.function.builtin.craftscript",

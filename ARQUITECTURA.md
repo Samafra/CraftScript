@@ -74,18 +74,19 @@ craftscript/
 - `(T1, T2) => R`: Tipos de función para callbacks, variables y campos de struct.
 - `Genéricos`: Funciones y structs parametrizados con `<T, U...>` e inferencia automática.
 - `Promise<T>`: Tipo para operaciones asíncronas devueltas por funciones async.
+- `interface`: Contratos estructurales para polimorfismo (sin código en JS).
 
 ### 4.2 Palabras Reservadas
-`let`, `const`, `fn`, `struct`, `return`, `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `true`, `false`, `null`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`, `match`, `this`, `async`, `await`, `try`, `catch`, `finally`, `throw`, `declare`.
+`let`, `const`, `fn`, `struct`, `return`, `if`, `else`, `while`, `for`, `in`, `break`, `continue`, `true`, `false`, `null`, `void`, `number`, `string`, `boolean`, `print`, `import`, `export`, `from`, `as`, `match`, `this`, `async`, `await`, `try`, `catch`, `finally`, `throw`, `declare`, `interface`.
 
 ### 4.3 Gramática Formal (EBNF simplificada)
 
 ```ebnf
-Program        := (ImportStmt | ExportStmt | StructDecl | Statement | DeclareStmt)* EOF ;
+Program        := (ImportStmt | ExportStmt | StructDecl | Statement | DeclareStmt | InterfaceDecl)* EOF ;
 
 ImportStmt     := "import" "{" ImportSpec ("," ImportSpec)* ","? "}" "from" STRING ";" ;
 ImportSpec     := IDENTIFIER ("as" IDENTIFIER)? ;
-ExportStmt     := "export" (VarDecl | FnDecl | StructDecl) ;
+ExportStmt     := "export" (VarDecl | FnDecl | StructDecl | InterfaceDecl) ;
 StructDecl     := "struct" IDENTIFIER ("<" TypeParams ">")? "{" (IDENTIFIER ":" Type ";" | FnDecl)* "}" ;
 
 Statement      := VarDecl
@@ -110,6 +111,7 @@ TypeParams     := IDENTIFIER ("," IDENTIFIER)* ;
 TypeArgs       := Type ("," Type)* ;
 ParamList      := Param ("," Param)* ;
 Param          := IDENTIFIER ":" Type ;
+InterfaceDecl  := "interface" IDENTIFIER ("<" TypeParams ">")? "{" (IDENTIFIER ":" Type ";" | DeclareFn)* "}" ;
 
 IfStmt         := "if" "(" Expression ")" Block ("else" (Block | IfStmt))? ;
 WhileStmt      := "while" "(" Expression ")" Block ;
@@ -191,6 +193,6 @@ ArrayLiteral   := "[" (Expression ("," Expression)*)? "]" ;
 - [x] v0.4: LSP Avanzado en VS Code (Hover, Ir a Definición y Autocompletado)
 - [x] v0.5: Manejo de errores (`try` / `catch` / `finally` y `throw`)
 - [x] v0.5: Interoperabilidad con JS / Node (`declare` e imports externos)
-- [ ] v0.5: Interfaces (`interface`) y polimorfismo estructural
+- [x] v0.5: Interfaces (`interface`) y polimorfismo estructural
 - [ ] v0.5: Desestructuración y operador Spread (`...`)
 - [ ] v0.5: Rename Symbol (`F2`) en VS Code y formateador `craftc fmt`

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { Lexer } from '../lexer/lexer.js';
 import { KEYWORDS, TokenType, Token } from '../lexer/token.js';
-import { JS_RESERVED_BINDINGS } from './checker.js';
+import { AliasOccurrence, JS_RESERVED_BINDINGS } from './checker.js';
 import { dirname, resolve } from 'node:path';
 import {
   Expression,
@@ -20,7 +20,7 @@ import { pathToFileURL } from 'node:url';
 
 export interface SymbolOccurrence {
   name: string;
-  kind: 'variable' | 'function' | 'parameter' | 'struct' | 'field' | 'method';
+  kind: 'variable' | 'function' | 'parameter' | 'struct' | 'field' | 'method' | 'type';
   type: CraftType;
   line: number;
   column: number;
@@ -28,6 +28,7 @@ export interface SymbolOccurrence {
   defFilePath: string;
   defLine: number;
   defColumn: number;
+  defLength?: number;
   // Solo bindings con identidad léxica comprobable son renombrables.
   renameSafe?: boolean;
 }
@@ -67,9 +68,16 @@ interface ScopeEntry {
   renameSafe?: boolean;
 }
 
+interface AnalyzedModule {
+  filePath: string;
+  ast: Program;
+  nodeTypes?: Map<Expression, CraftType>;
+  aliasOccurrences?: AliasOccurrence[];
+}
+
 export class SemanticAnalyzer {
   constructor(
-    private readonly modules: Map<string, { filePath: string; ast: Program; nodeTypes?: Map<Expression, CraftType> }>,
+    private readonly modules: Map<string, AnalyzedModule>,
     private readonly openDocuments?: Map<string, string>
   ) {}
 
@@ -79,6 +87,7 @@ export class SemanticAnalyzer {
 
     const kindPrefix =
       symbol.kind === 'function' ? 'function' :
+      symbol.kind === 'type' ? 'type' :
       symbol.kind === 'struct' ? 'struct' :
       symbol.kind === 'method' ? 'method' :
       symbol.kind === 'field' ? 'field' :
@@ -108,7 +117,7 @@ export class SemanticAnalyzer {
       filePath: symbol.defFilePath,
       line: symbol.defLine,
       column: symbol.defColumn,
-      length: symbol.length,
+      length: symbol.defLength ?? symbol.length,
     };
   }
 
@@ -221,7 +230,7 @@ export class SemanticAnalyzer {
 
     const items: CompletionItemData[] = [];
     const keywords = [
-      'let', 'const', 'fn', 'struct', 'if', 'else', 'while', 'for', 'in',
+      'let', 'const', 'fn', 'struct', 'type', 'if', 'else', 'while', 'for', 'in',
       'match', 'return', 'print', 'import', 'export', 'from', 'as', 'async',
       'await', 'true', 'false', 'null', 'this',
     ];
@@ -243,6 +252,25 @@ export class SemanticAnalyzer {
       });
     }
 
+    const mod = this.modules.get(filePath) ?? this.findModuleByPath(filePath);
+    const seen = new Set(items.map(item => item.label));
+    for (const occ of mod?.aliasOccurrences ?? []) {
+      if (!occ.binding || seen.has(occ.name)) continue;
+      seen.add(occ.name);
+      const params = occ.alias.typeParams.map(param => param.name);
+      const generic = params.length ? `<${params.join(', ')}>` : '';
+      items.push({ label: occ.name, kind: 'type',
+        detail: `type ${occ.name}${generic} = ${typeToString(occ.type)}` });
+    }
+    // El fallback sintáctico aún muestra alias declarados aunque el documento
+    // presente errores semánticos. No inventa tipos ni definiciones.
+    for (const stmt of mod?.ast.body ?? []) {
+      const decl = stmt.kind === 'Export' ? stmt.declaration : stmt;
+      if (decl.kind === 'TypeAlias' && !seen.has(decl.name)) {
+        seen.add(decl.name);
+        items.push({ label: decl.name, kind: 'type' });
+      }
+    }
     return items;
   }
 
@@ -270,9 +298,16 @@ export class SemanticAnalyzer {
 
   private collectAllSymbolsInModule(
     filePath: string,
-    mod: { filePath: string; ast: Program; nodeTypes?: Map<Expression, CraftType> }
+    mod: AnalyzedModule
   ): SymbolOccurrence[] {
-    const symbols: SymbolOccurrence[] = [];
+    // Las referencias de alias proceden directamente del checker, por lo
+    // que respetan la resolución léxica y la identidad entre módulos.
+    const symbols: SymbolOccurrence[] = (mod.aliasOccurrences ?? []).map(occ => ({
+      name: occ.name, kind: 'type', type: occ.type, line: occ.line, column: occ.column,
+      length: occ.name.length, defFilePath: occ.alias.filePath,
+      defLine: occ.alias.position.line, defColumn: occ.alias.position.column,
+      defLength: occ.alias.name.length, renameSafe: false,
+    }));
     const nodeTypes = mod.nodeTypes ?? new Map<Expression, CraftType>();
     const scopeStack: Array<Map<string, ScopeEntry>> = [new Map()];
 
@@ -309,7 +344,7 @@ export class SemanticAnalyzer {
         });
       } else if (stmt.kind === 'Export') {
         const d = stmt.declaration;
-        if (d.kind === 'VarDecl') continue;
+        if (d.kind === 'VarDecl' || d.kind === 'TypeAlias') continue;
         currentScope().set(d.name, {
           filePath,
           line: d.line,
@@ -916,6 +951,7 @@ export class SemanticAnalyzer {
               if (s.kind === 'Export') {
                 const d = s.declaration;
                 if (d.name === spec.imported) {
+                  if (d.kind === 'TypeAlias') return null;
                   if (stmt.isExternal) return null;
                   if (spec.aliasPosition && !original) return {
                     filePath: currentFile, ...spec.aliasPosition,

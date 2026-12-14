@@ -240,6 +240,36 @@ describe('LSP Server Avanzado', () => {
       assert.equal((await waitFor(m => m.id === 21)).error?.code, -32601);
       server.stdin.write('Content-Length: 1\r\n\r\n{');
       assert.equal((await waitFor(m => m.id === null)).error?.code, -32700);
+      // G.1: referencias de tipo obtenidas del checker y no de heurísticas.
+      const aliasesFile = join(tempDir, 'aliases.csc');
+      writeFileSync(aliasesFile, 'export type LongType<T> = T[];');
+      const aliasDoc = join(tempDir, 'alias-use.csc');
+      const aliasCode = 'import { LongType as Seq } from "./aliases";\nlet items: Seq<number> = [1];';
+      writeFileSync(aliasDoc, aliasCode);
+      send({ jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
+        textDocument: { uri: uri(aliasDoc), text: aliasCode, version: 1 },
+      } });
+      const aliasParams = { textDocument: { uri: uri(aliasDoc) }, position: { line: 1, character: 11 } };
+      send({ jsonrpc: '2.0', id: 23, method: 'textDocument/hover', params: aliasParams });
+      const aliasHover = (await waitFor(m => m.id === 23)).result as { contents: { value: string } };
+      assert.match(aliasHover.contents.value, /Seq: number\[\]/);
+      send({ jsonrpc: '2.0', id: 24, method: 'textDocument/definition', params: aliasParams });
+      assert.deepEqual((await waitFor(m => m.id === 24)).result, {
+        uri: uri(aliasesFile), range: { start: { line: 0, character: 12 }, end: { line: 0, character: 20 } },
+      });
+      send({ jsonrpc: '2.0', id: 25, method: 'textDocument/completion', params: aliasParams });
+      const aliasItems = (await waitFor(m => m.id === 25)).result as Array<{ label: string; kind: number }>;
+      assert.ok(aliasItems.some(item => item.label === 'Seq' && item.kind === 7));
+      send({ jsonrpc: '2.0', id: 26, method: 'textDocument/prepareRename', params: aliasParams });
+      assert.equal((await waitFor(m => m.id === 26)).result, null);
+      send({ jsonrpc: '2.0', method: 'textDocument/didChange', params: {
+        textDocument: { uri: uri(aliasDoc), version: 2 },
+        contentChanges: [{ text: 'type Invalid = Invalid;' }],
+      } });
+      const aliasDiagnostic = await waitFor(m => m.method === 'textDocument/publishDiagnostics' &&
+        m.params?.uri === uri(aliasDoc) && Boolean(m.params.diagnostics?.some(d => /circular/i.test(d.message))));
+      assert.equal(aliasDiagnostic.params?.diagnostics?.[0].severity, 1);
+
       send({ jsonrpc: '2.0', id: 22, method: 'shutdown' });
       assert.equal((await waitFor(m => m.id === 22)).result, null);
 

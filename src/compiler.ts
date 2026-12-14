@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, resolve, sep } from 'node:path';
 import { CraftType } from './checker/types.js';
-import { ExportedSymbol, TypeChecker } from './checker/checker.js';
+import { AliasOccurrence, ExportedSymbol, TypeChecker } from './checker/checker.js';
 import { Emitter } from './codegen/emitter.js';
 import { RawSourceMap } from './codegen/sourcemap.js';
 import { Lexer } from './lexer/lexer.js';
@@ -16,6 +16,7 @@ export interface CompiledModule {
   sourceMap: RawSourceMap;
   exports: Map<string, ExportedSymbol>;
   nodeTypes: Map<Expression, CraftType>;
+  aliasOccurrences: AliasOccurrence[];
 }
 
 export interface CompiledProject {
@@ -105,7 +106,7 @@ export function compileProject(
 
         const depModule = compileFile(depAbsPath);
         return depModule.exports;
-      });
+      }, absPath);
 
       const exports = checker.check(ast);
       const emitter = new Emitter(checker.nodeTypes);
@@ -122,6 +123,7 @@ export function compileProject(
         sourceMap,
         exports,
         nodeTypes: checker.nodeTypes,
+        aliasOccurrences: checker.aliasOccurrences,
       };
       modules.set(absPath, compiled);
       return compiled;

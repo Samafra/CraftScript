@@ -268,3 +268,37 @@ DestructElem    := "..."? IDENTIFIER ;
   automáticamente. El CLI no depende de paquetes de terceros en ejecución.
 - Los ejemplos válidos y los fallos intencionales están identificados en el
   [README](README.md). El proyecto conserva la licencia ISC ya declarada.
+
+## 11. Ampliación del sistema de tipos — G.1: alias
+
+Los alias son transparentes: se expanden al tipo subyacente y no introducen
+identidad nominal, constructores ni valores JavaScript.
+
+```csc
+type Id = number;
+type Optional<T> = T | null;
+export type List<T> = T[];
+type Result = Optional<List<Id>>;
+```
+
+Gramática: `type IDENTIFIER [<parametros>] = tipo ;`, con `export` opcional.
+Solo se admiten declaraciones de nivel superior. `type` es contextual para
+mantener compatibles campos, variables y funciones con ese nombre. Se resuelven
+alias adelantados y cadenas de alias, incluyendo parámetros genéricos;
+se comprueban todos, aunque no se usen. Se rechazan ciclos de expansión,
+nombres no declarados, aridad incorrecta y declaraciones duplicadas. El
+argumento genérico `void` sigue prohibido; un alias directo de `void` es válido
+como tipo de retorno. El tipo incorporado Promise no puede redefinirse con un alias.
+
+Los alias pueden representar primitivos, uniones, arreglos, funciones,
+promesas, structs e interfaces, incluidos los genéricos. Se importan con la
+sintaxis existente (`import { List as Items } from "./types";`). El emisor
+elimina las declaraciones y bindings de tipo, conservando el efecto lateral de
+evaluar el módulo importado. Un alias de struct no sustituye al constructor
+original. No se admiten alias recursivos, locales ni declaraciones de alias
+dentro de `declare module` en esta fase.
+
+El LSP ofrece diagnósticos, Hover, Ir a definición y completado de alias;
+F2 para alias permanece deshabilitado hasta verificar el renombrado de todos
+los casos de referencias de tipo entre módulos. El ejemplo ejecutable está
+en `examples/alias_tipos.csc`.

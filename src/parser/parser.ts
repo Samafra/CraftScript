@@ -48,6 +48,7 @@ import {
   TemplatePartNode,
   ThrowStmt,
   TryStmt,
+  TypeAliasStmt,
   TypeNode,
   TypeParam,
   UnaryOp,
@@ -118,6 +119,13 @@ export class Parser {
         throw new CraftError('Parser', "'struct' solo puede declararse en el nivel superior del archivo", t.line, t.column);
       }
       return this.structDeclaration();
+    }
+    if (this.matchTypeAliasKeyword()) {
+      if (!isTopLevel) {
+        const t = this.previous();
+        throw new CraftError('Parser', "'type' solo puede declararse en el nivel superior del archivo", t.line, t.column);
+      }
+      return this.typeAliasDeclaration();
     }
     if (this.match(TokenType.INTERFACE)) {
       if (!isTopLevel) {
@@ -275,6 +283,15 @@ export class Parser {
       };
     }
 
+    if (this.matchTypeAliasKeyword()) {
+      return {
+        kind: 'Export',
+        declaration: this.typeAliasDeclaration(),
+        line: exportToken.line,
+        column: exportToken.column,
+      };
+    }
+
     if (this.match(TokenType.INTERFACE)) {
       const decl = this.interfaceDeclaration();
       return {
@@ -288,10 +305,33 @@ export class Parser {
     const unexpected = this.peek();
     throw new CraftError(
       'Parser',
-      "Solo se pueden exportar declaraciones 'let', 'const', 'fn' o 'struct'",
+      "Solo se pueden exportar declaraciones 'let', 'const', 'fn', 'struct', 'interface' o 'type'",
       unexpected.line,
       unexpected.column
     );
+  }
+
+  // 'type' es contextual: ampliamos la gramática sin invalidar un binding,
+  // campo o función existente llamado type (incluidos imports de JavaScript).
+  private matchTypeAliasKeyword(): boolean {
+    if (!this.check(TokenType.IDENTIFIER) || this.peek().lexeme !== 'type' ||
+        this.tokens[this.current + 1]?.type !== TokenType.IDENTIFIER) return false;
+    this.advance();
+    return true;
+  }
+
+  private typeAliasDeclaration(): TypeAliasStmt {
+    const keyword = this.previous();
+    const name = this.consume(TokenType.IDENTIFIER, "Se esperaba el nombre del alias de tipo");
+    const typeParams = this.parseTypeParams();
+    this.consume(TokenType.ASSIGN, "Se esperaba '=' después del nombre del alias");
+    const target = this.parseType();
+    this.consume(TokenType.SEMICOLON, "Se esperaba ';' después del alias de tipo");
+    return {
+      kind: 'TypeAlias', name: name.lexeme,
+      namePosition: { line: name.line, column: name.column },
+      typeParams, target, line: keyword.line, column: keyword.column,
+    };
   }
 
   private structDeclaration(): StructDeclStmt {

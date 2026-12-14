@@ -59,6 +59,20 @@ dependencias externas declaradas por el programa. En un navegador usar
 `<script type="module">` y un servidor HTTP; las APIs exclusivas de Node no
 están disponibles allí.
 
+## Alias de tipos
+
+```csc
+type Identificador = number;
+type Opcional<T> = T | null;
+export type Lista<T> = T[];
+let ids: Lista<Identificador> = [1, 2, 3];
+```
+
+Los alias son puramente estáticos, incluidos los genéricos; la sintaxis de
+importación existente permite importar o renombrar un alias. Los alias se
+declaran en el nivel superior y no pueden tener ciclos ni usarse como valores
+o constructores. Ver `examples/alias_tipos.csc`.
+
 ## Ejemplos y validación
 
 - Los archivos de `examples/` son válidos, salvo los fallos intencionales.

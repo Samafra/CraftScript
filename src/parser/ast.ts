@@ -57,6 +57,7 @@ export type Statement =
   | DeclareStructStmt
   | DeclareModuleStmt
   | InterfaceDeclStmt
+  | TypeAliasStmt
   | StructDeclStmt
   | VarDeclStmt
   | DestructureDeclStmt
@@ -118,7 +119,16 @@ export interface ImportStmt extends Position {
 
 export interface ExportStmt extends Position {
   kind: 'Export';
-  declaration: VarDeclStmt | FnDeclStmt | StructDeclStmt | InterfaceDeclStmt;
+  declaration: VarDeclStmt | FnDeclStmt | StructDeclStmt | InterfaceDeclStmt | TypeAliasStmt;
+}
+
+// Declaración puramente estática; no crea un binding JavaScript.
+export interface TypeAliasStmt extends Position {
+  kind: 'TypeAlias';
+  name: string;
+  namePosition: Position;
+  typeParams?: TypeParam[];
+  target: TypeNode;
 }
 
 export interface InterfaceDeclStmt extends Position {

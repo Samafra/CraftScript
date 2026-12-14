@@ -19,7 +19,9 @@ import {
   Program,
   Statement,
   StructDeclStmt,
+  TypeAliasStmt,
   TypeNode,
+  Position,
 } from '../parser/ast.js';
 import { CraftError } from '../utils/errors.js';
 import {
@@ -48,10 +50,28 @@ import {
   InterfaceType,
 } from './types.js';
 
+// Los alias se expanden a los CraftType existentes: no son tipos nominales
+// ni constructores. El metadato separado conserva la identidad para imports/LSP.
+export interface TypeAliasInfo {
+  name: string;
+  position: Position;
+  filePath: string;
+  typeParams: TypeVarType[];
+  target?: CraftType;
+}
+
+export interface AliasOccurrence extends Position {
+  name: string;
+  alias: TypeAliasInfo;
+  type: CraftType;
+  binding: boolean;
+}
+
 export interface ExportedSymbol {
   type: CraftType;
   isConst: boolean;
   isType: boolean;
+  typeAlias?: TypeAliasInfo;
 }
 
 export type ImportResolver = (
@@ -67,6 +87,7 @@ interface SymbolInfo {
   // puedan reasignarse localmente.
   liveImport?: boolean;
   ambient?: boolean;
+  typeAlias?: TypeAliasInfo;
   isType: boolean;
   line: number;
   column: number;
@@ -93,7 +114,7 @@ class Scope {
   ) {}
 
   public define(name: string, info: SymbolInfo): void {
-    const runtimeBinding = !info.isType || (info.type.kind === 'struct' && !info.type.isAmbient);
+    const runtimeBinding = !info.isType || (!info.typeAlias && info.type.kind === 'struct' && !info.type.isAmbient);
     if (runtimeBinding && (JS_RESERVED_BINDINGS.has(name) || (name === 'globalThis' && !info.ambient))) {
       throw new CraftError('TypeChecker', `Identificador reservado por el backend JavaScript: '${name}'`, info.line, info.column);
     }
@@ -159,6 +180,9 @@ class Scope {
 
 export class TypeChecker {
   public readonly nodeTypes = new Map<Expression, CraftType>();
+  public readonly aliasOccurrences: AliasOccurrence[] = [];
+  private aliasDeclarations = new Map<TypeAliasInfo, { stmt: TypeAliasStmt; scope: Scope; symbol: SymbolInfo }>();
+  private resolvingAliases = new Set<TypeAliasInfo>();
   private currentScope = new Scope();
   private currentReturnType: CraftType | null = null;
   private collectedReturns: CraftType[] | null = null;
@@ -169,11 +193,14 @@ export class TypeChecker {
   private exports = new Map<string, ExportedSymbol>();
   private declaredModules = new Map<string, Map<string, ExportedSymbol>>();
 
-  constructor(private readonly resolveImport?: ImportResolver) {}
+  constructor(private readonly resolveImport?: ImportResolver, private readonly filePath = '') {}
 
   public check(program: Program): Map<string, ExportedSymbol> {
     this.exports = new Map<string, ExportedSymbol>();
     this.declaredModules = new Map<string, Map<string, ExportedSymbol>>();
+    this.aliasDeclarations.clear();
+    this.resolvingAliases.clear();
+    this.aliasOccurrences.length = 0;
     this.checkStatements(program.body, true);
     return this.exports;
   }
@@ -244,6 +271,29 @@ export class TypeChecker {
             node.line,
             node.column
           );
+        }
+
+        if (symbol.typeAlias) {
+          const alias = symbol.typeAlias;
+          const args = node.typeArgs ?? [];
+          if (args.length !== alias.typeParams.length) {
+            throw new CraftError('TypeChecker',
+              `El alias de tipo '${node.name}' espera ${alias.typeParams.length} argumento(s) de tipo, se recibieron ${args.length}`,
+              node.line, node.column);
+          }
+          // Los argumentos pertenecen al ámbito de uso, no al de declaración.
+          const resolvedArgs = args.map(arg => {
+            const t = this.resolveType(arg);
+            if (areTypesEqual(t, VOID_TYPE)) {
+              throw new CraftError('TypeChecker', "No se puede pasar 'void' como argumento de tipo genérico", arg.line, arg.column);
+            }
+            return t;
+          });
+          const target = this.resolveAlias(alias, node);
+          const subst = new Map(alias.typeParams.map((param, i) => [param, resolvedArgs[i]]));
+          const expanded = args.length ? substituteType(target, subst) : target;
+          this.aliasOccurrences.push({ name: node.name, line: node.line, column: node.column, alias, type: expanded, binding: false });
+          return expanded;
         }
 
         if (symbol.type.kind === 'typeVar') {
@@ -337,19 +387,28 @@ export class TypeChecker {
         }
       }
 
-      // 2. Registrar módulos externos declarados (declare module "...")
+      // 2. Pre-registrar alias: pueden referirse a otros alias adelantados.
       for (const stmt of statements) {
-        if (stmt.kind === 'DeclareModule') {
-          this.registerDeclaredModule(stmt);
-        }
+        const decl = stmt.kind === 'Export' ? stmt.declaration : stmt;
+        if (decl.kind === 'TypeAlias') this.registerAlias(decl);
       }
 
-      // 3. Resolver imports (primero módulos declarados, si no archivos .csc)
+      // 3. Resolver primero imports CraftScript, luego declaraciones externas
+      // e imports JS. Las firmas externas pueden usar alias/imports locales.
+      const declaredNames = new Set(statements.flatMap(stmt =>
+        stmt.kind === 'DeclareModule' ? [stmt.moduleName] : []));
       for (const stmt of statements) {
-        if (stmt.kind === 'Import') {
-          this.checkImport(stmt);
-        }
+        if (stmt.kind === 'Import' && !declaredNames.has(stmt.source)) this.checkImport(stmt);
       }
+      for (const stmt of statements) {
+        if (stmt.kind === 'DeclareModule') this.registerDeclaredModule(stmt);
+      }
+      for (const stmt of statements) {
+        if (stmt.kind === 'Import' && declaredNames.has(stmt.source)) this.checkImport(stmt);
+      }
+
+      // Validar también alias no utilizados, incluidos ciclos y nombres desconocidos.
+      for (const alias of this.aliasDeclarations.keys()) this.resolveAlias(alias, alias.position);
 
       // 4. Resolver campos y métodos de structs
       for (const stmt of statements) {
@@ -389,6 +448,59 @@ export class TypeChecker {
       if (stmt.kind !== 'Import') {
         this.checkStatement(stmt);
       }
+    }
+  }
+
+  private registerAlias(stmt: TypeAliasStmt): void {
+    if (stmt.name === 'Promise') {
+      throw new CraftError('TypeChecker', "'Promise' es un tipo incorporado y no puede redefinirse como alias", stmt.namePosition.line, stmt.namePosition.column);
+    }
+    const seen = new Set<string>();
+    const typeParams = (stmt.typeParams ?? []).map(tp => {
+      if (seen.has(tp.name) || tp.name === 'Promise') {
+        throw new CraftError('TypeChecker', `Parámetro de tipo inválido o duplicado '${tp.name}'`, tp.line, tp.column);
+      }
+      seen.add(tp.name);
+      return { kind: 'typeVar' as const, name: tp.name };
+    });
+    const alias: TypeAliasInfo = { name: stmt.name, position: stmt.namePosition, filePath: this.filePath, typeParams };
+    const symbol: SymbolInfo = {
+      type: UNKNOWN_TYPE, typeAlias: alias, isConst: true, isType: true,
+      line: stmt.namePosition.line, column: stmt.namePosition.column,
+    };
+    this.currentScope.define(stmt.name, symbol);
+    this.aliasDeclarations.set(alias, { stmt, scope: this.currentScope, symbol });
+  }
+
+  private resolveAlias(alias: TypeAliasInfo, use: Position): CraftType {
+    if (alias.target) return alias.target;
+    if (this.resolvingAliases.has(alias)) {
+      throw new CraftError('TypeChecker', `Alias de tipo circular: '${alias.name}'`, use.line, use.column);
+    }
+    const declaration = this.aliasDeclarations.get(alias);
+    if (!declaration) {
+      throw new CraftError('TypeChecker', `Alias de tipo no resuelto: '${alias.name}'`, use.line, use.column);
+    }
+    const { stmt, scope, symbol } = declaration;
+    const previous = this.currentScope;
+    this.resolvingAliases.add(alias);
+    // Resolver el cuerpo en su entorno léxico original, independientemente
+    // del parámetro genérico o variable homónima de quien use el alias.
+    this.currentScope = new Scope(scope);
+    try {
+      (stmt.typeParams ?? []).forEach((tp, index) => {
+        this.currentScope.define(tp.name, {
+          type: alias.typeParams[index], isType: true, isConst: true,
+          line: tp.line, column: tp.column,
+        });
+      });
+      alias.target = this.resolveType(stmt.target);
+      symbol.type = alias.target;
+      this.aliasOccurrences.push({ name: stmt.name, ...stmt.namePosition, alias, type: alias.target, binding: true });
+      return alias.target;
+    } finally {
+      this.resolvingAliases.delete(alias);
+      this.currentScope = previous;
     }
   }
 
@@ -660,16 +772,26 @@ export class TypeChecker {
         );
       }
 
-      if (
-        exported.isType &&
-        (exported.type.kind === 'interface' ||
-          (exported.type.kind === 'struct' && exported.type.isAmbient))
-      ) {
-        spec.isTypeOnly = true;
+      // Los alias son type-only aunque expandan a un struct real.
+      spec.isTypeOnly = Boolean(exported.isType &&
+        (exported.typeAlias || exported.type.kind === 'interface' ||
+          (exported.type.kind === 'struct' && exported.type.isAmbient)));
+      if (exported.typeAlias) {
+        if (spec.local === 'Promise') {
+          throw new CraftError('TypeChecker', "No se puede importar un alias con el nombre reservado 'Promise'", spec.line, spec.column);
+        }
+        const alias = exported.typeAlias;
+        this.aliasOccurrences.push({ name: spec.imported, line: spec.line, column: spec.column,
+          alias, type: exported.type, binding: !spec.aliasPosition });
+        if (spec.aliasPosition) {
+          this.aliasOccurrences.push({ name: spec.local, ...spec.aliasPosition,
+            alias, type: exported.type, binding: true });
+        }
       }
 
       this.currentScope.define(spec.local, {
         type: exported.type,
+        typeAlias: exported.typeAlias,
         isConst: true,
         liveImport: !exported.isConst,
         isType: exported.isType,
@@ -858,6 +980,7 @@ export class TypeChecker {
       case 'DeclareStruct':
       case 'DeclareModule':
       case 'InterfaceDecl':
+      case 'TypeAlias':
         break;
 
       case 'StructDecl':
@@ -876,6 +999,7 @@ export class TypeChecker {
           type: symbol.type,
           isConst: symbol.isConst,
           isType: symbol.isType,
+          ...(symbol.typeAlias ? { typeAlias: symbol.typeAlias } : {}),
         });
         break;
       }
@@ -2008,7 +2132,7 @@ export class TypeChecker {
         if (symbol.isType) {
           throw new CraftError(
             'TypeChecker',
-            `El struct '${expr.name}' es un tipo y no puede usarse como valor`,
+            `'${expr.name}' es un tipo y no puede usarse como valor`,
             expr.line,
             expr.column
           );
@@ -2024,6 +2148,9 @@ export class TypeChecker {
 
       case 'StructLiteral': {
         const symbol = this.currentScope.lookup(expr.structName, expr.line, expr.column);
+        if (symbol.typeAlias) {
+          throw new CraftError('TypeChecker', `El alias de tipo '${expr.structName}' no es un constructor; usa el struct original`, expr.line, expr.column);
+        }
         if (symbol.isType && symbol.type.kind === 'interface') {
           throw new CraftError(
             'TypeChecker',

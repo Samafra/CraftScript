@@ -95,6 +95,13 @@
           }
         },
         {
+          "match": "\\b(type)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.type.craftscript" },
+            "2": { "name": "entity.name.type.alias.craftscript" }
+          }
+        },
+        {
           "match": "\\b(interface)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
           "captures": {
             "1": { "name": "storage.type.interface.craftscript" },

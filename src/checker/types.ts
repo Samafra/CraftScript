@@ -226,93 +226,58 @@ export function isAssignable(
   return false;
 }
 
-export function instantiateStruct(template: StructType, typeArgs: CraftType[]): StructType {
-  if (!template.instances) {
-    template.instances = [];
-  }
+// Una instancia puede aparecer durante el registro de los campos, cuando
+// su plantilla todavía está vacía (por ejemplo, un alias adelantado).
+// La proyección perezosa conserva la identidad de la instancia y nunca
+// congela una copia incompleta. Solo se recalcula si la plantilla crece.
+function projectedMembers<T extends CraftType>(source: Map<string, T>, subst: Map<TypeVarType, CraftType>): () => Map<string, T> {
+  let cached = new Map<string, T>();
+  let size = -1;
+  return () => {
+    if (size !== source.size) {
+      cached = new Map([...source].map(([name, value]) => [name, substituteType(value, subst) as T]));
+      size = source.size;
+    }
+    return cached;
+  };
+}
 
-  const existing = template.instances.find(
-    (entry) =>
-      entry.args.length === typeArgs.length &&
-      entry.args.every((arg, i) => areTypesEqual(arg, typeArgs[i]))
-  );
-  if (existing) {
-    return existing.instance;
-  }
+export function instantiateStruct(template: StructType, typeArgs: CraftType[]): StructType {
+  template.instances ??= [];
+  const existing = template.instances.find(entry =>
+    entry.args.length === typeArgs.length && entry.args.every((arg, i) => areTypesEqual(arg, typeArgs[i])));
+  if (existing) return existing.instance;
 
   const subst = new Map<TypeVarType, CraftType>();
-  (template.typeParams ?? []).forEach((tp, idx) => {
-    subst.set(tp, typeArgs[idx]);
-  });
-
+  (template.typeParams ?? []).forEach((tp, idx) => subst.set(tp, typeArgs[idx]));
+  const fields = projectedMembers(template.fields, subst);
+  const methods = projectedMembers(template.methods, subst);
   const instance: StructType = {
-    kind: 'struct',
-    name: template.name,
-    isAmbient: template.isAmbient,
-    genericBase: template,
-    typeArgs,
-    fields: new Map<string, CraftType>(),
-    methods: new Map<string, FunctionType>(),
+    kind: 'struct', name: template.name, isAmbient: template.isAmbient,
+    genericBase: template, typeArgs,
+    get fields() { return fields(); },
+    get methods() { return methods(); },
   };
-
   template.instances.push({ args: typeArgs, instance });
-
-  for (const [k, v] of template.fields) {
-    instance.fields.set(k, substituteType(v, subst));
-  }
-  for (const [k, m] of template.methods) {
-    instance.methods.set(k, {
-      kind: 'function',
-      isAsync: m.isAsync,
-      params: m.params.map((p) => substituteType(p, subst)),
-      returnType: substituteType(m.returnType, subst),
-    });
-  }
-
   return instance;
 }
 
 export function instantiateInterface(template: InterfaceType, typeArgs: CraftType[]): InterfaceType {
-  if (!template.instances) {
-    template.instances = [];
-  }
-
-  const existing = template.instances.find(
-    (entry) =>
-      entry.args.length === typeArgs.length &&
-      entry.args.every((arg, i) => areTypesEqual(arg, typeArgs[i]))
-  );
-  if (existing) {
-    return existing.instance;
-  }
+  template.instances ??= [];
+  const existing = template.instances.find(entry =>
+    entry.args.length === typeArgs.length && entry.args.every((arg, i) => areTypesEqual(arg, typeArgs[i])));
+  if (existing) return existing.instance;
 
   const subst = new Map<TypeVarType, CraftType>();
-  (template.typeParams ?? []).forEach((tp, idx) => {
-    subst.set(tp, typeArgs[idx]);
-  });
-
+  (template.typeParams ?? []).forEach((tp, idx) => subst.set(tp, typeArgs[idx]));
+  const fields = projectedMembers(template.fields, subst);
+  const methods = projectedMembers(template.methods, subst);
   const instance: InterfaceType = {
-    kind: 'interface',
-    name: template.name,
-    genericBase: template,
-    typeArgs,
-    fields: new Map<string, CraftType>(),
-    methods: new Map<string, FunctionType>(),
+    kind: 'interface', name: template.name, genericBase: template, typeArgs,
+    get fields() { return fields(); },
+    get methods() { return methods(); },
   };
-
   template.instances.push({ args: typeArgs, instance });
-
-  for (const [k, v] of template.fields) {
-    instance.fields.set(k, substituteType(v, subst));
-  }
-  for (const [k, m] of template.methods) {
-    instance.methods.set(k, {
-      kind: 'function',
-      params: m.params.map((p) => substituteType(p, subst)),
-      returnType: substituteType(m.returnType, subst),
-    });
-  }
-
   return instance;
 }
 

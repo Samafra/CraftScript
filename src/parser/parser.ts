@@ -784,6 +784,20 @@ private parseType(): TypeNode {
       baseType = { kind: 'PrimitiveType', name: 'void', line: token.line, column: token.column };
     } else if (this.match(TokenType.NULL)) {
       baseType = { kind: 'PrimitiveType', name: 'null', line: token.line, column: token.column };
+    } else if (this.match(TokenType.NUMBER, TokenType.MINUS)) {
+      const negative = token.type === TokenType.MINUS;
+      const number = negative
+        ? this.consume(TokenType.NUMBER, "Se esperaba un número después de '-' en el tipo literal")
+        : token;
+      const value = Number(number.literal) * (negative ? -1 : 1);
+      if (!Number.isFinite(value)) {
+        throw new CraftError('Parser', 'El tipo literal numérico debe ser finito', token.line, token.column);
+      }
+      baseType = { kind: 'LiteralType', value, line: token.line, column: token.column };
+    } else if (this.match(TokenType.STRING)) {
+      baseType = { kind: 'LiteralType', value: String(token.literal), line: token.line, column: token.column };
+    } else if (this.match(TokenType.TRUE, TokenType.FALSE)) {
+      baseType = { kind: 'LiteralType', value: token.type === TokenType.TRUE, line: token.line, column: token.column };
     } else if (this.match(TokenType.IDENTIFIER)) {
       let typeArgs: TypeNode[] | undefined;
       if (this.match(TokenType.LT)) {

@@ -73,6 +73,26 @@ importación existente permite importar o renombrar un alias. Los alias se
 declaran en el nivel superior y no pueden tener ciclos ni usarse como valores
 o constructores. Ver `examples/alias_tipos.csc`.
 
+### Tipos literales
+
+```csc
+type Estado = "pendiente" | "activo" | "finalizado";
+type Codigo = 200 | 404 | -1;
+let estado: Estado = "activo";
+let disponible: true = true;
+let codigo: Codigo = 404;
+```
+
+Un literal restringe el tipo a un valor exacto (cadena, número finito o
+booleano). Los valores se pueden usar como su primitivo, pero no al revés.
+Las uniones finitas son exhaustivas en `match` cuando todos sus valores
+están cubiertos; las comparaciones `==` y `!=` permiten refinar el tipo
+de un identificador. Los literales conservan el borrado de tipos al emitir
+JavaScript. Los inicializadores literales sin anotación siguen infiriendo
+su primitivo, también con `const`: anota el tipo si necesitas precisión.
+No se evalúan expresiones aritméticas en posiciones de tipo.
+Ver `examples/tipos_literales.csc`.
+
 ## Ejemplos y validación
 
 - Los archivos de `examples/` son válidos, salvo los fallos intencionales.

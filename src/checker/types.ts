@@ -39,8 +39,14 @@ export interface InterfaceType {
   methods: Map<string, FunctionType>;
 }
 
+export interface LiteralType {
+  kind: 'literal';
+  value: string | number | boolean;
+}
+
 export type CraftType =
   | { kind: 'primitive'; name: 'number' | 'string' | 'boolean' | 'void' | 'null' | 'unknown' }
+  | LiteralType
   | { kind: 'array'; elementType: CraftType }
   | { kind: 'emptyArray' }
   | PromiseType
@@ -58,6 +64,13 @@ export const NULL_TYPE: CraftType = { kind: 'primitive', name: 'null' };
 export const UNKNOWN_TYPE: CraftType = { kind: 'primitive', name: 'unknown' };
 export const EMPTY_ARRAY_TYPE: CraftType = { kind: 'emptyArray' };
 
+export function literalBase(type: LiteralType): CraftType {
+  if (typeof type.value === 'number') return NUMBER_TYPE;
+  if (typeof type.value === 'boolean') return BOOLEAN_TYPE;
+  return STRING_TYPE;
+}
+
+// Las uniones finitas son conjuntos de valores, no tipos nominales.
 export function makeUnion(types: CraftType[]): CraftType {
   const unique: CraftType[] = [];
 
@@ -73,10 +86,32 @@ export function makeUnion(types: CraftType[]): CraftType {
 
   types.forEach(add);
 
-  if (unique.length === 1) {
-    return unique[0];
+  if (unique.some(t => t.kind === 'literal' && t.value === true) &&
+      unique.some(t => t.kind === 'literal' && t.value === false)) {
+    add(BOOLEAN_TYPE);
   }
-  return { kind: 'union', types: unique };
+  const normalized = unique.filter(t =>
+    t.kind !== 'literal' || !unique.some(u => areTypesEqual(u, literalBase(t)))
+  );
+  if (normalized.length === 1) return normalized[0];
+  return { kind: 'union', types: normalized };
+}
+
+// Resta los valores ya cubiertos. Una cadena o un número abiertos no
+// pueden representar 'todos salvo X'; se conservan sin estrechar.
+export function subtractLiterals(type: CraftType, excluded: CraftType[]): CraftType | undefined {
+  if (type.kind === 'union') {
+    const remaining = type.types.map(t => subtractLiterals(t, excluded))
+      .filter((t): t is CraftType => t !== undefined);
+    return remaining.length ? makeUnion(remaining) : undefined;
+  }
+  if (excluded.some(t => areTypesEqual(t, type))) return undefined;
+  if (areTypesEqual(type, BOOLEAN_TYPE)) {
+    const remaining = [true, false].filter(value =>
+      !excluded.some(t => t.kind === 'literal' && t.value === value));
+    return remaining.length ? makeUnion(remaining.map(value => ({ kind: 'literal', value }))) : undefined;
+  }
+  return type;
 }
 
 export function containsNull(type: CraftType): boolean {
@@ -98,6 +133,8 @@ export function typeToString(type: CraftType): string {
   switch (type.kind) {
     case 'primitive':
       return type.name;
+    case 'literal':
+      return typeof type.value === 'string' ? JSON.stringify(type.value) : String(type.value);
     case 'typeVar':
       return type.name;
     case 'array':
@@ -133,6 +170,8 @@ export function areTypesEqual(a: CraftType, b: CraftType): boolean {
   switch (a.kind) {
     case 'primitive':
       return b.kind === 'primitive' && a.name === b.name;
+    case 'literal':
+      return b.kind === 'literal' && a.value === b.value;
     case 'emptyArray':
       return b.kind === 'emptyArray';
     case 'promise':
@@ -180,6 +219,10 @@ export function isAssignable(
 
   if (target.kind === 'union') {
     return target.types.some((member) => isAssignable(member, source, activePairs));
+  }
+
+  if (source.kind === 'literal' && areTypesEqual(target, literalBase(source))) {
+    return true;
   }
 
   if (target.kind === 'array' && source.kind === 'emptyArray') {
@@ -286,6 +329,7 @@ export function substituteType(type: CraftType, subst: Map<TypeVarType, CraftTyp
     case 'typeVar':
       return subst.get(type) ?? type;
     case 'primitive':
+    case 'literal':
     case 'emptyArray':
       return type;
     case 'promise':
@@ -322,6 +366,7 @@ export function hasTypeVar(type: CraftType): boolean {
     case 'typeVar':
       return true;
     case 'primitive':
+    case 'literal':
     case 'emptyArray':
       return false;
     case 'promise':
@@ -396,13 +441,15 @@ export function unifyTypes(
 
     if (actual.kind === 'union') {
       const remainingActual = actual.types.filter(
-        (am) => !concreteMembers.some((cm) => areTypesEqual(cm, am))
+        (am) => !concreteMembers.some((cm) => areTypesEqual(cm, am) ||
+          (am.kind === 'literal' && isAssignable(cm, am)))
       );
       if (genericMembers.length === 1 && remainingActual.length > 0) {
         unifyTypes(genericMembers[0], makeUnion(remainingActual), inferred);
       }
     } else {
-      if (concreteMembers.some((cm) => areTypesEqual(cm, actual))) {
+      if (concreteMembers.some((cm) => areTypesEqual(cm, actual) ||
+        (actual.kind === 'literal' && isAssignable(cm, actual)))) {
         return;
       }
       if (genericMembers.length === 1) {

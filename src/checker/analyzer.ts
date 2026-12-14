@@ -9,9 +9,10 @@ import {
   Program,
   Statement,
   StructDeclStmt,
+  VarDeclStmt,
 } from '../parser/ast.js';
 import {
-  areTypesEqual,
+  isAssignable,
   CraftType,
   STRING_TYPE,
   typeToString,
@@ -72,6 +73,7 @@ interface AnalyzedModule {
   filePath: string;
   ast: Program;
   nodeTypes?: Map<Expression, CraftType>;
+  declarationTypes?: Map<VarDeclStmt, CraftType>;
   aliasOccurrences?: AliasOccurrence[];
 }
 
@@ -546,7 +548,7 @@ export class SemanticAnalyzer {
       for (const stmt of stmts) {
         switch (stmt.kind) {
           case 'VarDecl': {
-            const varType = nodeTypes.get(stmt.initializer) ?? { kind: 'primitive', name: 'string' };
+            const varType = mod.declarationTypes?.get(stmt) ?? nodeTypes.get(stmt.initializer) ?? { kind: 'primitive', name: 'string' };
             const varCol = stmt.column + (stmt.isConst ? 6 : 4);
             checkExpr(stmt.initializer);
             currentScope().set(stmt.name, {
@@ -1010,7 +1012,7 @@ export class SemanticAnalyzer {
 
     for (const stmt of mod.ast.body) {
       if (stmt.kind === 'VarDecl' && stmt.name === name) {
-        return mod.nodeTypes?.get(stmt.initializer) ?? null;
+        return mod.declarationTypes?.get(stmt) ?? mod.nodeTypes?.get(stmt.initializer) ?? null;
       }
       if (stmt.kind === 'StructDecl' && stmt.name === name) {
         const fields = new Map<string, CraftType>();
@@ -1050,7 +1052,7 @@ export class SemanticAnalyzer {
       ];
     }
 
-    if (areTypesEqual(type, STRING_TYPE)) {
+    if (isAssignable(STRING_TYPE, type)) {
       return [
         { label: 'length', kind: 'field', detail: 'number' },
         { label: 'toUpperCase', kind: 'method', detail: '() => string' },
@@ -1075,7 +1077,7 @@ export class SemanticAnalyzer {
         symbols.push({
           name: stmt.name,
           kind: 'variable',
-          type: mod.nodeTypes?.get(stmt.initializer) ?? { kind: 'primitive', name: 'string' },
+          type: mod.declarationTypes?.get(stmt) ?? mod.nodeTypes?.get(stmt.initializer) ?? { kind: 'primitive', name: 'string' },
           line: stmt.line,
           column: stmt.column,
           length: stmt.name.length,

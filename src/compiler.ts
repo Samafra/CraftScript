@@ -5,7 +5,7 @@ import { AliasOccurrence, ExportedSymbol, TypeChecker } from './checker/checker.
 import { Emitter } from './codegen/emitter.js';
 import { RawSourceMap } from './codegen/sourcemap.js';
 import { Lexer } from './lexer/lexer.js';
-import { Expression, Program } from './parser/ast.js';
+import { Expression, Program, VarDeclStmt } from './parser/ast.js';
 import { Parser } from './parser/parser.js';
 import { CraftError } from './utils/errors.js';
 
@@ -16,6 +16,7 @@ export interface CompiledModule {
   sourceMap: RawSourceMap;
   exports: Map<string, ExportedSymbol>;
   nodeTypes: Map<Expression, CraftType>;
+  declarationTypes: Map<VarDeclStmt, CraftType>;
   aliasOccurrences: AliasOccurrence[];
 }
 
@@ -123,6 +124,7 @@ export function compileProject(
         sourceMap,
         exports,
         nodeTypes: checker.nodeTypes,
+        declarationTypes: checker.declarationTypes,
         aliasOccurrences: checker.aliasOccurrences,
       };
       modules.set(absPath, compiled);

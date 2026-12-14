@@ -21,6 +21,7 @@ import {
   StructDeclStmt,
   TypeAliasStmt,
   TypeNode,
+  VarDeclStmt,
   Position,
 } from '../parser/ast.js';
 import { CraftError } from '../utils/errors.js';
@@ -36,7 +37,7 @@ import {
   makeUnion,
   NULL_TYPE,
   NUMBER_TYPE,
-  removeNull,
+  subtractLiterals,
   STRING_TYPE,
   StructType,
   substituteType,
@@ -49,6 +50,41 @@ import {
   instantiateInterface,
   InterfaceType,
 } from './types.js';
+
+// Solo materializamos el tipo exacto de una expresión literal cuando hay
+// contexto literal: la inferencia previa de let/const sigue siendo amplia.
+function hasLiteralConstraint(type?: CraftType): boolean {
+  return !!type && (type.kind === 'literal' ||
+    (type.kind === 'union' && type.types.some(hasLiteralConstraint)));
+}
+
+function literalExpressionType(expr: Expression): CraftType | undefined {
+  if (expr.kind === 'Literal') {
+    if (expr.value === null) return NULL_TYPE;
+    if (typeof expr.value === 'number' && !Number.isFinite(expr.value)) return undefined;
+    return { kind: 'literal', value: expr.value };
+  }
+  if (expr.kind === 'Grouping') return literalExpressionType(expr.expression);
+  if (expr.kind === 'Unary' && expr.operator === '-' &&
+      expr.operand.kind === 'Literal' && expr.operand.valueType === 'number' &&
+      Number.isFinite(expr.operand.value)) {
+    return { kind: 'literal', value: -expr.operand.value };
+  }
+  return undefined;
+}
+
+function isConcatable(type: CraftType): boolean {
+  if (type.kind === 'union') return type.types.every(isConcatable);
+  return type.kind === 'literal' ||
+    (type.kind === 'primitive' && type.name !== 'void' && type.name !== 'null');
+}
+
+function typesOverlap(left: CraftType, right: CraftType): boolean {
+  if (isAssignable(left, right) || isAssignable(right, left)) return true;
+  if (left.kind === 'union') return left.types.some(t => typesOverlap(t, right));
+  if (right.kind === 'union') return right.types.some(t => typesOverlap(left, t));
+  return false;
+}
 
 // Los alias se expanden a los CraftType existentes: no son tipos nominales
 // ni constructores. El metadato separado conserva la identidad para imports/LSP.
@@ -180,6 +216,7 @@ class Scope {
 
 export class TypeChecker {
   public readonly nodeTypes = new Map<Expression, CraftType>();
+  public readonly declarationTypes = new Map<VarDeclStmt, CraftType>();
   public readonly aliasOccurrences: AliasOccurrence[] = [];
   private aliasDeclarations = new Map<TypeAliasInfo, { stmt: TypeAliasStmt; scope: Scope; symbol: SymbolInfo }>();
   private resolvingAliases = new Set<TypeAliasInfo>();
@@ -207,6 +244,8 @@ export class TypeChecker {
 
   private resolveType(node: TypeNode): CraftType {
     switch (node.kind) {
+      case 'LiteralType':
+        return { kind: 'literal', value: node.value };
       case 'PrimitiveType':
         return { kind: 'primitive', name: node.name };
       case 'ArrayType': {
@@ -1057,6 +1096,7 @@ export class TypeChecker {
           finalType = initType;
         }
 
+        this.declarationTypes.set(stmt, finalType);
         this.currentScope.define(stmt.name, {
           type: finalType,
           isConst: stmt.isConst,
@@ -1236,7 +1276,7 @@ export class TypeChecker {
           this.currentScope.invalidateMutableNarrowing();
         }
         const condType = this.checkExpression(stmt.condition);
-        if (!areTypesEqual(condType, BOOLEAN_TYPE)) {
+        if (!isAssignable(BOOLEAN_TYPE, condType)) {
           throw new CraftError(
             'TypeChecker',
             `La condición del 'while' debe ser 'boolean', se encontró '${typeToString(condType)}'`,
@@ -1434,7 +1474,7 @@ export class TypeChecker {
       }
       if (stmt.condition) {
         const condType = this.checkExpression(stmt.condition);
-        if (!areTypesEqual(condType, BOOLEAN_TYPE)) {
+        if (!isAssignable(BOOLEAN_TYPE, condType)) {
           throw new CraftError(
             'TypeChecker',
             `La condición del 'for' debe ser 'boolean', se encontró '${typeToString(condType)}'`,
@@ -1542,7 +1582,7 @@ export class TypeChecker {
 
   private checkIf(stmt: IfStmt): void {
     const condType = this.checkExpression(stmt.condition);
-    if (!areTypesEqual(condType, BOOLEAN_TYPE)) {
+    if (!isAssignable(BOOLEAN_TYPE, condType)) {
       throw new CraftError(
         'TypeChecker',
         `La condición del 'if' debe ser 'boolean', se encontró '${typeToString(condType)}'`,
@@ -1612,9 +1652,7 @@ export class TypeChecker {
 
     const seenLiterals = new Set<string>();
     let sawWildcard = false;
-    let coveredNull = false;
-    let coveredTrue = false;
-    let coveredFalse = false;
+    const covered: CraftType[] = [];
     const armNarrowTypes: Array<CraftType | undefined> = [];
 
     for (const arm of arms) {
@@ -1645,14 +1683,8 @@ export class TypeChecker {
           continue;
         }
 
-        const litType: CraftType =
-          pattern.valueType === 'number'
-            ? NUMBER_TYPE
-            : pattern.valueType === 'string'
-              ? STRING_TYPE
-              : pattern.valueType === 'boolean'
-                ? BOOLEAN_TYPE
-                : NULL_TYPE;
+        const litType: CraftType = pattern.value === null
+          ? NULL_TYPE : { kind: 'literal', value: pattern.value };
 
         if (!isAssignable(subjectType, litType)) {
           throw new CraftError(
@@ -1674,16 +1706,13 @@ export class TypeChecker {
         }
         seenLiterals.add(key);
 
-        if (pattern.valueType === 'null') coveredNull = true;
-        if (pattern.valueType === 'boolean' && pattern.value === true) coveredTrue = true;
-        if (pattern.valueType === 'boolean' && pattern.value === false) coveredFalse = true;
-
+        covered.push(litType);
         armTypes.push(litType);
       }
 
       if (subject.kind === 'Identifier') {
         if (armHasWildcard) {
-          armNarrowTypes.push(coveredNull && containsNull(subjectType) ? removeNull(subjectType) : undefined);
+          armNarrowTypes.push(subtractLiterals(subjectType, covered));
         } else if (armTypes.length > 0) {
           armNarrowTypes.push(makeUnion(armTypes));
         } else {
@@ -1694,14 +1723,7 @@ export class TypeChecker {
       }
     }
 
-    const members = subjectType.kind === 'union' ? subjectType.types : [subjectType];
-    const exhaustive =
-      sawWildcard ||
-      members.every((m) => {
-        if (areTypesEqual(m, NULL_TYPE)) return coveredNull;
-        if (areTypesEqual(m, BOOLEAN_TYPE)) return coveredTrue && coveredFalse;
-        return false;
-      });
+    const exhaustive = sawWildcard || subtractLiterals(subjectType, covered) === undefined;
 
     return { subjectType, exhaustive, armNarrowTypes };
   }
@@ -1802,8 +1824,8 @@ export class TypeChecker {
       // pueden reasignar bindings. Los argumentos se analizan por separado.
       return ['forEach', 'map', 'filter', 'find', 'some', 'every'].includes(expr.callee.property);
     }
-    return !(areTypesEqual(receiver, STRING_TYPE) || areTypesEqual(receiver, NUMBER_TYPE) ||
-      areTypesEqual(receiver, BOOLEAN_TYPE));
+    return !(isAssignable(STRING_TYPE, receiver) || isAssignable(NUMBER_TYPE, receiver) ||
+      isAssignable(BOOLEAN_TYPE, receiver));
   }
 
   private mayInvalidateFacts(node: unknown): boolean {
@@ -1840,43 +1862,19 @@ export class TypeChecker {
 
     if (expr.kind === 'Binary') {
       if (expr.operator === '==' || expr.operator === '!=') {
-        let varNode: Expression | null = null;
-
-        if (
-          expr.left.kind === 'Identifier' &&
-          expr.right.kind === 'Literal' &&
-          expr.right.valueType === 'null'
-        ) {
-          varNode = expr.left;
-        } else if (
-          expr.right.kind === 'Identifier' &&
-          expr.left.kind === 'Literal' &&
-          expr.left.valueType === 'null'
-        ) {
-          varNode = expr.right;
-        }
-
-        if (varNode && varNode.kind === 'Identifier') {
-          // Un guard nuevo debe poder restablecer el tipo tras una llamada,
-          // incluso si el mismo nombre fue refinado por una condición anterior.
-          const currentType = this.currentScope.lookup(
-            varNode.name,
-            varNode.line,
-            varNode.column
-          ).type;
-          if (containsNull(currentType)) {
-            const nonNull = removeNull(currentType);
-            const whenTrue = new Map<string, CraftType>();
-            const whenFalse = new Map<string, CraftType>();
-
-            if (expr.operator === '!=') {
-              whenTrue.set(varNode.name, nonNull);
-              whenFalse.set(varNode.name, NULL_TYPE);
-            } else {
-              whenTrue.set(varNode.name, NULL_TYPE);
-              whenFalse.set(varNode.name, nonNull);
-            }
-            return { whenTrue, whenFalse };
+        const varNode = expr.left.kind === 'Identifier' ? expr.left
+          : expr.right.kind === 'Identifier' ? expr.right : undefined;
+        const literal = varNode && literalExpressionType(varNode === expr.left ? expr.right : expr.left);
+        if (varNode && literal) {
+          const currentType = this.currentScope.lookupType(varNode.name, varNode.line, varNode.column);
+          if (isAssignable(currentType, literal)) {
+            const remaining = subtractLiterals(currentType, [literal]);
+            const equal = new Map<string, CraftType>([[varNode.name, literal]]);
+            const notEqual = new Map<string, CraftType>();
+            // No existe un tipo bottom: no inventar un tipo para ramas imposibles.
+            if (remaining) notEqual.set(varNode.name, remaining);
+            return expr.operator === '==' ? { whenTrue: equal, whenFalse: notEqual }
+              : { whenTrue: notEqual, whenFalse: equal };
           }
         }
       }
@@ -2121,11 +2119,14 @@ export class TypeChecker {
   
   private computeExpression(expr: Expression, expectedType?: CraftType): CraftType {
     switch (expr.kind) {
-      case 'Literal':
+      case 'Literal': {
+        const exact = hasLiteralConstraint(expectedType) ? literalExpressionType(expr) : undefined;
+        if (exact) return exact;
         if (expr.valueType === 'number') return NUMBER_TYPE;
         if (expr.valueType === 'string') return STRING_TYPE;
         if (expr.valueType === 'boolean') return BOOLEAN_TYPE;
         return NULL_TYPE;
+      }
 
       case 'Identifier': {
         const symbol = this.currentScope.lookup(expr.name, expr.line, expr.column);
@@ -2237,7 +2238,7 @@ export class TypeChecker {
                 }
                 const actual = this.checkExpression(
                   entry.value,
-                  hasTypeVar(pattern) ? undefined : pattern
+                  hasTypeVar(pattern) && !hasLiteralConstraint(pattern) ? undefined : pattern
                 );
                 preChecked.set(idx, actual);
                 unifyTypes(pattern, actual, inferred);
@@ -2445,7 +2446,7 @@ export class TypeChecker {
         }
 
         const indexType = this.checkExpression(expr.index);
-        if (!areTypesEqual(indexType, NUMBER_TYPE)) {
+        if (!isAssignable(NUMBER_TYPE, indexType)) {
           throw new CraftError(
             'TypeChecker',
             `El índice de un arreglo debe ser 'number', se encontró '${typeToString(indexType)}'`,
@@ -2534,7 +2535,7 @@ export class TypeChecker {
       case 'Unary': {
         const operandType = this.checkExpression(expr.operand);
         if (expr.operator === '!') {
-          if (!areTypesEqual(operandType, BOOLEAN_TYPE)) {
+          if (!isAssignable(BOOLEAN_TYPE, operandType)) {
             throw new CraftError(
               'TypeChecker',
               `El operador '!' requiere 'boolean', se encontró '${typeToString(operandType)}'`,
@@ -2545,7 +2546,7 @@ export class TypeChecker {
           return BOOLEAN_TYPE;
         }
 
-        if (!areTypesEqual(operandType, NUMBER_TYPE)) {
+        if (!isAssignable(NUMBER_TYPE, operandType)) {
           throw new CraftError(
             'TypeChecker',
             `El operador '-' unario requiere 'number', se encontró '${typeToString(operandType)}'`,
@@ -2553,14 +2554,15 @@ export class TypeChecker {
             expr.column
           );
         }
-        return NUMBER_TYPE;
+        const exact = hasLiteralConstraint(expectedType) ? literalExpressionType(expr) : undefined;
+        return exact ?? NUMBER_TYPE;
       }
 
       case 'Binary': {
         const left = this.checkExpression(expr.left);
 
         if (expr.operator === '&&') {
-          if (!areTypesEqual(left, BOOLEAN_TYPE)) {
+          if (!isAssignable(BOOLEAN_TYPE, left)) {
             throw new CraftError(
               'TypeChecker',
               `El operador '&&' requiere operandos 'boolean', se encontró '${typeToString(left)}'`,
@@ -2570,7 +2572,7 @@ export class TypeChecker {
           }
           const leftNarrow = this.analyzeCondition(expr.left).whenTrue;
           const right = this.withNarrowing(leftNarrow, () => this.checkExpression(expr.right));
-          if (!areTypesEqual(right, BOOLEAN_TYPE)) {
+          if (!isAssignable(BOOLEAN_TYPE, right)) {
             throw new CraftError(
               'TypeChecker',
               `El operador '&&' requiere operandos 'boolean', se encontró '${typeToString(right)}'`,
@@ -2582,7 +2584,7 @@ export class TypeChecker {
         }
 
         if (expr.operator === '||') {
-          if (!areTypesEqual(left, BOOLEAN_TYPE)) {
+          if (!isAssignable(BOOLEAN_TYPE, left)) {
             throw new CraftError(
               'TypeChecker',
               `El operador '||' requiere operandos 'boolean', se encontró '${typeToString(left)}'`,
@@ -2592,7 +2594,7 @@ export class TypeChecker {
           }
           const leftNarrow = this.analyzeCondition(expr.left).whenFalse;
           const right = this.withNarrowing(leftNarrow, () => this.checkExpression(expr.right));
-          if (!areTypesEqual(right, BOOLEAN_TYPE)) {
+          if (!isAssignable(BOOLEAN_TYPE, right)) {
             throw new CraftError(
               'TypeChecker',
               `El operador '||' requiere operandos 'boolean', se encontró '${typeToString(right)}'`,
@@ -2607,14 +2609,12 @@ export class TypeChecker {
 
         switch (expr.operator) {
           case '+': {
-            if (areTypesEqual(left, NUMBER_TYPE) && areTypesEqual(right, NUMBER_TYPE)) {
+            if (isAssignable(NUMBER_TYPE, left) && isAssignable(NUMBER_TYPE, right)) {
               return NUMBER_TYPE;
             }
-            const isConcatable = (t: CraftType) =>
-              t.kind === 'primitive' && t.name !== 'void' && t.name !== 'null';
             if (
-              (areTypesEqual(left, STRING_TYPE) && isConcatable(right)) ||
-              (areTypesEqual(right, STRING_TYPE) && isConcatable(left))
+              (isAssignable(STRING_TYPE, left) && isConcatable(right)) ||
+              (isAssignable(STRING_TYPE, right) && isConcatable(left))
             ) {
               return STRING_TYPE;
             }
@@ -2629,7 +2629,7 @@ export class TypeChecker {
           case '-':
           case '*':
           case '/':
-            if (!areTypesEqual(left, NUMBER_TYPE) || !areTypesEqual(right, NUMBER_TYPE)) {
+            if (!isAssignable(NUMBER_TYPE, left) || !isAssignable(NUMBER_TYPE, right)) {
               throw new CraftError(
                 'TypeChecker',
                 `El operador '${expr.operator}' requiere operandos 'number', se encontró '${typeToString(left)}' y '${typeToString(right)}'`,
@@ -2643,7 +2643,7 @@ export class TypeChecker {
           case '<=':
           case '>':
           case '>=':
-            if (!areTypesEqual(left, NUMBER_TYPE) || !areTypesEqual(right, NUMBER_TYPE)) {
+            if (!isAssignable(NUMBER_TYPE, left) || !isAssignable(NUMBER_TYPE, right)) {
               throw new CraftError(
                 'TypeChecker',
                 `El operador '${expr.operator}' requiere operandos 'number', se encontró '${typeToString(left)}' y '${typeToString(right)}'`,
@@ -2663,7 +2663,7 @@ export class TypeChecker {
                 expr.column
               );
             }
-            if (!areTypesEqual(left, right) && !isAssignable(left, right) && !isAssignable(right, left)) {
+            if (!typesOverlap(left, right)) {
               throw new CraftError(
                 'TypeChecker',
                 `No se puede comparar '${typeToString(left)}' con '${typeToString(right)}'`,
@@ -2756,7 +2756,7 @@ export class TypeChecker {
               const paramPattern = calleeType.params[idx];
               const actual = this.checkExpression(
                 arg,
-                hasTypeVar(paramPattern) ? undefined : paramPattern
+                hasTypeVar(paramPattern) && !hasLiteralConstraint(paramPattern) ? undefined : paramPattern
               );
               argTypes[idx] = actual;
               unifyTypes(paramPattern, actual, subst);
@@ -2830,6 +2830,7 @@ export class TypeChecker {
       case 'TemplateLiteral': {
         const isInterpolable = (t: CraftType): boolean => {
           if (t.kind === 'union') return t.types.every(isInterpolable);
+          if (t.kind === 'literal') return true;
           return (
             t.kind === 'primitive' &&
             (t.name === 'number' ||
@@ -2973,11 +2974,9 @@ export class TypeChecker {
     }
 
     if (op === '+=') {
-      if (areTypesEqual(targetType, NUMBER_TYPE) && areTypesEqual(valueType, NUMBER_TYPE)) {
+      if (areTypesEqual(targetType, NUMBER_TYPE) && isAssignable(NUMBER_TYPE, valueType)) {
         return;
       }
-      const isConcatable = (t: CraftType) =>
-        t.kind === 'primitive' && t.name !== 'void' && t.name !== 'null';
       if (areTypesEqual(targetType, STRING_TYPE) && isConcatable(valueType)) {
         return;
       }
@@ -2989,7 +2988,7 @@ export class TypeChecker {
       );
     }
 
-    if (!areTypesEqual(targetType, NUMBER_TYPE) || !areTypesEqual(valueType, NUMBER_TYPE)) {
+    if (!areTypesEqual(targetType, NUMBER_TYPE) || !isAssignable(NUMBER_TYPE, valueType)) {
       throw new CraftError(
         'TypeChecker',
         `El operador '${op}' requiere operandos 'number', se encontró '${typeToString(targetType)}' y '${typeToString(valueType)}'`,
@@ -3034,7 +3033,7 @@ export class TypeChecker {
       if (expr.property === 'length') return NUMBER_TYPE;
     }
 
-    if (areTypesEqual(objType, STRING_TYPE)) {
+    if (isAssignable(STRING_TYPE, objType)) {
       if (expr.property === 'length') return NUMBER_TYPE;
     }
 
@@ -3229,7 +3228,7 @@ export class TypeChecker {
       );
     }
 
-    if (areTypesEqual(objType, STRING_TYPE)) {
+    if (isAssignable(STRING_TYPE, objType)) {
       switch (method) {
         case 'toUpperCase':
         case 'toLowerCase':
@@ -3264,7 +3263,7 @@ export class TypeChecker {
       }
     }
 
-    if (areTypesEqual(objType, NUMBER_TYPE) || areTypesEqual(objType, BOOLEAN_TYPE)) {
+    if (isAssignable(NUMBER_TYPE, objType) || isAssignable(BOOLEAN_TYPE, objType)) {
       if (method === 'toString') {
         assertArgCount(0);
         return STRING_TYPE;

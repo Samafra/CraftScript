@@ -138,7 +138,7 @@ DeclareStruct  := "struct" IDENTIFIER ("<" TypeParams ">")? "{" (IDENTIFIER ":" 
 DeclareModule  := "module" STRING "{" ("export"? (DeclareVar | DeclareFn | DeclareStruct))* "}" ;
 
 Type           := SingleType ("|" SingleType)* ;
-SingleType     := ("number" | "string" | "boolean" | "void" | "null" | IDENTIFIER ("<" TypeArgs ">")? | FunctionType | "(" Type ")") ("[" "]")* ;
+SingleType     := ("number" | "string" | "boolean" | "void" | "null" | "-"? NUMBER | STRING | "true" | "false" | IDENTIFIER ("<" TypeArgs ">")? | FunctionType | "(" Type ")") ("[" "]")* ;
 FunctionType   := "(" (Type ("," Type)*)? ")" "=>" Type ;
 
 Expression     := Assignment ;
@@ -302,3 +302,35 @@ El LSP ofrece diagnósticos, Hover, Ir a definición y completado de alias;
 F2 para alias permanece deshabilitado hasta verificar el renombrado de todos
 los casos de referencias de tipo entre módulos. El ejemplo ejecutable está
 en `examples/alias_tipos.csc`.
+
+## 12. Ampliación del sistema de tipos — G.2: literales
+
+`LiteralTypeNode` almacena el valor escalar decodificado por el lexer;
+`LiteralType` conserva su identidad semántica. Se admiten cadenas,
+números finitos (incluidos negativos y decimales) y booleanos. `null`
+conserva su tipo primitivo. La unión elimina duplicados y literales cubiertos
+por un primitivo; `true | false` equivale a `boolean`.
+
+La asignabilidad es unidireccional del literal a su primitivo y a las uniones
+que lo admiten. La comprobación contextual de inicializadores, argumentos,
+retornos, campos y elementos permite materializar el valor exacto. Los
+inicializadores que son expresiones literales sin contexto conservan la
+inferencia amplia anterior, incluso en `const`. Los valores de tipos
+literales ya declarados conservan su precisión. No se implementa evaluación
+constante de expresiones arbitrarias; en inferencia genérica sin contexto
+suficiente se pueden especificar los argumentos de tipo explícitamente.
+
+Los operadores de lectura y métodos de primitivos aceptan sus subtipos
+literales. Los operadores de actualización y asignación compuesta no pueden
+alterar una variable o campo restringido a literales; los arrays y campos
+mutables conservan la invariancia. Las comparaciones estrictas de identificadores
+con literales refinan sus tipos; las reasignaciones y llamadas potencialmente
+mutadoras invalidan los hechos de flujo como antes.
+
+`match` comprueba cada patrón exacto y resta valores ya cubiertos del tipo del
+sujeto: las uniones finitas pueden ser exhaustivas sin comodín; las cadenas y
+números abiertos requieren uno. No hay un tipo bottom para representar una
+rama imposible. El compilador borra las anotaciones, sin dependencias de
+ejecución nuevas. El analizador semántico usa el tipo declarado de una
+variable, no el tipo más estrecho de su inicializador, para el Hover y
+completado. El formateador conserva literales y patrones.

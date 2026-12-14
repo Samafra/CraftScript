@@ -5,6 +5,7 @@ export interface Position {
 
 // --- Tipos ---
 export type TypeNode =
+  | LiteralTypeNode
   | PrimitiveTypeNode
   | ArrayTypeNode
   | StructTypeNode
@@ -25,6 +26,12 @@ export interface StructTypeNode extends Position {
   kind: 'StructType';
   name: string;
   typeArgs?: TypeNode[];
+}
+
+// Un valor escalar exacto, sin representación adicional en el JavaScript.
+export interface LiteralTypeNode extends Position {
+  kind: 'LiteralType';
+  value: string | number | boolean;
 }
 
 export interface PrimitiveTypeNode extends Position {

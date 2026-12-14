@@ -68,6 +68,7 @@ export enum TokenType {
   AND = 'AND',           // &&
   OR = 'OR',             // ||
   PIPE = 'PIPE',         // |
+  AMP = 'AMP',           // & (solo tipos)
   BANG = 'BANG',         // !
 
   // Puntuación y delimitadores

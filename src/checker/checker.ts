@@ -35,6 +35,9 @@ import {
   instantiateStruct,
   isAssignable,
   makeUnion,
+  makeIntersection,
+  isRecordType,
+  validateIntersection,
   NULL_TYPE,
   NUMBER_TYPE,
   subtractLiterals,
@@ -55,7 +58,7 @@ import {
 // contexto literal: la inferencia previa de let/const sigue siendo amplia.
 function hasLiteralConstraint(type?: CraftType): boolean {
   return !!type && (type.kind === 'literal' ||
-    (type.kind === 'union' && type.types.some(hasLiteralConstraint)));
+    ((type.kind === 'union' || type.kind === 'intersection') && type.types.some(hasLiteralConstraint)));
 }
 
 function literalExpressionType(expr: Expression): CraftType | undefined {
@@ -75,6 +78,7 @@ function literalExpressionType(expr: Expression): CraftType | undefined {
 
 function isConcatable(type: CraftType): boolean {
   if (type.kind === 'union') return type.types.every(isConcatable);
+  if (type.kind === 'intersection') return type.types.some(isConcatable);
   return type.kind === 'literal' ||
     (type.kind === 'primitive' && type.name !== 'void' && type.name !== 'null');
 }
@@ -220,6 +224,9 @@ export class TypeChecker {
   public readonly aliasOccurrences: AliasOccurrence[] = [];
   private aliasDeclarations = new Map<TypeAliasInfo, { stmt: TypeAliasStmt; scope: Scope; symbol: SymbolInfo }>();
   private resolvingAliases = new Set<TypeAliasInfo>();
+  private typeDefinitionsReady = false;
+  private pendingTypes = new Set<CraftType>();
+  private validatedTypes = new WeakSet<CraftType>();
   private currentScope = new Scope();
   private currentReturnType: CraftType | null = null;
   private collectedReturns: CraftType[] | null = null;
@@ -238,11 +245,71 @@ export class TypeChecker {
     this.aliasDeclarations.clear();
     this.resolvingAliases.clear();
     this.aliasOccurrences.length = 0;
+    this.typeDefinitionsReady = false;
+    this.pendingTypes.clear();
+    this.validatedTypes = new WeakSet();
     this.checkStatements(program.body, true);
     return this.exports;
   }
 
+  // Los alias y firmas externas se resuelven antes de llenar los shells.
+  // Se comprueban los contratos solo cuando los miembros están completos.
+  // El guard por plantilla impide expandir infinitamente structs recursivos
+  // como Node<T[]>; las especializaciones concretas se revisan al usarlas.
+  private validateResolvedType(type: CraftType): CraftType {
+    if (!this.typeDefinitionsReady) {
+      this.pendingTypes.add(type);
+      return type;
+    }
+    const active = new Set<CraftType>();
+    const templates = new Set<StructType | InterfaceType>();
+    const visit = (t: CraftType): void => {
+      if (this.validatedTypes.has(t) || active.has(t)) return;
+      active.add(t);
+      try {
+        switch (t.kind) {
+          case 'intersection':
+            validateIntersection(t);
+            t.types.forEach(visit);
+            break;
+          case 'union':
+            t.types.forEach(visit);
+            break;
+          case 'array':
+            visit(t.elementType);
+            break;
+          case 'promise':
+            visit(t.valueType);
+            break;
+          case 'function':
+            t.params.forEach(visit);
+            visit(t.returnType);
+            break;
+          case 'struct':
+          case 'interface': {
+            const base = t.genericBase ?? t;
+            if (templates.has(base)) return;
+            templates.add(base);
+            try {
+              t.typeArgs?.forEach(visit);
+              t.fields.forEach(visit);
+              t.methods.forEach(visit);
+            } finally { templates.delete(base); }
+            break;
+          }
+        }
+        this.validatedTypes.add(t);
+      } finally { active.delete(t); }
+    };
+    visit(type);
+    return type;
+  }
+
   private resolveType(node: TypeNode): CraftType {
+    return this.validateResolvedType(this.resolveTypeNode(node));
+  }
+
+  private resolveTypeNode(node: TypeNode): CraftType {
     switch (node.kind) {
       case 'LiteralType':
         return { kind: 'literal', value: node.value };
@@ -260,6 +327,10 @@ export class TypeChecker {
         }
         return { kind: 'array', elementType: elemType };
       }
+      case 'IntersectionType':
+        return makeIntersection(node.types.map(t => this.resolveType(t)), {
+          line: node.line, column: node.column, filePath: this.filePath || undefined,
+        });
       case 'UnionType': {
         const resolved = node.types.map((t) => this.resolveType(t));
         if (resolved.some((t) => areTypesEqual(t, VOID_TYPE))) {
@@ -330,7 +401,9 @@ export class TypeChecker {
           });
           const target = this.resolveAlias(alias, node);
           const subst = new Map(alias.typeParams.map((param, i) => [param, resolvedArgs[i]]));
-          const expanded = args.length ? substituteType(target, subst) : target;
+          const expanded = args.length ? substituteType(target, subst, {
+            line: node.line, column: node.column, filePath: this.filePath || undefined,
+          }) : target;
           this.aliasOccurrences.push({ name: node.name, line: node.line, column: node.column, alias, type: expanded, binding: false });
           return expanded;
         }
@@ -465,6 +538,10 @@ export class TypeChecker {
         }
       }
 
+      this.typeDefinitionsReady = true;
+      for (const type of this.pendingTypes) this.validateResolvedType(type);
+      this.pendingTypes.clear();
+
       // 5. Registrar variables y funciones globales declaradas (declare let/const/fn)
       for (const stmt of statements) {
         if (stmt.kind === 'DeclareVar') {
@@ -565,6 +642,7 @@ export class TypeChecker {
       stmt.kind === 'InterfaceDecl'
         ? {
             kind: 'interface' as const,
+            membersResolved: false,
             name: stmt.name,
             typeParams,
             fields: new Map<string, CraftType>(),
@@ -572,6 +650,7 @@ export class TypeChecker {
           }
         : {
             kind: 'struct' as const,
+            membersResolved: false,
             name: stmt.name,
             isAmbient: stmt.kind === 'DeclareStruct',
             typeParams,
@@ -699,6 +778,7 @@ export class TypeChecker {
           returnType,
         });
       }
+      structType.membersResolved = true;
     } finally {
       this.currentScope = prevScope;
     }
@@ -1131,10 +1211,10 @@ export class TypeChecker {
         const targetType = declaredType ?? initType;
 
         if (stmt.patternKind === 'object') {
-          if (targetType.kind !== 'struct' && targetType.kind !== 'interface') {
+          if (!isRecordType(targetType)) {
             throw new CraftError(
               'TypeChecker',
-              `Solo se puede desestructurar con '{ ... }' un 'struct' o 'interface', se encontró '${typeToString(targetType)}'`,
+              `Solo se puede desestructurar con '{ ... }' un 'struct', 'interface' o intersección de registros, se encontró '${typeToString(targetType)}'`,
               stmt.initializer.line,
               stmt.initializer.column
             );
@@ -2109,7 +2189,7 @@ export class TypeChecker {
   }
 
   private checkExpression(expr: Expression, expectedType?: CraftType): CraftType {
-    const type = this.computeExpression(expr, expectedType);
+    const type = this.validateResolvedType(this.computeExpression(expr, expectedType));
     this.nodeTypes.set(expr, type);
     if ((expr.kind === 'Call' && this.callMayMutateBindings(expr)) || expr.kind === 'Await') {
       this.currentScope.invalidateMutableNarrowing();
@@ -2220,7 +2300,7 @@ export class TypeChecker {
                   baseStruct.typeParams!.forEach((tp, i) => {
                     unifyTypes(tp, spreadType.typeArgs![i], inferred);
                   });
-                } else if (spreadType.kind === 'struct' || spreadType.kind === 'interface') {
+                } else if (isRecordType(spreadType)) {
                   for (const [k, sField] of spreadType.fields) {
                     const pat = baseStruct.fields.get(k);
                     if (pat) unifyTypes(pat, sField, inferred);
@@ -2277,10 +2357,10 @@ export class TypeChecker {
         expr.entries.forEach((entry, idx) => {
           if (entry.kind === 'spread') {
             const spreadType = preChecked.get(idx) ?? this.checkExpression(entry.expression);
-            if (spreadType.kind !== 'struct' && spreadType.kind !== 'interface') {
+            if (!isRecordType(spreadType)) {
               throw new CraftError(
                 'TypeChecker',
-                `El operador '...' dentro de '${expr.structName}' requiere un 'struct' o 'interface', se encontró '${typeToString(spreadType)}'`,
+                `El operador '...' dentro de '${expr.structName}' requiere un 'struct', 'interface' o intersección de registros, se encontró '${typeToString(spreadType)}'`,
                 entry.line,
                 entry.column
               );
@@ -2497,7 +2577,7 @@ export class TypeChecker {
               expr.target.column
             );
           }
-          if (objType.kind !== 'struct' && objType.kind !== 'interface') {
+          if (!isRecordType(objType)) {
             throw new CraftError(
               'TypeChecker',
               `La propiedad '${expr.target.property}' de '${typeToString(objType)}' es de solo lectura`,
@@ -2733,7 +2813,7 @@ export class TypeChecker {
             });
 
             expr.args.forEach((arg, idx) => {
-              const expectedParam = substituteType(calleeType.params[idx], subst);
+              const expectedParam = this.validateResolvedType(substituteType(calleeType.params[idx], subst));
               const argType = this.checkExpression(arg, expectedParam);
               if (!isAssignable(expectedParam, argType)) {
                 throw new CraftError(
@@ -2765,7 +2845,7 @@ export class TypeChecker {
             // Pasada 2: inferir desde callbacks con lo ya deducido
             expr.args.forEach((arg, idx) => {
               if (argTypes[idx] !== undefined) return;
-              const partialParam = substituteType(calleeType.params[idx], subst);
+              const partialParam = this.validateResolvedType(substituteType(calleeType.params[idx], subst));
               const actual = this.checkExpression(arg, partialParam);
               argTypes[idx] = actual;
               unifyTypes(calleeType.params[idx], actual, subst);
@@ -2783,7 +2863,7 @@ export class TypeChecker {
             }
 
             expr.args.forEach((arg, idx) => {
-              const expectedParam = substituteType(calleeType.params[idx], subst);
+              const expectedParam = this.validateResolvedType(substituteType(calleeType.params[idx], subst));
               const actual = argTypes[idx]!;
               if (!isAssignable(expectedParam, actual)) {
                 throw new CraftError(
@@ -2830,6 +2910,7 @@ export class TypeChecker {
       case 'TemplateLiteral': {
         const isInterpolable = (t: CraftType): boolean => {
           if (t.kind === 'union') return t.types.every(isInterpolable);
+          if (t.kind === 'intersection') return t.types.some(isInterpolable);
           if (t.kind === 'literal') return true;
           return (
             t.kind === 'primitive' &&
@@ -2891,7 +2972,7 @@ export class TypeChecker {
               expr.target.column
             );
           }
-          if (objType.kind !== 'struct' && objType.kind !== 'interface') {
+          if (!isRecordType(objType)) {
             throw new CraftError(
               'TypeChecker',
               `La propiedad '${expr.target.property}' de '${typeToString(objType)}' es de solo lectura`,
@@ -3010,7 +3091,7 @@ export class TypeChecker {
       );
     }
 
-    if (objType.kind === 'struct' || objType.kind === 'interface') {
+    if (isRecordType(objType)) {
       const fieldType = objType.fields.get(expr.property);
       if (fieldType) return fieldType;
       if (objType.methods.has(expr.property)) {
@@ -3064,7 +3145,7 @@ export class TypeChecker {
     }
 
     // Campos de tipo función dentro de un struct (ej. boton.onClick("ok"))
-    if (objType.kind === 'struct' || objType.kind === 'interface') {
+    if (isRecordType(objType)) {
       const fnType = objType.methods.get(method) ?? objType.fields.get(method);
       if (fnType && fnType.kind === 'function') {
         if (args.length !== fnType.params.length) {

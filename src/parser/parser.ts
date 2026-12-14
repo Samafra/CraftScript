@@ -751,15 +751,15 @@ export class Parser {
   }
 
   // --- Tipos ---
-private parseType(): TypeNode {
-    const first = this.parseSingleType();
+  private parseType(): TypeNode {
+    const first = this.parseIntersectionType();
     if (!this.check(TokenType.PIPE)) {
       return first;
     }
 
     const types: TypeNode[] = [first];
     while (this.match(TokenType.PIPE)) {
-      types.push(this.parseSingleType());
+      types.push(this.parseIntersectionType());
     }
 
     return {
@@ -768,6 +768,15 @@ private parseType(): TypeNode {
       line: first.line,
       column: first.column,
     };
+  }
+
+  // Los sufijos [] ligan primero, después & y finalmente |.
+  private parseIntersectionType(): TypeNode {
+    const first = this.parseSingleType();
+    if (!this.check(TokenType.AMP)) return first;
+    const types = [first];
+    while (this.match(TokenType.AMP)) types.push(this.parseSingleType());
+    return { kind: 'IntersectionType', types, line: first.line, column: first.column };
   }
 
   private parseSingleType(): TypeNode {

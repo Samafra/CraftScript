@@ -129,7 +129,7 @@ export class Lexer {
           if (this.match('&')) {
             this.addToken(TokenType.AND, '&&', startLine, startColumn);
           } else {
-            throw new CraftError('Lexer', "Se esperaba '&&' después de '&'", startLine, startColumn);
+            this.addToken(TokenType.AMP, '&', startLine, startColumn);
           }
           break;
 

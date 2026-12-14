@@ -93,6 +93,27 @@ su primitivo, también con `const`: anota el tipo si necesitas precisión.
 No se evalúan expresiones aritméticas en posiciones de tipo.
 Ver `examples/tipos_literales.csc`.
 
+### Tipos de intersección
+
+```csc
+interface Identificable { id: number; }
+interface Nombrable { nombre: string; }
+type Registro = Identificable & Nombrable;
+struct Usuario { id: number; nombre: string; }
+let registro: Registro = Usuario { id: 1, nombre: "Ada" };
+```
+
+`&` exige satisfacer todos los contratos y tiene mayor precedencia que
+`|` (el sufijo `[]` liga antes que ambos). Puede combinar alias genéricos,
+interfaces y un struct nominal que implemente los contratos. Los miembros
+compatibles se reúnen sin introducir un constructor nuevo. También reduce
+intersecciones de primitivos, literales y uniones, por ejemplo
+`(200 | 404 | "error") & number` equivale a `200 | 404`.
+Los campos mutables con el mismo nombre deben tener el mismo tipo y las
+firmas repetidas deben ser idénticas. Las combinaciones imposibles se
+diagnostican; no se introduce `never` ni sobrecargas de funciones.
+Ver `examples/intersecciones.csc`.
+
 ## Ejemplos y validación
 
 - Los archivos de `examples/` son válidos, salvo los fallos intencionales.

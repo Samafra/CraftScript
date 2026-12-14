@@ -27,6 +27,38 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
     });
     assert.equal(packaged.status, 0, packaged.stderr);
     assert.match(packaged.stdout, /"renameProvider"/);
+    const examplePath = resolve('examples/intersecciones.csc');
+    const exampleUri = pathToFileURL(examplePath).href;
+    const exampleText = readFileSync(examplePath, 'utf8');
+    const badUri = pathToFileURL(join(temp, 'bad.csc')).href;
+    const messages = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize' },
+      { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
+        textDocument: { uri: exampleUri, languageId: 'craftscript', version: 1, text: exampleText },
+      } },
+      { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
+        textDocument: { uri: badUri, languageId: 'craftscript', version: 1, text: 'type Bad = number & string;' },
+      } },
+    ].map(message => {
+      const json = JSON.stringify(message);
+      return `Content-Length: ${Buffer.byteLength(json)}\r\n\r\n${json}`;
+    }).join('');
+    const diagnosticRun = spawnSync(process.execPath, [join(root, 'build', 'lsp.js')], {
+      cwd: temp, input: messages, encoding: 'utf8', timeout: 5000,
+    });
+    assert.equal(diagnosticRun.status, 0, diagnosticRun.stderr);
+    // El servidor envía un objeto JSON en cada trama. Comprobar los dos URI
+    // evita confundir la respuesta correcta con la de otro documento.
+    const diagnostics = diagnosticRun.stdout.split('\r\n\r\n').slice(1).map(frame =>
+      JSON.parse(frame.split('Content-Length:')[0]) as {
+        method?: string; params?: { uri: string; diagnostics: Array<{ source: string; message: string }> };
+      }).filter(message => message.method === 'textDocument/publishDiagnostics');
+    assert.deepEqual(diagnostics.find(message => message.params?.uri === exampleUri)?.params?.diagnostics, []);
+    const bad = diagnostics.find(message => message.params?.uri === badUri)?.params?.diagnostics;
+    assert.equal(bad?.length, 1);
+    assert.match(bad![0].source, /TypeChecker/);
+    assert.match(bad![0].message, /Intersección incompatible/);
+
     const formatter = spawnSync(process.execPath, ['--input-type=module', '-e',
       `import {formatCraftScript} from ${JSON.stringify(pathToFileURL(join(root, 'build', 'formatter', 'formatter.js')).href)}; process.stdout.write(formatCraftScript('let x=1;'));`],
       { cwd: temp, encoding: 'utf8' });

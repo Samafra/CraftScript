@@ -1,3 +1,6 @@
+import type { Position } from '../parser/ast.js';
+import { CraftError } from '../utils/errors.js';
+
 export interface TypeVarType {
   kind: 'typeVar';
   name: string;
@@ -19,6 +22,7 @@ export interface PromiseType {
 export interface StructType {
   kind: 'struct';
   name: string;
+  membersResolved?: boolean;
   isAmbient?: boolean;
   typeParams?: TypeVarType[];
   genericBase?: StructType;
@@ -31,6 +35,7 @@ export interface StructType {
 export interface InterfaceType {
   kind: 'interface';
   name: string;
+  membersResolved?: boolean;
   typeParams?: TypeVarType[];
   genericBase?: InterfaceType;
   typeArgs?: CraftType[];
@@ -44,6 +49,25 @@ export interface LiteralType {
   value: string | number | boolean;
 }
 
+// Una intersección conserva los contratos originales; no es un constructor.
+// Los mapas se proyectan al consultarlos, cuando los shells adelantados ya
+// tienen sus campos y métodos. También puede contener parámetros genéricos.
+export interface IntersectionType {
+  kind: 'intersection';
+  types: CraftType[];
+  position: Position & { filePath?: string };
+  readonly name: string;
+  readonly fields: Map<string, CraftType>;
+  readonly methods: Map<string, FunctionType>;
+}
+
+export type RecordType = StructType | InterfaceType | IntersectionType;
+
+export function isRecordType(type: CraftType): type is RecordType {
+  return type.kind === 'struct' || type.kind === 'interface' ||
+    (type.kind === 'intersection' && type.types.some(isRecordType));
+}
+
 export type CraftType =
   | { kind: 'primitive'; name: 'number' | 'string' | 'boolean' | 'void' | 'null' | 'unknown' }
   | LiteralType
@@ -53,6 +77,7 @@ export type CraftType =
   | TypeVarType
   | StructType
   | InterfaceType
+  | IntersectionType
   | { kind: 'union'; types: CraftType[] }
   | FunctionType;
 
@@ -97,6 +122,159 @@ export function makeUnion(types: CraftType[]): CraftType {
   return { kind: 'union', types: normalized };
 }
 
+function intersectionError(position: IntersectionType['position'], message: string): CraftError {
+  const error = new CraftError('TypeChecker', message, position.line, position.column);
+  if (position.filePath) error.filePath = position.filePath;
+  return error;
+}
+
+// Combina una alternativa de cada unión. Una combinación disjunta se
+// descarta; si no queda ninguna, se diagnostica en lugar de fabricar never.
+export function makeIntersection(types: CraftType[], position: IntersectionType['position']): CraftType {
+  function flatten(parts: CraftType[]): CraftType[] {
+    const result: CraftType[] = [];
+    const add = (part: CraftType): void => {
+      if (part.kind === 'intersection') part.types.forEach(add);
+      else if (!result.some(t => areTypesEqual(t, part))) result.push(part);
+    };
+    parts.forEach(add);
+    return result;
+  }
+
+  function build(parts: CraftType[]): CraftType {
+    const remaining = flatten(parts);
+    if (remaining.length === 1) return remaining[0];
+    const result: IntersectionType = {
+      kind: 'intersection', types: remaining, position,
+      get name() { return typeToString(this); },
+      get fields() { return mergeIntersectionMembers(this).fields; },
+      get methods() { return mergeIntersectionMembers(this).methods; },
+    };
+    return result;
+  }
+
+  types = flatten(types);
+  if (types.some(t => areTypesEqual(t, VOID_TYPE))) {
+    throw intersectionError(position, "El tipo 'void' no puede formar parte de una intersección");
+  }
+
+  // Una unión que depende de parámetros debe conservarse hasta instanciarla.
+  // Distribuir T & (number | string) ahora fabricaría dos ramas; sustituir T
+  // por number haría fallar la segunda aunque la primera sea válida.
+  if (types.some(t => t.kind === 'union') && types.some(hasTypeVar)) {
+    const deferred = types.filter(hasTypeVar);
+    const known = types.filter(t => !hasTypeVar(t));
+    const reduced = known.length > 1 ? makeIntersection(known, position) : known[0];
+    return build(reduced ? [reduced, ...deferred] : deferred);
+  }
+
+  function combine(parts: CraftType[]): CraftType | undefined {
+    const unique = flatten(parts);
+    const variables = unique.filter(t => t.kind === 'typeVar');
+    let concrete = unique.filter(t => t.kind !== 'typeVar');
+    if (concrete.some(t => areTypesEqual(t, VOID_TYPE))) return undefined;
+
+    if (concrete.length > 1) {
+      if (concrete.every(t => t.kind === 'struct' || t.kind === 'interface')) {
+        // Los structs tienen identidad nominal. Una intersección no puede
+        // convertir una instancia de un constructor en la de otro.
+        if (concrete.filter(t => t.kind === 'struct').length > 1) return undefined;
+      } else if (concrete.every(t => t.kind === 'literal' || t.kind === 'primitive')) {
+        const literals = concrete.filter(t => t.kind === 'literal');
+        if (literals.length > 1) return undefined;
+        if (literals.length === 1 && concrete.every(t =>
+          t === literals[0] || areTypesEqual(t, literalBase(literals[0])))) {
+          concrete = literals;
+        } else {
+          return undefined;
+        }
+      } else {
+        // Los arreglos son invariantes y no hay sobrecarga de funciones ni
+        // combinación de formas heterogéneas que no sean registros.
+        return undefined;
+      }
+    }
+
+    return build([...concrete, ...variables]);
+  }
+
+  let alternatives: CraftType[] = [];
+  for (const type of types) {
+    const members = type.kind === 'union' ? type.types : [type];
+    if (!alternatives.length) {
+      alternatives = members;
+      continue;
+    }
+    const next: CraftType[] = [];
+    for (const left of alternatives) {
+      for (const right of members) {
+        const merged = combine([left, right]);
+        if (merged && !next.some(t => areTypesEqual(t, merged))) next.push(merged);
+        if (next.length > 256) {
+          throw intersectionError(position, 'Intersección demasiado compleja: más de 256 alternativas');
+        }
+      }
+    }
+    if (!next.length) {
+      throw intersectionError(position,
+        `Intersección incompatible: '${types.map(typeToString).join(' & ')}' no tiene una combinación admitida`);
+    }
+    alternatives = next;
+  }
+  return makeUnion(alternatives);
+}
+
+// Campos mutables: se exige identidad, y no se permite que el mismo nombre
+// sea a la vez campo y método. Las sobrecargas requieren una fase propia.
+function mergeIntersectionMembers(type: IntersectionType): {
+  fields: Map<string, CraftType>;
+  methods: Map<string, FunctionType>;
+} {
+  const fields = new Map<string, CraftType>();
+  const methods = new Map<string, FunctionType>();
+  for (const part of type.types) {
+    if (!isRecordType(part)) continue;
+    for (const [name, field] of part.fields) {
+      const previous = fields.get(name);
+      if (methods.has(name) || (previous && !areTypesEqual(previous, field))) {
+        throw intersectionError(type.position, `Intersección incompatible: conflicto en el campo '${name}'`);
+      }
+      fields.set(name, field);
+    }
+    for (const [name, method] of part.methods) {
+      const previous = methods.get(name);
+      if (fields.has(name) || (previous && !areTypesEqual(previous, method))) {
+        throw intersectionError(type.position, `Intersección incompatible: conflicto en el método '${name}' (sin sobrecargas)`);
+      }
+      methods.set(name, method);
+    }
+  }
+  return { fields, methods };
+}
+
+const validatedIntersections = new WeakSet<IntersectionType>();
+const validatingIntersections = new WeakSet<IntersectionType>();
+
+export function validateIntersection(type: IntersectionType): void {
+  if (validatedIntersections.has(type) || validatingIntersections.has(type)) return;
+  const records = type.types.filter((t): t is StructType | InterfaceType =>
+    t.kind === 'struct' || t.kind === 'interface');
+  // Alias definidos antes de sus componentes: no sellar un mapa incompleto.
+  if (records.some(t => (t.genericBase ?? t).membersResolved === false)) return;
+  validatingIntersections.add(type);
+  try {
+    mergeIntersectionMembers(type);
+    const nominal = records.find(t => t.kind === 'struct');
+    if (nominal && records.some(t => !isAssignable(t, nominal))) {
+      throw intersectionError(type.position,
+        `Intersección incompatible: el struct '${nominal.name}' no satisface todos los contratos`);
+    }
+    validatedIntersections.add(type);
+  } finally {
+    validatingIntersections.delete(type);
+  }
+}
+
 // Resta los valores ya cubiertos. Una cadena o un número abiertos no
 // pueden representar 'todos salvo X'; se conservan sin estrechar.
 export function subtractLiterals(type: CraftType, excluded: CraftType[]): CraftType | undefined {
@@ -116,7 +294,7 @@ export function subtractLiterals(type: CraftType, excluded: CraftType[]): CraftT
 
 export function containsNull(type: CraftType): boolean {
   if (areTypesEqual(type, NULL_TYPE)) return true;
-  if (type.kind === 'union') {
+  if (type.kind === 'union' || type.kind === 'intersection') {
     return type.types.some((t) => containsNull(t));
   }
   return false;
@@ -138,7 +316,7 @@ export function typeToString(type: CraftType): string {
     case 'typeVar':
       return type.name;
     case 'array':
-      return type.elementType.kind === 'union'
+      return type.elementType.kind === 'union' || type.elementType.kind === 'intersection' || type.elementType.kind === 'function'
         ? `(${typeToString(type.elementType)})[]`
         : `${typeToString(type.elementType)}[]`;
     case 'emptyArray':
@@ -151,8 +329,10 @@ export function typeToString(type: CraftType): string {
         return `${type.name}<${type.typeArgs.map(typeToString).join(', ')}>`;
       }
       return type.name;
+    case 'intersection':
+      return type.types.map(t => t.kind === 'function' || t.kind === 'union' ? `(${typeToString(t)})` : typeToString(t)).join(' & ');
     case 'union':
-      return type.types.map(typeToString).join(' | ');
+      return type.types.map(t => t.kind === 'function' ? `(${typeToString(t)})` : typeToString(t)).join(' | ');
     case 'function': {
       const tp =
         type.typeParams && type.typeParams.length > 0
@@ -183,9 +363,10 @@ export function areTypesEqual(a: CraftType, b: CraftType): boolean {
       return b.kind === a.kind && a === b;
     case 'array':
       return b.kind === 'array' && areTypesEqual(a.elementType, b.elementType);
+    case 'intersection':
     case 'union':
       return (
-        b.kind === 'union' &&
+        b.kind === a.kind &&
         a.types.length === b.types.length &&
         a.types.every((t) => b.types.some((u) => areTypesEqual(t, u)))
       );
@@ -205,6 +386,8 @@ export function isAssignable(
   source: CraftType,
   activePairs: Array<[CraftType, CraftType]> = []
 ): boolean {
+  if (target.kind === 'intersection') validateIntersection(target);
+  if (source.kind === 'intersection') validateIntersection(source);
   if (areTypesEqual(target, source)) return true;
   if (areTypesEqual(source, VOID_TYPE)) return false;
   if (areTypesEqual(target, UNKNOWN_TYPE)) return true;
@@ -215,6 +398,15 @@ export function isAssignable(
 
   if (source.kind === 'union') {
     return source.types.every((member) => isAssignable(target, member, activePairs));
+  }
+
+  if (target.kind === 'intersection') {
+    return target.types.every(member => isAssignable(member, source, activePairs));
+  }
+
+  if (source.kind === 'intersection' &&
+      source.types.some(member => isAssignable(target, member, activePairs))) {
+    return true;
   }
 
   if (target.kind === 'union') {
@@ -230,7 +422,7 @@ export function isAssignable(
   }
 
   // Subtipado estructural para interfaces (acepta structs o interfaces compatibles)
-  if (target.kind === 'interface' && (source.kind === 'struct' || source.kind === 'interface')) {
+  if (target.kind === 'interface' && isRecordType(source)) {
     if (activePairs.some(([t, s]) => t === target && s === source)) {
       return true;
     }
@@ -324,7 +516,7 @@ export function instantiateInterface(template: InterfaceType, typeArgs: CraftTyp
   return instance;
 }
 
-export function substituteType(type: CraftType, subst: Map<TypeVarType, CraftType>): CraftType {
+export function substituteType(type: CraftType, subst: Map<TypeVarType, CraftType>, position?: IntersectionType['position']): CraftType {
   switch (type.kind) {
     case 'typeVar':
       return subst.get(type) ?? type;
@@ -333,28 +525,30 @@ export function substituteType(type: CraftType, subst: Map<TypeVarType, CraftTyp
     case 'emptyArray':
       return type;
     case 'promise':
-      return { kind: 'promise', valueType: substituteType(type.valueType, subst) };
+      return { kind: 'promise', valueType: substituteType(type.valueType, subst, position) };
     case 'array':
-      return { kind: 'array', elementType: substituteType(type.elementType, subst) };
+      return { kind: 'array', elementType: substituteType(type.elementType, subst, position) };
     case 'union':
-      return makeUnion(type.types.map((t) => substituteType(t, subst)));
+      return makeUnion(type.types.map((t) => substituteType(t, subst, position)));
+    case 'intersection':
+      return makeIntersection(type.types.map(t => substituteType(t, subst, position)), position ?? type.position);
     case 'function':
       return {
         kind: 'function',
         isAsync: type.isAsync,
         typeParams: type.typeParams,
-        params: type.params.map((p) => substituteType(p, subst)),
-        returnType: substituteType(type.returnType, subst),
+        params: type.params.map((p) => substituteType(p, subst, position)),
+        returnType: substituteType(type.returnType, subst, position),
       };
     case 'struct':
       if (type.genericBase && type.typeArgs) {
-        const newArgs = type.typeArgs.map((a) => substituteType(a, subst));
+        const newArgs = type.typeArgs.map((a) => substituteType(a, subst, position));
         return instantiateStruct(type.genericBase, newArgs);
       }
       return type;
     case 'interface':
       if (type.genericBase && type.typeArgs) {
-        const newArgs = type.typeArgs.map((a) => substituteType(a, subst));
+        const newArgs = type.typeArgs.map((a) => substituteType(a, subst, position));
         return instantiateInterface(type.genericBase, newArgs);
       }
       return type;
@@ -373,6 +567,7 @@ export function hasTypeVar(type: CraftType): boolean {
       return hasTypeVar(type.valueType);
     case 'array':
       return hasTypeVar(type.elementType);
+    case 'intersection':
     case 'union':
       return type.types.some(hasTypeVar);
     case 'function':
@@ -431,6 +626,22 @@ export function unifyTypes(
     if (pattern.params.length === actual.params.length) {
       pattern.params.forEach((pp, idx) => unifyTypes(pp, actual.params[idx], inferred));
       unifyTypes(pattern.returnType, actual.returnType, inferred);
+    }
+    return;
+  }
+
+  if (pattern.kind === 'intersection') {
+    const actualParts = actual.kind === 'intersection' ? actual.types : [actual];
+    for (const member of pattern.types) {
+      if (member.kind === 'typeVar') {
+        unifyTypes(member, actual, inferred);
+      } else {
+        const matching = actualParts.find(part => areTypesEqual(member, part) ||
+          ((member.kind === 'struct' || member.kind === 'interface') &&
+           (part.kind === 'struct' || part.kind === 'interface') &&
+           member.genericBase && member.genericBase === part.genericBase));
+        if (matching) unifyTypes(member, matching, inferred);
+      }
     }
     return;
   }

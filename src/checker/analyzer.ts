@@ -13,6 +13,7 @@ import {
 } from '../parser/ast.js';
 import {
   isAssignable,
+  isRecordType,
   CraftType,
   STRING_TYPE,
   typeToString,
@@ -416,7 +417,7 @@ export class SemanticAnalyzer {
           let memberDef: { filePath: string; line: number; column: number } | null = null;
           let isMethod = false;
 
-          if (objType && (objType.kind === 'struct' || objType.kind === 'interface')) {
+          if (objType && isRecordType(objType)) {
             const field = objType.fields.get(expr.property);
             const method = objType.methods.get(expr.property);
             if (method) {
@@ -425,7 +426,13 @@ export class SemanticAnalyzer {
             } else if (field) {
               memberType = field;
             }
-            memberDef = this.findStructMemberOrigin(objType.name, expr.property);
+            const origin = objType.kind === 'intersection'
+              ? objType.types.find(t => isRecordType(t) &&
+                  (t.fields.has(expr.property) || t.methods.has(expr.property)))
+              : objType;
+            if (origin && isRecordType(origin)) {
+              memberDef = this.findStructMemberOrigin(origin.name, expr.property);
+            }
           }
 
           symbols.push({
@@ -579,7 +586,7 @@ export class SemanticAnalyzer {
             if (stmt.patternKind === 'object' && stmt.objectProps) {
               for (const prop of stmt.objectProps) {
                 let propType: CraftType = { kind: 'primitive', name: 'string' };
-                if (initType && (initType.kind === 'struct' || initType.kind === 'interface')) {
+                if (initType && isRecordType(initType)) {
                   propType = initType.fields.get(prop.property) ?? propType;
                 }
                 currentScope().set(prop.alias, {
@@ -1028,7 +1035,7 @@ export class SemanticAnalyzer {
   private getCompletionsForType(type: CraftType): CompletionItemData[] {
     const items: CompletionItemData[] = [];
 
-    if (type.kind === 'struct') {
+    if (isRecordType(type)) {
       for (const [fName, fType] of type.fields) {
         items.push({ label: fName, kind: 'field', detail: typeToString(fType) });
       }

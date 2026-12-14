@@ -137,7 +137,8 @@ DeclareFn      := "fn" IDENTIFIER ("<" TypeParams ">")? "(" ParamList? ")" ":" T
 DeclareStruct  := "struct" IDENTIFIER ("<" TypeParams ">")? "{" (IDENTIFIER ":" Type ";" | DeclareFn)* "}" ;
 DeclareModule  := "module" STRING "{" ("export"? (DeclareVar | DeclareFn | DeclareStruct))* "}" ;
 
-Type           := SingleType ("|" SingleType)* ;
+Type           := IntersectionType ("|" IntersectionType)* ;
+IntersectionType := SingleType ("&" SingleType)* ;
 SingleType     := ("number" | "string" | "boolean" | "void" | "null" | "-"? NUMBER | STRING | "true" | "false" | IDENTIFIER ("<" TypeArgs ">")? | FunctionType | "(" Type ")") ("[" "]")* ;
 FunctionType   := "(" (Type ("," Type)*)? ")" "=>" Type ;
 
@@ -334,3 +335,45 @@ rama imposible. El compilador borra las anotaciones, sin dependencias de
 ejecución nuevas. El analizador semántico usa el tipo declarado de una
 variable, no el tipo más estrecho de su inicializador, para el Hover y
 completado. El formateador conserva literales y patrones.
+
+## 13. Ampliación del sistema de tipos — G.3: intersecciones
+
+El lexer distingue `&` (solo en tipos) de `&&` (lógico). El parser da mayor
+precedencia a los sufijos de arreglo, después a la intersección y finalmente
+a la unión. El nodo `IntersectionTypeNode` preserva los componentes y su
+posición. El formateador y el resaltado de VS Code reconocen el operador.
+
+`makeIntersection` aplana y elimina duplicados; conserva la parte común
+de tipos escalares y distribuye las uniones concretas, descartando brazos
+inmediatamente disjuntos. Una unión dependiente de parámetros se mantiene
+hasta la sustitución. Si todas las alternativas son incompatibles se emite
+un diagnóstico (no hay `never`); el límite de distribución es 256 alternativas.
+Los conflictos de miembros en cualquier alternativa de registros restante se
+diagnostican en vez de eliminar silenciosamente esa alternativa.
+
+Un destino intersección exige asignabilidad a cada componente; un origen
+intersección garantiza los contratos de sus componentes y, estructuralmente,
+la suma de los campos y métodos de registros. Se conserva la identidad nominal
+de los structs: admite como máximo uno y solo si satisface los demás contratos.
+Los miembros repetidos deben tener tipos idénticos (incluidos los parámetros
+genéricos en una plantilla); un campo no puede confundirse con un método ni
+existir dos firmas distintas para un método. Los arreglos siguen siendo
+invariantes; combinar funciones, promesas o arreglos distintos no está
+soportado, aunque la intersección de dos tipos idénticos se reduce a ese tipo.
+Las uniones de registros conservan las reglas de acceso de G.2: para usar
+miembros comunes puede asignarse a la interfaz que los describe.
+
+Los alias pueden adelantarse a las declaraciones de sus interfaces; sus
+miembros se fusionan cuando se han resuelto los shells. Se validan también
+alias no usados, argumentos genéricos, campos y firmas; una guarda por
+plantilla evita la expansión infinita de estructuras genéricas recursivas.
+Al especializar `type Both<A, B> = A & B` se normalizan y comprueban de nuevo
+sus argumentos. La inferencia aprovecha componentes genéricos conocidos; para
+contratos puramente estructurales ambiguos se pueden indicar los argumentos
+de tipo explícitos, como en G.1/G.2. No se añaden constructores, conversiones
+implícitas ni código JavaScript asociado a una intersección.
+
+El analizador semántico muestra el tipo declarado y ofrece completado de los
+miembros combinados; para miembros compartidos usa el primer contrato
+declarado que los define. Las pruebas verifican también que el servidor
+empaquetado acepta el ejemplo y diagnostica una intersección vacía.

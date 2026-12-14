@@ -10,6 +10,7 @@ export type TypeNode =
   | ArrayTypeNode
   | StructTypeNode
   | UnionTypeNode
+  | IntersectionTypeNode
   | FunctionTypeNode;
 
 export interface FunctionTypeNode extends Position {
@@ -41,6 +42,11 @@ export interface PrimitiveTypeNode extends Position {
 
 export interface UnionTypeNode extends Position {
   kind: 'UnionType';
+  types: TypeNode[];
+}
+
+export interface IntersectionTypeNode extends Position {
+  kind: 'IntersectionType';
   types: TypeNode[];
 }
 

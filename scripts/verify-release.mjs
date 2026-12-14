@@ -173,6 +173,8 @@ function smokeCli(install, workspace, installedManifest) {
   const lib = join(workspace, 'model.csc');
   const main = join(workspace, 'main.csc');
   const bad = join(workspace, 'bad.csc');
+  const badDefault = join(workspace, 'bad-default.csc');
+  const badCallback = join(workspace, 'bad-callback.csc');
   writeFileSync(lib, `export type State = ("ok" | "other" | 1) & string;
 export interface Payload<T>{ row?:[State,T]; transform?:(T?)=>T|null; }
 export interface Id { id:number; }
@@ -181,8 +183,14 @@ export struct Model<T>{ id:number; row?:[State,T]; transform?:(T?)=>T|null; }
 export fn make(value?:number):View<number> {
   if(value!=null){return Model<number>{id:1,row:["ok",value],transform:(n?)=>n};}
   return Model<number>{id:1,row:["ok",42],transform:(n?)=>n};
+}
+export fn aplicar<T,R>(n:T,cb:(T)=>R):R{return cb(n);}
+export fn identidad<T>(n:T):T{return n;}
+export fn valor(n:number=21):number{return n;}
+export fn construir<T,U,R>(n:T,crear:(T)=>((U)=>R),producir:(T)=>U):R{
+  return crear(n)(producir(n));
 }\n`);
-  writeFileSync(main, `import { make, View } from "./model";
+  writeFileSync(main, `import { make, View, aplicar, identidad, valor, construir } from "./model";
 let model=make();
 print(model?.row?.[1]);
 let empty:View<number>|null=null;
@@ -190,19 +198,36 @@ print(empty?.row?.[1]);
 print(make(7)?.row?.[1]);
 print(model?.transform?.());
 print(model?.transform?.(0));
-print(empty?.transform?.(7));\n`);
+print(empty?.transform?.(7));
+print(aplicar(21,(n)=>n*2));
+let callback:((number=)=>number)|null=valor;
+print(callback?.());
+let nums=[1,2];
+let mapped=nums.map(identidad);
+print(mapped[1]);
+print(construir(123,(a)=>(b)=>b.length,(n)=>n.toString()));
+async fn main():Promise<void>{let tasks=nums.map(async(n)=>n+1);print(await tasks[1]);}
+main();\n`);
   writeFileSync(bad, 'struct A { n:number; value?:string; } let a=A{};\n');
+  writeFileSync(badDefault, 'fn valor(n:number=21):number{return n;} print(valor(null));\n');
+  writeFileSync(badCallback, 'fn aplicar<T,R>(n:T,cb:(T)=>R):R{return cb(n);} aplicar(1,(s:string)=>s);\n');
   successful(run('check', main), 'check instalado');
-  assert.equal(successful(run('run', main), 'run instalado').trim(), '42\nnull\n7\nnull\n0\nnull');
+  assert.equal(successful(run('run', main), 'run instalado').trim(), '42\nnull\n7\nnull\n0\nnull\n42\n21\n2\n3\n3');
   const output = join(workspace, 'compiled');
   successful(run('build', main, '-o', output), 'build instalado');
   assert.ok(readFileSync(join(output, 'main.js'), 'utf8').startsWith(`// Generado automáticamente por CraftScript v${manifest.version}`));
-  assert.equal(successful(node([join(output, 'main.js')], workspace), 'JS ESM generado').trim(), '42\nnull\n7\nnull\n0\nnull');
+  assert.equal(successful(node([join(output, 'main.js')], workspace), 'JS ESM generado').trim(), '42\nnull\n7\nnull\n0\nnull\n42\n21\n2\n3\n3');
   assert.equal(run('fmt', main, '--check').status, 1);
   successful(run('fmt', main), 'fmt instalado');
   successful(run('fmt', main, '--check'), 'fmt --check instalado');
   assert.equal(run('check', bad).status, 1, 'El CLI debe rechazar un campo obligatorio ausente');
-  return { main, bad };
+  const rejectedDefault = run('check', badDefault);
+  assert.equal(rejectedDefault.status, 1, 'El CLI debe rechazar null para un default no anulable');
+  assert.match(rejectedDefault.stderr, /incompatible/);
+  const rejectedCallback = run('check', badCallback);
+  assert.equal(rejectedCallback.status, 1, 'El CLI debe rechazar un callback incompatible');
+  assert.match(rejectedCallback.stderr, /incompatible/);
+  return { main, bad, badDefault, badCallback };
 }
 
 function smokeVsix(extensionRoot, workspace, fixture) {
@@ -212,6 +237,13 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const formatter = join(extensionRoot, 'build', 'formatter', 'formatter.js');
   const goodUri = pathToFileURL(fixture.main).href;
   const badUri = pathToFileURL(fixture.bad).href;
+  const badDefaultUri = pathToFileURL(fixture.badDefault).href;
+  const badCallbackUri = pathToFileURL(fixture.badCallback).href;
+  const goodText = readFileSync(fixture.main, 'utf8');
+  const lines = goodText.split('\n');
+  const mapLine = lines.findIndex(line => line.includes('let mapped'));
+  assert.ok(mapLine >= 0);
+  const mapCharacter = lines[mapLine].indexOf('.map') + 1;
   const open = (uri, text) => ({ jsonrpc: '2.0', method: 'textDocument/didOpen',
     params: { textDocument: { uri, languageId: 'craftscript', version: 1, text } } });
   // Un archivo deliberadamente roto en el workspace no se debe cargar.
@@ -220,8 +252,13 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const responses = decodeFrames(successful(node([lsp], workspace, {
     input: frames([
       { jsonrpc: '2.0', id: 1, method: 'initialize' },
-      open(goodUri, readFileSync(fixture.main, 'utf8')),
+      open(goodUri, goodText),
       open(badUri, readFileSync(fixture.bad, 'utf8')),
+      open(badDefaultUri, readFileSync(fixture.badDefault, 'utf8')),
+      open(badCallbackUri, readFileSync(fixture.badCallback, 'utf8')),
+      { jsonrpc: '2.0', id: 4, method: 'textDocument/hover', params: {
+        textDocument: { uri: goodUri }, position: { line: mapLine, character: mapCharacter },
+      } },
       open(pathToFileURL(join(workspace, 'editing.csc')).href,
         'struct A { n?:number; } let a:A|null=null;\nprint(a?.);'),
       { jsonrpc: '2.0', id: 2, method: 'textDocument/completion', params: {
@@ -242,6 +279,10 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   assert.equal(responses.find(r => r.id === 2)?.result?.find(item => item.label === 'n')?.detail, 'number | null (opcional)');
   assert.equal(responses.find(r => r.id === 3)?.result?.find(item => item.label === 'read')?.detail, '(number?) => number | null');
   assert.match(diagnostics(badUri)?.[0]?.message ?? '', /campo obligatorio 'n'/);
+  assert.match(diagnostics(badDefaultUri)?.[0]?.message ?? '', /incompatible/);
+  assert.match(diagnostics(badCallbackUri)?.[0]?.message ?? '', /incompatible/);
+  assert.match(responses.find(r => r.id === 4)?.result?.contents?.value ?? '',
+    /\(method\) map: \(\(number\) => number\) => number\[\]/);
   const formatted = successful(node(['--input-type=module', '-e',
     `import {formatCraftScript} from ${JSON.stringify(pathToFileURL(formatter).href)}; process.stdout.write(formatCraftScript('let x=1;'));`], workspace, {}, executable),
     'formateador extraído del VSIX');

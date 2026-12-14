@@ -29,6 +29,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 - Resaltado, diagnósticos, formateo, hover y completado de los tipos avanzados.
 - Auditoría conjunta de opcionales y completado de cadenas, llamadas e índices (H.2.C).
 - Compatibilidad de todas las firmas monomórficas y completado de callbacks de colecciones con sus tipos reales (H.2.E).
+- Auditoría H.2.F: receptor de callbacks indexados, selección única y orden de métodos nativos, inferencia de callbacks devueltos y hover de métodos.
+- Pruebas de integración H.2 en el CLI instalado y el servidor extraído del VSIX.
 
 ### Límites
 

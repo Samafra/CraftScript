@@ -729,3 +729,53 @@ elemento en las firmas de los métodos y completa forEach, some y
 every. Las pruebas verifican inferencia, varianza, aridad, orden de
 efectos, cierres, genéricos, async, ESM y análisis semántico. La
 candidata permanece en 1.2.0.
+
+
+## 23. Fase H.2.F — auditoría e integración final
+
+La auditoría de las ampliaciones H.2.A–E confirma la composición de
+contratos anulables y omitibles, la comprobación de aridad incluso en
+cadenas cortocircuitadas, la evaluación perezosa de defaults y los tipos
+de callbacks/Promise. Se mantiene la semántica de H.2.D para null explícito
+y de H.2.E para callbacks de colecciones con un argumento.
+
+Se reprodujeron tres divergencias de ejecución e inferencia y un defecto
+de presentación semántica:
+
+- Una lectura indexada se traduce a una operación comprobada que
+  devuelve un valor, no una referencia de JS. En la llamada inmediata
+  se conserva ahora la referencia a su receptor con un helper que
+  selecciona el valor antes de los argumentos, y usa Reflect.apply.
+  Esto también vale para agrupaciones y no enlaza los valores que se
+  guardan en variables. El índice y el receptor se evalúan una vez.
+- Las llamadas normales de arrays seleccionan el método antes de
+  evaluar su callback, igual que las cadenas opcionales. El helper
+  recibe la función seleccionada explícitamente y no relee un getter
+  que haya producido undefined; pop selecciona su método antes de
+  comprobar el último elemento. Los helpers preservan el contexto de
+  await de los argumentos y los límites de índices.
+- El solver de H.2.E inspeccionaba únicamente los parámetros de las
+  flechas exteriores. Ahora comprueba también la disponibilidad de
+  entradas en flechas devueltas por ellas (expresiones, retornos de
+  bloque y match), sin comprobar dos veces cuerpos ni ejecutar
+  expresiones para decidir su orden. Se mantiene el rechazo de ciclos
+  de inferencia sin evidencia de tipos.
+- El checker registra la firma efectiva del método nativo invocado,
+  incluidas las firmas de callback de map/filter/find. El analizador
+  distingue un método de un campo; la firma de find conserva agrupación
+  cuando el elemento es una función y slice refleja omisión sin null.
+
+Las regresiones incluyen ESM con getters y callbacks que usan this,
+selección antes de argumentos con await, ausencia frente a null,
+inferencias anidadas en genéricos, fallos de índice durante un default,
+mapas de origen y hover/completado de VS Code. El ejemplo integrado
+se formatea y ejecuta con el mismo resultado. La verificación aislada
+del paquete CLI y VSIX añade defaults, callbacks genéricos, retornos
+de flechas, promesas y rechazos de contratos incompatibles mediante
+el protocolo JSON-RPC del servidor distribuido.
+
+El objetivo es cerrar la integración del bloque H.2, no certificar
+toda la gramática ni ampliar las plataformas soportadas. La candidata
+sigue en 1.2.0, sin publicar en npm/Marketplace. La validación local
+en macOS corresponde al usuario; Windows y Linux de escritorio no
+se certifican mediante esta comprobación del servidor en contenedor.

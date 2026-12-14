@@ -342,6 +342,29 @@ para ejecución asíncrona secuencial se puede iterar con `for` y `await`.
 
 Ver `examples/callbacks.csc`.
 
+### Integración final de H.2 (H.2.F)
+
+`examples/integracion_h2.csc` reúne propiedades y cadenas opcionales,
+parámetros opcionales, valores por defecto, callbacks genéricos, cierres
+devueltos y promesas en un único programa. El mismo código puede comprobarse,
+formatearse y ejecutarse con el CLI o analizarse en VS Code.
+
+La auditoría unifica la selección del callback y su receptor en llamadas
+indexadas normales, agrupadas y opcionales. También conserva el orden de
+evaluación de los métodos nativos de arrays: el método se selecciona una
+sola vez antes del argumento. Una función leída y guardada en otra variable
+no conserva el receptor original, como en JavaScript.
+
+La inferencia aplaza también los callbacks devueltos que dependen de
+otros argumentos, sin reevaluar expresiones ordinarias. El LSP muestra
+las firmas concretas de los métodos nativos invocados. La preparación
+y verificación de los paquetes 1.2.0 incluye los contratos de defaults y
+callbacks, sus diagnósticos y el hover del servidor extraído del VSIX.
+
+Se mantienen los límites anteriores: no se incorpora coalescencia nula,
+sintaxis de flechas genéricas, sobrecargas ni argumentos adicionales de
+callbacks de arrays. No se realiza publicación automática.
+
 ### Composición de tipos avanzados
 
 `examples/tipos_avanzados.csc` combina alias genéricos, literales,

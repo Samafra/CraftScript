@@ -2342,6 +2342,42 @@ export class TypeChecker {
     }
   }
 
+  // Una flecha devuelta también puede depender de una entrada que otro
+  // callback está deduciendo. Inspeccionar solo la forma del AST, sin
+  // comprobar ni repetir cuerpos, preserva los mapas semánticos y los efectos.
+  private callbackReady(expression: Expression, expected: CraftType | undefined,
+      unknowns: ReadonlySet<TypeVarType>): boolean {
+    while (expression.kind === 'Grouping') expression = expression.expression;
+    if (expression.kind === 'MatchExpr') {
+      return expression.arms.every(arm => this.callbackReady(arm.value, expected, unknowns));
+    }
+    if (expression.kind !== 'ArrowFn') return true;
+    const signature = this.getExpectedFunctionType(expected);
+    if (!expression.params.every((param, i) => param.typeAnnotation || param.defaultValue ||
+        (signature?.params[i] && !mentionsTypeVariables(parameterType(signature, i), unknowns)))) return false;
+    // Una anotación de retorno explícita proporciona su propio contexto.
+    if (expression.returnType) return true;
+    const result = expression.isAsync
+      ? signature?.returnType.kind === 'promise' ? signature.returnType.valueType : undefined
+      : signature?.returnType;
+    if (!this.getExpectedFunctionType(result)) return true;
+
+    if (expression.body.kind !== 'Block') {
+      return this.callbackReady(expression.body, result, unknowns);
+    }
+    const readyReturns = (node: unknown): boolean => {
+      if (!node || typeof node !== 'object') return true;
+      const obj = node as Record<string, unknown>;
+      // Los retornos de funciones anidadas no pertenecen a la flecha.
+      if (obj.kind === 'ArrowFn' || obj.kind === 'FnDecl' || obj.kind === 'StructDecl') return true;
+      if (obj.kind === 'Return') {
+        return !obj.value || this.callbackReady(obj.value as Expression, result, unknowns);
+      }
+      return Object.values(obj).every(readyReturns);
+    };
+    return readyReturns(expression.body);
+  }
+
   private resolveDeferredCallbacks(
     pending: Map<number, { expression: Expression; pattern: CraftType }>,
     checked: Map<number, CraftType>,
@@ -2367,11 +2403,9 @@ export class TypeChecker {
           if (!specialized) continue;
           actual = specialized;
         } else {
-          const arrow = this.arrowInside(expression)!;
           // Anotaciones y valores por defecto pueden aportar los tipos
           // que todavía no se han deducido de otros argumentos/campos.
-          if (!arrow.params.every((p, i) => p.typeAnnotation || p.defaultValue ||
-              (expected?.params[i] && !mentionsTypeVariables(parameterType(expected, i), unknowns)))) continue;
+          if (!this.callbackReady(expression, partial, unknowns)) continue;
           const previous = this.contextualUnknowns;
           this.contextualUnknowns = unknowns;
           try {
@@ -3685,9 +3719,21 @@ export class TypeChecker {
             );
           }
         });
+        this.nodeTypes.set(member, fnType);
         return fnType.returnType;
       }
     }
+
+    // Conservar la firma concreta del método nativo tras comprobar la
+    // llamada. No lo convierte en un valor extraíble; solo informa al LSP.
+    const nativeResult = (params: CraftType[], returnType: CraftType, defaultParams: number[] = []): CraftType => {
+      this.nodeTypes.set(member, {
+        kind: 'function', params, returnType,
+        requiredParams: params.length - defaultParams.length,
+        ...(defaultParams.length ? { defaultParams } : {}),
+      });
+      return returnType;
+    };
 
     const assertArgCount = (min: number, max: number = min) => {
       if (args.length < min || args.length > max) {
@@ -3801,34 +3847,40 @@ export class TypeChecker {
         return cbType;
       };
 
+      // El contrato del callback recibe exactamente el elemento. Para map
+      // el retorno se conoce tras contextualizarlo; forEach lo descarta.
+      const callbackSignature = (returnType: CraftType): FunctionType => ({
+        kind: 'function', params: [elemType], returnType,
+      });
       switch (method) {
         case 'push':
           assertArgCount(1);
           assertArgType(0, elemType);
-          return NUMBER_TYPE;
+          return nativeResult([elemType], NUMBER_TYPE);
         case 'pop':
           assertArgCount(0);
-          return elemType;
+          return nativeResult([], elemType);
         case 'includes':
           assertArgCount(1);
           assertArgType(0, elemType);
-          return BOOLEAN_TYPE;
+          return nativeResult([elemType], BOOLEAN_TYPE);
         case 'indexOf':
           assertArgCount(1);
           assertArgType(0, elemType);
-          return NUMBER_TYPE;
+          return nativeResult([elemType], NUMBER_TYPE);
         case 'join':
           assertArgCount(1);
           assertArgType(0, STRING_TYPE);
-          return STRING_TYPE;
+          return nativeResult([STRING_TYPE], STRING_TYPE);
         case 'slice':
           assertArgCount(1, 2);
           assertArgType(0, NUMBER_TYPE);
           if (args.length === 2) assertArgType(1, NUMBER_TYPE);
-          return copiedType;
-        case 'forEach':
-          checkArrayCallback(undefined, true);
-          return VOID_TYPE;
+          return nativeResult([NUMBER_TYPE, NUMBER_TYPE], copiedType, [1]);
+        case 'forEach': {
+          const cb = checkArrayCallback(undefined, true);
+          return nativeResult([callbackSignature(cb.returnType)], VOID_TYPE);
+        }
         case 'map': {
           const cb = checkArrayCallback(undefined, false);
           if (areTypesEqual(cb.returnType, VOID_TYPE)) {
@@ -3839,18 +3891,18 @@ export class TypeChecker {
               args[0].column
             );
           }
-          return { kind: 'array', elementType: cb.returnType };
+          return nativeResult([callbackSignature(cb.returnType)], { kind: 'array', elementType: cb.returnType });
         }
         case 'filter':
           checkArrayCallback(BOOLEAN_TYPE, false);
-          return copiedType;
+          return nativeResult([callbackSignature(BOOLEAN_TYPE)], copiedType);
         case 'find':
           checkArrayCallback(BOOLEAN_TYPE, false);
-          return makeUnion([elemType, NULL_TYPE]);
+          return nativeResult([callbackSignature(BOOLEAN_TYPE)], makeUnion([elemType, NULL_TYPE]));
         case 'some':
         case 'every':
           checkArrayCallback(BOOLEAN_TYPE, false);
-          return BOOLEAN_TYPE;
+          return nativeResult([callbackSignature(BOOLEAN_TYPE)], BOOLEAN_TYPE);
       }
     }
 
@@ -3869,39 +3921,39 @@ export class TypeChecker {
         case 'toLowerCase':
         case 'trim':
           assertArgCount(0);
-          return STRING_TYPE;
+          return nativeResult([], STRING_TYPE);
         case 'includes':
         case 'startsWith':
         case 'endsWith':
           assertArgCount(1);
           assertArgType(0, STRING_TYPE);
-          return BOOLEAN_TYPE;
+          return nativeResult([STRING_TYPE], BOOLEAN_TYPE);
         case 'indexOf':
           assertArgCount(1);
           assertArgType(0, STRING_TYPE);
-          return NUMBER_TYPE;
+          return nativeResult([STRING_TYPE], NUMBER_TYPE);
         case 'split':
           assertArgCount(1);
           assertArgType(0, STRING_TYPE);
-          return { kind: 'array', elementType: STRING_TYPE };
+          return nativeResult([STRING_TYPE], { kind: 'array', elementType: STRING_TYPE });
         case 'replace':
         case 'replaceAll':
           assertArgCount(2);
           assertArgType(0, STRING_TYPE);
           assertArgType(1, STRING_TYPE);
-          return STRING_TYPE;
+          return nativeResult([STRING_TYPE, STRING_TYPE], STRING_TYPE);
         case 'slice':
           assertArgCount(1, 2);
           assertArgType(0, NUMBER_TYPE);
           if (args.length === 2) assertArgType(1, NUMBER_TYPE);
-          return STRING_TYPE;
+          return nativeResult([NUMBER_TYPE, NUMBER_TYPE], STRING_TYPE, [1]);
       }
     }
 
     if (isAssignable(NUMBER_TYPE, objType) || isAssignable(BOOLEAN_TYPE, objType)) {
       if (method === 'toString') {
         assertArgCount(0);
-        return STRING_TYPE;
+        return nativeResult([], STRING_TYPE);
       }
     }
 

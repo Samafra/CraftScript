@@ -478,7 +478,7 @@ export class SemanticAnalyzer {
           const objType = rawType && expr.optional ? removeNull(rawType) : rawType;
           let memberType: CraftType = nodeTypes.get(expr) ?? { kind: 'primitive', name: 'string' };
           let memberDef: { filePath: string; line: number; column: number } | null = null;
-          let isMethod = false;
+          let isMethod = !!objType && !isRecordType(objType) && memberType.kind === 'function';
 
           if (objType && isRecordType(objType)) {
             const field = objType.fields.get(expr.property);
@@ -1101,17 +1101,18 @@ export class SemanticAnalyzer {
       const positions = shapes.flatMap(t => t.elements);
       const element = positions.length ? typeToString(makeUnion(positions)) : 'unknown';
       const copied = positions.length ? typeToString({ kind: 'array', elementType: makeUnion(positions) }) : '[]';
+      const found = positions.length ? typeToString(makeUnion([...positions, NULL_TYPE])) : 'null';
       const basic: CompletionItemData[] = [
         { label: 'length', kind: 'field', detail: typeToString(makeUnion(shapes.map(t => ({ kind: 'literal', value: t.elements.length })))) },
         { label: 'join', kind: 'method', detail: '(sep: string) => string' },
         { label: 'includes', kind: 'method', detail: `(item: ${element}) => boolean` },
         { label: 'indexOf', kind: 'method', detail: `(item: ${element}) => number` },
-        { label: 'slice', kind: 'method', detail: `(start: number, end?: number) => ${copied}` },
+        { label: 'slice', kind: 'method', detail: `(start: number, end: number=) => ${copied}` },
       ];
       if (positions.length) basic.push(
         { label: 'map', kind: 'method', detail: `(cb: (item: ${element}) => U) => U[]` },
         { label: 'filter', kind: 'method', detail: `(cb: (item: ${element}) => boolean) => ${copied}` },
-        { label: 'find', kind: 'method', detail: `(cb: (item: ${element}) => boolean) => ${element} | null` },
+        { label: 'find', kind: 'method', detail: `(cb: (item: ${element}) => boolean) => ${found}` },
         { label: 'forEach', kind: 'method', detail: `(cb: (item: ${element}) => void) => void` },
         { label: 'some', kind: 'method', detail: `(cb: (item: ${element}) => boolean) => boolean` },
         { label: 'every', kind: 'method', detail: `(cb: (item: ${element}) => boolean) => boolean` },
@@ -1122,20 +1123,21 @@ export class SemanticAnalyzer {
     if (type.kind === 'array') {
       const element = typeToString(type.elementType);
       const array = typeToString(type);
+      const found = typeToString(makeUnion([type.elementType, NULL_TYPE]));
       return [
         { label: 'length', kind: 'field', detail: 'number' },
         { label: 'push', kind: 'method', detail: `(item: ${element}) => number` },
         { label: 'pop', kind: 'method', detail: `() => ${element}` },
         { label: 'map', kind: 'method', detail: `(cb: (item: ${element}) => U) => U[]` },
         { label: 'filter', kind: 'method', detail: `(cb: (item: ${element}) => boolean) => ${array}` },
-        { label: 'find', kind: 'method', detail: `(cb: (item: ${element}) => boolean) => ${element} | null` },
+        { label: 'find', kind: 'method', detail: `(cb: (item: ${element}) => boolean) => ${found}` },
         { label: 'forEach', kind: 'method', detail: `(cb: (item: ${element}) => void) => void` },
         { label: 'some', kind: 'method', detail: `(cb: (item: ${element}) => boolean) => boolean` },
         { label: 'every', kind: 'method', detail: `(cb: (item: ${element}) => boolean) => boolean` },
         { label: 'includes', kind: 'method', detail: `(item: ${element}) => boolean` },
         { label: 'indexOf', kind: 'method', detail: `(item: ${element}) => number` },
         { label: 'join', kind: 'method', detail: '(sep: string) => string' },
-        { label: 'slice', kind: 'method', detail: `(start: number, end?: number) => ${array}` },
+        { label: 'slice', kind: 'method', detail: `(start: number, end: number=) => ${array}` },
       ];
     }
 

@@ -674,6 +674,25 @@ export class Emitter {
           this.write('])');
           break;
         }
+        // $craft$get devuelve un valor, no una referencia JS. Una llamada
+        // directa por índice debe retener el objeto que contenía el callback,
+        // igual que la variante opcional; una referencia guardada en una
+        // variable, en cambio, continúa siendo una llamada sin receptor.
+        let indexed = expr.callee;
+        while (indexed.kind === 'Grouping') indexed = indexed.expression;
+        if (indexed.kind === 'Index') {
+          this.write('$craft$indexCall(', expr);
+          this.emitExpression(indexed.object);
+          this.write(', ');
+          this.emitExpression(indexed.index);
+          this.write(')(');
+          expr.args.forEach((arg, index) => {
+            if (index) this.write(', ');
+            this.emitExpression(arg);
+          });
+          this.write(')');
+          break;
+        }
         if (expr.callee.kind === 'Member' && this.isArrayMethod(expr)) {
           const method = expr.callee.property;
           if (method === 'pop') {
@@ -683,9 +702,11 @@ export class Emitter {
             break;
           }
           if (this.isArrayCallback(method)) {
-            this.write('$craft$arrayCall(', expr);
+            // Seleccionar el método antes de evaluar el argumento, incluso
+            // si un array de JS externo tiene un getter para ese método.
+            this.write('$craft$arrayMethod(', expr);
             this.emitExpression(expr.callee.object);
-            this.write(`, ${JSON.stringify(method)}, `);
+            this.write(`, ${JSON.stringify(method)})(`);
             this.emitExpression(expr.args[0]);
             this.write(')');
             break;
@@ -959,6 +980,12 @@ function $craft$get(a, i) {
   $craft$assertIndex(a, i);
   return $craft$value(a[i]);
 }
+function $craft$indexCall(a, i) {
+  const selected = $craft$get(a, i);
+  // Selección e índice se comprueban antes de los argumentos, que siguen
+  // evaluándose en su contexto original (también await).
+  return (...args) => globalThis.Reflect.apply(selected, a, args);
+}
 function $craft$slot(a, i) {
   $craft$assertIndex(a, i);
   // Mantiene objeto e índice evaluados una vez, el orden del RHS y el valor
@@ -969,9 +996,10 @@ function $craft$slot(a, i) {
   };
 }
 function $craft$pop(a, selected) {
+  // Distinguir selección omitida de undefined explícito en una cadena.
+  if (arguments.length === 1) selected = a.pop;
   const value = $craft$get(a, a.length - 1);
-  if (arguments.length > 1) globalThis.Reflect.apply(selected, a, []);
-  else a.pop();
+  globalThis.Reflect.apply(selected, a, []);
   return value;
 }
 function $craft$destructure(a, count, rest) {
@@ -983,7 +1011,11 @@ function $craft$destructure(a, count, rest) {
 function* $craft$iterate(a) {
   for (let i = 0; i < a.length; i++) yield $craft$get(a, i);
 }
-function $craft$arrayCall(a, method, callback, selected = a[method]) {
+function $craft$arrayMethod(a, method) {
+  const selected = a[method];
+  return callback => $craft$arrayCall(a, method, callback, selected);
+}
+function $craft$arrayCall(a, method, callback, selected) {
   const result = globalThis.Reflect.apply(selected, a, [value => callback($craft$value(value))]);
   // map puede crear huecos si un callback elimina elementos pendientes.
   // Nunca se devuelve un T[] disperso creado por esa operación.

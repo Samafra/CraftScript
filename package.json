@@ -1,24 +1,48 @@
 {
   "name": "craftscript",
   "version": "1.1.0",
-  "description": "",
+  "description": "Compilador CraftScript a JavaScript ESM, con CLI y formateador.",
   "bin": {
     "craftc": "./build/cli.js"
   },
   "scripts": {
     "dev": "tsx src/cli.ts",
     "typecheck": "tsc --noEmit && tsc -p tests/tsconfig.json --noEmit",
+    "prebuild": "node scripts/version.mjs --check && node scripts/clean-build.mjs",
     "build": "tsc",
-    "test": "tsx --test tests/*.test.ts",
-    "prepare:vscode": "npm run build && node scripts/prepare-vscode.mjs"
+    "test": "node --import tsx --test tests/*.test.ts",
+    "prepare:vscode": "npm run build && node scripts/prepare-vscode.mjs",
+    "prepack": "npm run build",
+    "sync:version": "node scripts/version.mjs --sync",
+    "check:release": "node scripts/version.mjs --check",
+    "package:vscode": "node scripts/package-vscode.mjs"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "module",
   "devDependencies": {
-    "@types/node": "^26.6.12",
-    "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "@types/node": "22.20.8",
+    "@vscode/vsce": "4.1.1",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Samafra/craftscript.git"
+  },
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=10"
+  },
+  "files": [
+    "build/**/*.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "overrides": {
+    "@vscode/vsce": {
+      "minimatch": "11.0.13"
+    }
   }
 }

@@ -1,0 +1,123 @@
+# CraftScript
+
+Lenguaje de programación con tipado estático y extensión `.csc`. El compilador
+`craftc` genera JavaScript ESM (ES2022), con diagnósticos, Source Maps y formateador.
+El documento [ARQUITECTURA.md](ARQUITECTURA.md) describe la gramática y las fases
+históricas del desarrollo.
+
+## Requisitos
+
+- Node.js **22 o superior** y npm **10 o superior** para el CLI y el desarrollo.
+  Se usan las definiciones de Node 22. En macOS Monterey, probar con Node 22
+  antes de adoptar una versión mayor; Node 24 exige macOS 13.5 en sus binarios
+  oficiales ([guía de migración de Node](https://nodejs.org/en/blog/migrations/v22-to-v24)). Monterey está fuera del soporte del fabricante.
+- El CLI compilado no requiere TypeScript, tsx ni paquetes de ejecución.
+- La extensión VS Code utiliza el proceso Node integrado del editor y declara
+  VS Code 1.80 o posterior; no necesita un CLI instalado en el workspace.
+
+## Instalación desde el repositorio
+
+```bash
+git clone https://github.com/Samafra/craftscript.git
+cd craftscript
+git switch develop
+npm ci
+npm run build
+node build/cli.js --version
+node build/cli.js run examples/hola.csc
+```
+
+Para ejecutar `craftc` directamente, se puede instalar el paquete local como
+se indica en Distribución. No se presupone que esté publicado en npm.
+
+## Referencia CLI
+
+| Comando | Función |
+| --- | --- |
+| `craftc run archivo.csc` | Compilar y ejecutar en Node, con Source Maps. |
+| `craftc check archivo.csc` | Validar sintaxis, tipos y dependencias sin ejecutar. |
+| `craftc build archivo.csc -o dist` | Generar archivos JS y mapas del grafo. |
+| `craftc build archivo.csc -o salida.js` | Generar una salida para un único módulo. |
+| `craftc fmt archivo.csc` | Formatear el archivo, sin resolver dependencias. |
+| `craftc fmt archivo.csc --check` | Verificar formato sin escribir; salida 1 si requiere cambios o hay error. |
+| `craftc --help` / `--version` | Ayuda y versión. |
+
+`--ast` muestra el AST del archivo de entrada; `--no-map` se admite únicamente
+en build. Usar código de salida 0 para éxito y distinto de 0 para fallo.
+
+```csc
+fn doble(n: number): number {
+  return n * 2;
+}
+
+print(doble(21));
+```
+
+El JavaScript generado es ESM. En Node, el directorio de despliegue necesita
+`"type": "module"` en su package.json (o el contexto ESM equivalente) y las
+dependencias externas declaradas por el programa. En un navegador usar
+`<script type="module">` y un servidor HTTP; las APIs exclusivas de Node no
+están disponibles allí.
+
+## Ejemplos y validación
+
+- Los archivos de `examples/` son válidos, salvo los fallos intencionales.
+- `examples/error_runtime.csc`: supera check, pero falla al acceder fuera de
+  un arreglo. Se conserva su ruta histórica.
+- `examples/negativos/push_tipo_incompatible.csc`: debe fallar en check.
+- `examples/errores.csc`: es positivo; captura y gestiona una excepción.
+- `examples/web.html`: generar primero `dist/hola.js` y servir la raíz por HTTP.
+
+```bash
+npm run typecheck
+npm run build
+npm test
+npm audit
+```
+
+Matriz objetivo: Node 22 y Node 24 en Linux, macOS y Windows. En la fase F se
+validaron Linux con Node 22.24.0 (instalación limpia) y 24.24.0.
+La instalación y ejecución reales en macOS, Windows y VS Code quedan
+pendientes. No se usan GitHub Actions.
+
+Las dependencias se fijan en el lockfile. Para empaquetar el VSIX se fija además
+`minimatch` 11.0.13 dentro de VSCE por las alertas de seguridad de las versiones
+anteriores; revisar esa restricción al actualizar VSCE. La auditoría de npm
+realizada durante la fase F informó cero vulnerabilidades conocidas, sin
+garantizar resultados futuros.
+
+## Distribución local
+
+CLI (tarball estándar npm, sin dependencias de ejecución):
+
+```bash
+npm pack
+npm install -g ./craftscript-$(node -p "require('./package.json').version").tgz
+craftc --version
+```
+
+El paquete incluye el JavaScript compilado, el manifiesto, README y LICENSE.
+`npm pack` recompila y comprueba la versión antes de crear el tarball.
+
+Extensión VS Code (VSIX):
+
+```bash
+npm run package:vscode
+code --install-extension dist/craftscript-lang-$(node -p "require('./package.json').version").vsix
+```
+
+También se puede instalar desde la interfaz de Extensiones. El VSIX lleva
+servidor, formateador y gramática propios. Solo se activa en workspaces de
+confianza. No ejecuta el `build/lsp.js` del proyecto abierto.
+No se publican automáticamente paquetes en npm, Marketplace ni GitHub Releases.
+
+## Versionado y licencia
+
+`package.json` es la fuente de verdad. Para cambiar versión:
+`npm version <versión> --no-git-tag-version`, seguido de
+`npm run sync:version` y `npm run check:release`.
+Revisar el diff antes de confirmar. El CLI y el código generado leen la versión
+del manifiesto; el lockfile y la extensión deben coincidir.
+
+La licencia declarada por el proyecto es [ISC](LICENSE).
+El desarrollo se realiza en `develop`; no se modifica `main` durante las fases.

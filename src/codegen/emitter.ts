@@ -15,6 +15,7 @@ import { RawSourceMap, SourceMapGenerator } from './sourcemap.js';
 import { CraftError } from '../utils/errors.js';
 import { pathToFileURL } from 'node:url';
 import type { CraftType } from '../checker/types.js';
+import { VERSION } from '../version.js';
 
 export interface EmitOptions {
   file: string;
@@ -73,7 +74,7 @@ export class Emitter {
       imports.set(key, external);
     }
 
-    this.write('// Generado automáticamente por CraftScript v0.2\n\n');
+    this.write(`// Generado automáticamente por CraftScript v${VERSION}\n\n`);
     if (this.needsArrayRuntime(program)) this.emitArrayRuntime();
 
     // Los structs son declaraciones de módulo, conocidas por el checker desde

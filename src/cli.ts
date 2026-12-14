@@ -19,7 +19,7 @@ import { formatCraftScript } from './formatter/formatter.js';
 import { Lexer } from './lexer/lexer.js';
 import { Parser } from './parser/parser.js';
 
-const VERSION = '0.2.0-dev';
+import { VERSION } from './version.js';
 
 function printHelp(): void {
   console.log(`

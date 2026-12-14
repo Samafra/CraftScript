@@ -2,7 +2,6 @@
 let tareas: string[] = ["Lexer", "Parser"];
 tareas.push("TypeChecker");
 tareas.push("Emitter");
-tareas.push(123);
 
 print("Total tareas: " + tareas.length);
 print("¿Incluye Parser?: " + tareas.includes("Parser"));

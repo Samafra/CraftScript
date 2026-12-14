@@ -8,7 +8,7 @@
 **CraftScript** es un lenguaje de programación con tipado estático fuerte que transpila a JavaScript (ES2022+ / ESM), diseñado para ejecutarse de manera uniforme tanto en entornos de servidor (Node.js) como en cliente (navegadores).
 
 - **Extensión:** `.csc`
-- **Implementación del transpilador:** TypeScript + Node.js v20 LTS (`tsx`)
+- **Implementación del transpilador:** TypeScript + Node.js 22 o superior (`tsx` para desarrollo)
 - **Salida generada:** JavaScript estándar (`.js`)
 - **Flujo de trabajo Git:** Desarrollo continuo en `develop`, entregas estables en `main`.
 
@@ -38,7 +38,7 @@ craftscript/
 ├── dist/                  # Salida generada (JS transpilado + .js.map)
 ├── build/                 # Compilador craftc compilado
 └── src/
-    ├── cli.ts             # Punto de entrada CLI (craftc archivo.csc)
+    ├── cli.ts             # Punto de entrada CLI (craftc run archivo.csc)
     ├── compiler.ts        # Orquestador multiarchivo (módulos, ciclos y caché)
     ├── lsp.ts             # Servidor de lenguaje LSP (diagnósticos en tiempo real)
     ├── lexer/
@@ -240,8 +240,7 @@ DestructElem    := "..."? IDENTIFIER ;
 ### Extensión VS Code: servidor propio y renombrado seguro
 
 - Desde la raíz del repositorio, `npm ci` y `npm run prepare:vscode` generan
-  `vscode-craftscript/build/`. Para empaquetar un VSIX, ejecutar `vsce package`
-  desde `vscode-craftscript/` con VSCE instalado. Su prepublish repite el ensamblado.
+  `vscode-craftscript/build/`. Para empaquetar un VSIX, ejecutar `npm run package:vscode` desde la raíz con VSCE fijado en el lockfile. Su prepublish repite el ensamblado. El VSIX se escribe en `dist/`.
 - La extensión incluye el servidor y formateador compilados, no carga los del
   workspace. En modo restringido no se inicia.
 - F2 trabaja sobre archivos CraftScript válidos de las carpetas del workspace
@@ -253,3 +252,19 @@ DestructElem    := "..."? IDENTIFIER ;
   salidas de compilación y enlaces simbólicos en la búsqueda; se limita el
   tamaño del workspace para evitar renombrados parciales.
   Antes de devolver las ediciones se recompila el conjunto en memoria.
+
+## 10. Estabilización — Auditoría F
+
+- La versión de distribución se toma de `package.json`; los hitos v0.x de la
+  hoja de ruta son históricos. El CLI, la cabecera del JS, el lockfile y el
+  manifiesto de VS Code corresponden a la misma versión. `npm run check:release`
+  verifica los manifiestos y `npm run sync:version` actualiza la extensión.
+- Node 22 es el mínimo declarado, con npm 10 o superior y tipos de Node 22.
+  La matriz objetivo incluye Node 22/24 en Linux, macOS y Windows; las plataformas
+  no ejecutadas deben comprobarse por separado.
+- Las dependencias de desarrollo y la herramienta de VSIX se fijan en el
+  lockfile. `npm ci` reproduce la instalación, `npm pack` crea el CLI
+  instalable y `npm run package:vscode` crea el VSIX. No se publica ninguno
+  automáticamente. El CLI no depende de paquetes de terceros en ejecución.
+- Los ejemplos válidos y los fallos intencionales están identificados en el
+  [README](README.md). El proyecto conserva la licencia ISC ya declarada.

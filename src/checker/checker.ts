@@ -6,6 +6,7 @@ import {
   DeclareModuleStmt,
   DeclareStructStmt,
   DeclareVarStmt,
+  DestructureDeclStmt,
   Expression,
   FnDeclStmt,
   ForInStmt,
@@ -46,6 +47,9 @@ import {
   substituteType,
   typeToString,
   TypeVarType,
+  TupleType,
+  tupleAlternatives,
+  tupleBindingType,
   unifyTypes,
   VOID_TYPE,
   hasTypeVar,
@@ -220,7 +224,7 @@ class Scope {
 
 export class TypeChecker {
   public readonly nodeTypes = new Map<Expression, CraftType>();
-  public readonly declarationTypes = new Map<VarDeclStmt, CraftType>();
+  public readonly declarationTypes = new Map<VarDeclStmt | DestructureDeclStmt | ForInStmt, CraftType>();
   public readonly aliasOccurrences: AliasOccurrence[] = [];
   private aliasDeclarations = new Map<TypeAliasInfo, { stmt: TypeAliasStmt; scope: Scope; symbol: SymbolInfo }>();
   private resolvingAliases = new Set<TypeAliasInfo>();
@@ -278,6 +282,9 @@ export class TypeChecker {
           case 'array':
             visit(t.elementType);
             break;
+          case 'tuple':
+            t.elements.forEach(visit);
+            break;
           case 'promise':
             visit(t.valueType);
             break;
@@ -315,6 +322,16 @@ export class TypeChecker {
         return { kind: 'literal', value: node.value };
       case 'PrimitiveType':
         return { kind: 'primitive', name: node.name };
+      case 'TupleType': {
+        const elements = node.elements.map(element => {
+          const type = this.resolveType(element);
+          if (areTypesEqual(type, VOID_TYPE)) {
+            throw new CraftError('TypeChecker', "Una tupla no puede contener elementos de tipo 'void'", element.line, element.column);
+          }
+          return type;
+        });
+        return { kind: 'tuple', elements, position: { line: node.line, column: node.column, filePath: this.filePath || undefined } };
+      }
       case 'ArrayType': {
         const elemType = this.resolveType(node.elementType);
         if (areTypesEqual(elemType, VOID_TYPE)) {
@@ -1209,6 +1226,7 @@ export class TypeChecker {
         }
 
         const targetType = declaredType ?? initType;
+        this.declarationTypes.set(stmt, targetType);
 
         if (stmt.patternKind === 'object') {
           if (!isRecordType(targetType)) {
@@ -1247,19 +1265,33 @@ export class TypeChecker {
               stmt.initializer.column
             );
           }
-          if (targetType.kind !== 'array') {
+          const shapes = tupleAlternatives(targetType);
+          if (targetType.kind !== 'array' && !shapes) {
             throw new CraftError(
               'TypeChecker',
-              `Solo se puede desestructurar con '[ ... ]' un arreglo, se encontró '${typeToString(targetType)}'`,
+              `Solo se puede desestructurar con '[ ... ]' un arreglo o tupla, se encontró '${typeToString(targetType)}'`,
               stmt.initializer.line,
               stmt.initializer.column
             );
           }
 
-          const elemType = targetType.elementType;
-          for (const el of stmt.arrayElems ?? []) {
+          for (const [index, el] of (stmt.arrayElems ?? []).entries()) {
+            let itemType: CraftType;
+            if (shapes) {
+              const bindingType = tupleBindingType(shapes, index, el.isRest);
+              if (!bindingType) {
+                throw new CraftError('TypeChecker',
+                  `Desestructuración fuera de rango: alguna tupla no tiene la posición ${index}`,
+                  el.line, el.column);
+              }
+              itemType = bindingType;
+            } else if (targetType.kind === 'array') {
+              itemType = el.isRest ? targetType : targetType.elementType;
+            } else {
+              throw new Error('Tipo de colección no comprobado');
+            }
             this.currentScope.define(el.name, {
-              type: el.isRest ? targetType : elemType,
+              type: itemType,
               isConst: stmt.isConst,
               isType: false,
               line: el.line,
@@ -1582,14 +1614,18 @@ export class TypeChecker {
   private checkForIn(stmt: ForInStmt): void {
     const iterableType = this.checkExpression(stmt.iterable);
 
+    const shapes = tupleAlternatives(iterableType);
+    const tupleElements = shapes?.flatMap(t => t.elements) ?? [];
     let elementType: CraftType;
     if (iterableType.kind === 'array') {
       elementType = iterableType.elementType;
-    } else if (iterableType.kind === 'emptyArray') {
+    } else if (tupleElements.length) {
+      elementType = makeUnion(tupleElements);
+    } else if (iterableType.kind === 'emptyArray' || shapes) {
       if (!stmt.typeAnnotation) {
         throw new CraftError(
           'TypeChecker',
-          "No se puede inferir el tipo de elemento al iterar un arreglo vacío '[]'",
+          "No se puede inferir el tipo de elemento al iterar un arreglo o tupla vacío '[]'",
           stmt.iterable.line,
           stmt.iterable.column
         );
@@ -1598,7 +1634,7 @@ export class TypeChecker {
     } else {
       throw new CraftError(
         'TypeChecker',
-        `Solo se pueden iterar arreglos con 'for ... in', se encontró '${typeToString(iterableType)}'`,
+        `Solo se pueden iterar arreglos o tuplas con 'for ... in', se encontró '${typeToString(iterableType)}'`,
         stmt.iterable.line,
         stmt.iterable.column
       );
@@ -1626,6 +1662,7 @@ export class TypeChecker {
       finalVarType = declaredType;
     }
 
+    this.declarationTypes.set(stmt, finalVarType);
     const previousScope = this.currentScope;
     this.currentScope = new Scope(previousScope);
 
@@ -1899,7 +1936,7 @@ export class TypeChecker {
     if (expr.callee.kind !== 'Member') return true;
     const receiver = this.nodeTypes.get(expr.callee.object);
     if (!receiver) return true;
-    if (receiver.kind === 'array') {
+    if (receiver.kind === 'array' || tupleAlternatives(receiver)) {
       // Los callbacks son código arbitrario; los demás métodos nativos no
       // pueden reasignar bindings. Los argumentos se analizan por separado.
       return ['forEach', 'map', 'filter', 'find', 'some', 'every'].includes(expr.callee.property);
@@ -1977,6 +2014,163 @@ export class TypeChecker {
     }
 
     return empty;
+  }
+
+  private getExpectedTupleType(expectedType?: CraftType, arity?: number): TupleType | undefined {
+    if (expectedType?.kind === 'tuple') return expectedType;
+    if (expectedType?.kind !== 'union' || expectedType.types.some(t => t.kind === 'array')) return undefined;
+    const tuples = expectedType.types.filter((t): t is TupleType => t.kind === 'tuple');
+    if (tuples.length === 1) return tuples[0];
+    const matching = tuples.filter(t => t.elements.length === arity);
+    return matching.length === 1 ? matching[0] : undefined;
+  }
+
+  private inferenceContext(type: CraftType): CraftType | undefined {
+    return !hasTypeVar(type) || hasLiteralConstraint(type) || this.getExpectedTupleType(type)
+      ? type : undefined;
+  }
+
+  // Solo las expresiones literales con spreads de longitud conocida permiten
+  // contextualizar a su vez un spread; una referencia a un array ordinario
+  // no garantiza longitud, aunque actualmente contenga pocos elementos.
+  private staticArrayLength(expr: Expression): number | undefined {
+    if (expr.kind === 'Grouping') return this.staticArrayLength(expr.expression);
+    if (expr.kind !== 'ArrayLiteral') return undefined;
+    let length = 0;
+    for (const element of expr.elements) {
+      if (element.kind !== 'Spread') { length++; continue; }
+      const spread = this.staticArrayLength(element.expression);
+      if (spread === undefined) return undefined;
+      length += spread;
+    }
+    return length;
+  }
+
+  private checkTupleUnionLiteral(expr: Extract<Expression, { kind: 'ArrayLiteral' }>, expected?: CraftType): CraftType | undefined {
+    if (expected?.kind !== 'union' || expected.types.some(t => t.kind === 'array') ||
+        expr.elements.some(t => t.kind === 'Spread')) return undefined;
+    const candidates = expected.types.filter((t): t is TupleType =>
+      t.kind === 'tuple' && t.elements.length === expr.elements.length);
+    if (candidates.length < 2 || candidates.some(hasTypeVar)) return undefined;
+    const actual = expr.elements.map((item, index) => {
+      if (item.kind === 'Spread') throw new Error('Spread no comprobado');
+      const context = makeUnion(candidates.map(t => t.elements[index]));
+      const checked = this.checkExpression(item, context);
+      // Aunque la unión contextual se simplifique a un primitivo, el
+      // literal mismo sigue siendo exacto para elegir la forma completa.
+      return literalExpressionType(item) ?? checked;
+    });
+    const compatible = candidates.find(t => t.elements.every((slot, index) => isAssignable(slot, actual[index])));
+    if (!compatible) {
+      throw new CraftError('TypeChecker',
+        `Ninguna alternativa de tupla es compatible con '[${actual.map(typeToString).join(', ')}]'`,
+        expr.line, expr.column);
+    }
+    return compatible;
+  }
+
+  private checkTupleLiteral(expr: Extract<Expression, { kind: 'ArrayLiteral' }>, expected: TupleType): CraftType {
+    const elements: CraftType[] = [];
+    const count = expected.elements.length;
+    const append = (actual: CraftType, position: Position): void => {
+      const index = elements.length;
+      const slot = expected.elements[index];
+      if (!slot) {
+        throw new CraftError('TypeChecker', `Longitud incompatible: la tupla espera ${count} elemento(s)`, position.line, position.column);
+      }
+      if (areTypesEqual(actual, VOID_TYPE)) {
+        throw new CraftError('TypeChecker', "Una tupla no puede contener elementos de tipo 'void'", position.line, position.column);
+      }
+      // Durante inferencia se conservan los tipos reales de las posiciones
+      // genéricas. La segunda comprobación usa los argumentos ya sustituidos.
+      if (hasTypeVar(slot)) {
+        elements.push(actual);
+      } else {
+        if (!isAssignable(slot, actual)) {
+          throw new CraftError('TypeChecker',
+            `Elemento ${index + 1} de tupla incompatible: se esperaba '${typeToString(slot)}', se recibió '${typeToString(actual)}'`,
+            position.line, position.column);
+        }
+        elements.push(slot);
+      }
+    };
+    for (const item of expr.elements) {
+      if (item.kind === 'Spread') {
+        const length = this.staticArrayLength(item.expression);
+        const context: TupleType | undefined = length === undefined ? undefined
+          : { kind: 'tuple', elements: expected.elements.slice(elements.length, elements.length + length) };
+        const spread = this.checkExpression(item.expression, context);
+        if (spread.kind === 'emptyArray') continue;
+        const shapes = tupleAlternatives(spread);
+        if (!shapes || shapes.some(t => t.elements.length !== shapes[0].elements.length)) {
+          throw new CraftError('TypeChecker',
+            "Un spread dentro de una tupla requiere otra tupla de longitud conocida",
+            item.line, item.column);
+        }
+        shapes[0].elements.forEach((_, index) => append(tupleBindingType(shapes, index, false)!, item));
+      } else {
+        const slot = expected.elements[elements.length];
+        const actual = this.checkExpression(item, slot && this.inferenceContext(slot));
+        append(actual, item);
+      }
+    }
+    if (elements.length !== count) {
+      throw new CraftError('TypeChecker',
+        `Longitud incompatible: la tupla espera ${count} elemento(s), se recibieron ${elements.length}`,
+        expr.line, expr.column);
+    }
+    return { kind: 'tuple', elements, position: expected.position };
+  }
+
+  // Un índice literal (o unión finita de ellos) determina las posiciones
+  // posibles. Una lectura dinámica devuelve su unión; escribir a través de
+  // ella solo es seguro cuando todas las posiciones tienen exactamente el
+  // mismo tipo mutable. Los límites dinámicos conservan el runtime existente.
+  private checkIndex(expr: Extract<Expression, { kind: 'Index' }>, write = false): CraftType {
+    const objType = this.checkExpression(expr.object);
+    if (containsNull(objType)) {
+      throw new CraftError('TypeChecker',
+        `El arreglo o tupla de tipo '${typeToString(objType)}' puede ser 'null'. Compruébalo antes de indexarlo`,
+        expr.object.line, expr.object.column);
+    }
+    const shapes = tupleAlternatives(objType);
+    if (objType.kind !== 'array' && !shapes) {
+      throw new CraftError('TypeChecker',
+        `Solo se puede indexar un arreglo o tupla, se encontró '${typeToString(objType)}'`,
+        expr.object.line, expr.object.column);
+    }
+    const indexType = this.checkExpression(expr.index);
+    if (!isAssignable(NUMBER_TYPE, indexType)) {
+      throw new CraftError('TypeChecker',
+        `El índice de un arreglo o tupla debe ser 'number', se encontró '${typeToString(indexType)}'`,
+        expr.index.line, expr.index.column);
+    }
+    if (objType.kind === 'array') return objType.elementType;
+    const literal = literalExpressionType(expr.index);
+    const candidates = literal ? [literal] : indexType.kind === 'union' ? indexType.types : [indexType];
+    let slots = shapes!.flatMap(t => t.elements);
+    if (candidates.every(t => t.kind === 'literal' && typeof t.value === 'number')) {
+      slots = candidates.flatMap(t => {
+        const index = (t as Extract<CraftType, { kind: 'literal' }>).value as number;
+        return shapes!.map(shape => {
+          if (!Number.isInteger(index) || index < 0 || index >= shape.elements.length) {
+            throw new CraftError('TypeChecker',
+              `Índice de tupla fuera de rango: ${index} (longitud ${shape.elements.length})`,
+              expr.index.line, expr.index.column);
+          }
+          return shape.elements[index];
+        });
+      });
+    }
+    if (!slots.length) {
+      throw new CraftError('TypeChecker', 'No se puede indexar una tupla vacía', expr.index.line, expr.index.column);
+    }
+    if (write && slots.some(t => !areTypesEqual(t, slots[0]))) {
+      throw new CraftError('TypeChecker',
+        'No se puede modificar una tupla heterogénea con un índice que puede señalar tipos distintos',
+        expr.index.line, expr.index.column);
+    }
+    return write ? slots[0] : makeUnion(slots);
   }
 
   private getExpectedArrayElementType(expectedType?: CraftType): CraftType | undefined {
@@ -2318,7 +2512,7 @@ export class TypeChecker {
                 }
                 const actual = this.checkExpression(
                   entry.value,
-                  hasTypeVar(pattern) && !hasLiteralConstraint(pattern) ? undefined : pattern
+                  this.inferenceContext(pattern)
                 );
                 preChecked.set(idx, actual);
                 unifyTypes(pattern, actual, inferred);
@@ -2432,6 +2626,10 @@ export class TypeChecker {
       }
 
       case 'ArrayLiteral': {
+        const tuple = this.getExpectedTupleType(expectedType, this.staticArrayLength(expr));
+        if (tuple) return this.checkTupleLiteral(expr, tuple);
+        const matched = this.checkTupleUnionLiteral(expr, expectedType);
+        if (matched) return matched;
         if (expr.elements.length === 0) {
           return EMPTY_ARRAY_TYPE;
         }
@@ -2447,6 +2645,11 @@ export class TypeChecker {
             const spreadType = this.checkExpression(elem.expression, spreadExpected);
 
             if (spreadType.kind === 'emptyArray') {
+              continue;
+            }
+            const shapes = tupleAlternatives(spreadType);
+            if (shapes) {
+              shapes.flatMap(t => t.elements).forEach(type => itemTypes.push({ type, line: elem.line, column: elem.column }));
               continue;
             }
             if (spreadType.kind !== 'array') {
@@ -2506,37 +2709,8 @@ export class TypeChecker {
         return { kind: 'array', elementType: firstType };
       }
 
-      case 'Index': {
-        const objType = this.checkExpression(expr.object);
-        if (containsNull(objType)) {
-          throw new CraftError(
-            'TypeChecker',
-            `El arreglo de tipo '${typeToString(objType)}' puede ser 'null'. Compruébalo antes de indexarlo`,
-            expr.object.line,
-            expr.object.column
-          );
-        }
-        if (objType.kind !== 'array') {
-          throw new CraftError(
-            'TypeChecker',
-            `Solo se puede indexar un arreglo, se encontró '${typeToString(objType)}'`,
-            expr.object.line,
-            expr.object.column
-          );
-        }
-
-        const indexType = this.checkExpression(expr.index);
-        if (!isAssignable(NUMBER_TYPE, indexType)) {
-          throw new CraftError(
-            'TypeChecker',
-            `El índice de un arreglo debe ser 'number', se encontró '${typeToString(indexType)}'`,
-            expr.index.line,
-            expr.index.column
-          );
-        }
-
-        return objType.elementType;
-      }
+      case 'Index':
+        return this.checkIndex(expr);
 
       case 'Member':
         return this.checkMemberProperty(expr);
@@ -2595,6 +2769,9 @@ export class TypeChecker {
             );
           }
           targetType = fieldType;
+        } else if (expr.target.kind === 'Index') {
+          targetType = this.checkIndex(expr.target, true);
+          this.nodeTypes.set(expr.target, targetType);
         } else {
           targetType = this.checkExpression(expr.target);
         }
@@ -2836,7 +3013,7 @@ export class TypeChecker {
               const paramPattern = calleeType.params[idx];
               const actual = this.checkExpression(
                 arg,
-                hasTypeVar(paramPattern) && !hasLiteralConstraint(paramPattern) ? undefined : paramPattern
+                this.inferenceContext(paramPattern)
               );
               argTypes[idx] = actual;
               unifyTypes(paramPattern, actual, subst);
@@ -2876,7 +3053,9 @@ export class TypeChecker {
             });
           }
 
-          return substituteType(calleeType.returnType, subst);
+          return substituteType(calleeType.returnType, subst, {
+            line: expr.line, column: expr.column, filePath: this.filePath || undefined,
+          });
         }
 
         if (expr.typeArgs && expr.typeArgs.length > 0) {
@@ -2990,6 +3169,9 @@ export class TypeChecker {
             );
           }
           targetType = fieldType;
+        } else if (expr.target.kind === 'Index') {
+          targetType = this.checkIndex(expr.target, true);
+          this.nodeTypes.set(expr.target, targetType);
         } else {
           targetType = this.checkExpression(expr.target);
         }
@@ -3110,6 +3292,11 @@ export class TypeChecker {
       );
     }
 
+    const shapes = tupleAlternatives(objType);
+    if (shapes && expr.property === 'length') {
+      return makeUnion(shapes.map(t => ({ kind: 'literal', value: t.elements.length })));
+    }
+
     if (objType.kind === 'array' || objType.kind === 'emptyArray') {
       if (expr.property === 'length') return NUMBER_TYPE;
     }
@@ -3197,8 +3384,23 @@ export class TypeChecker {
       }
     };
 
-    if (objType.kind === 'array') {
-      const elemType = objType.elementType;
+    const shapes = tupleAlternatives(objType);
+    if (objType.kind === 'array' || shapes) {
+      const elements = shapes?.flatMap(t => t.elements) ?? [];
+      const elemType = objType.kind === 'array' ? objType.elementType
+        : elements.length ? makeUnion(elements) : UNKNOWN_TYPE;
+      const copiedType: CraftType = shapes
+        ? (elements.length ? { kind: 'array', elementType: elemType } : { kind: 'tuple', elements: [] })
+        : objType;
+
+      if (shapes && ['push', 'pop'].includes(method)) {
+        throw new CraftError('TypeChecker', `El método '${method}' no puede cambiar la longitud fija de una tupla`,
+          member.line, member.column);
+      }
+      if (shapes && !elements.length && ['forEach', 'map', 'filter', 'find', 'some', 'every'].includes(method)) {
+        throw new CraftError('TypeChecker', `No se puede inferir el tipo de elemento para '${method}' en una tupla vacía`,
+          member.line, member.column);
+      }
 
       const checkArrayCallback = (expectedReturn?: CraftType, allowAnyReturn = false) => {
         assertArgCount(1);
@@ -3271,7 +3473,7 @@ export class TypeChecker {
           assertArgCount(1, 2);
           assertArgType(0, NUMBER_TYPE);
           if (args.length === 2) assertArgType(1, NUMBER_TYPE);
-          return objType;
+          return copiedType;
         case 'forEach':
           checkArrayCallback(undefined, true);
           return VOID_TYPE;
@@ -3289,7 +3491,7 @@ export class TypeChecker {
         }
         case 'filter':
           checkArrayCallback(BOOLEAN_TYPE, false);
-          return objType;
+          return copiedType;
         case 'find':
           checkArrayCallback(BOOLEAN_TYPE, false);
           return makeUnion([elemType, NULL_TYPE]);

@@ -14,7 +14,7 @@ import {
 import { RawSourceMap, SourceMapGenerator } from './sourcemap.js';
 import { CraftError } from '../utils/errors.js';
 import { pathToFileURL } from 'node:url';
-import type { CraftType } from '../checker/types.js';
+import { type CraftType, tupleAlternatives } from '../checker/types.js';
 import { VERSION } from '../version.js';
 
 export interface EmitOptions {
@@ -661,7 +661,9 @@ export class Emitter {
 
 
   private isArrayMethod(expr: Extract<Expression, { kind: 'Call' }>): boolean {
-    return expr.callee.kind === 'Member' && this.nodeTypes.get(expr.callee.object)?.kind === 'array';
+    if (expr.callee.kind !== 'Member') return false;
+    const type = this.nodeTypes.get(expr.callee.object);
+    return !!type && (type.kind === 'array' || !!tupleAlternatives(type));
   }
 
   private isArrayCallback(method: string): boolean {

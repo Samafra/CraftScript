@@ -31,6 +31,11 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
     const exampleUri = pathToFileURL(examplePath).href;
     const exampleText = readFileSync(examplePath, 'utf8');
     const badUri = pathToFileURL(join(temp, 'bad.csc')).href;
+    const tuplePath = resolve('examples/tuplas.csc');
+    const tupleUri = pathToFileURL(tuplePath).href;
+    const badTupleUri = pathToFileURL(join(temp, 'bad-tuple.csc')).href;
+    const editingUri = pathToFileURL(join(temp, 'editing.csc')).href;
+    const editingText = 'let t: [number, string] = [1, "a"];\nprint(t.);';
     const messages = [
       { jsonrpc: '2.0', id: 1, method: 'initialize' },
       { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
@@ -38,6 +43,18 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
       } },
       { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
         textDocument: { uri: badUri, languageId: 'craftscript', version: 1, text: 'type Bad = number & string;' },
+      } },
+      { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
+        textDocument: { uri: tupleUri, languageId: 'craftscript', version: 1, text: readFileSync(tuplePath, 'utf8') },
+      } },
+      { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
+        textDocument: { uri: badTupleUri, languageId: 'craftscript', version: 1, text: 'let t: [number,string] = [1];' },
+      } },
+      { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
+        textDocument: { uri: editingUri, languageId: 'craftscript', version: 1, text: editingText },
+      } },
+      { jsonrpc: '2.0', id: 2, method: 'textDocument/completion', params: {
+        textDocument: { uri: editingUri }, position: { line: 1, character: 8 },
       } },
     ].map(message => {
       const json = JSON.stringify(message);
@@ -49,15 +66,26 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
     assert.equal(diagnosticRun.status, 0, diagnosticRun.stderr);
     // El servidor envía un objeto JSON en cada trama. Comprobar los dos URI
     // evita confundir la respuesta correcta con la de otro documento.
-    const diagnostics = diagnosticRun.stdout.split('\r\n\r\n').slice(1).map(frame =>
+    const responses = diagnosticRun.stdout.split('\r\n\r\n').slice(1).map(frame =>
       JSON.parse(frame.split('Content-Length:')[0]) as {
+        id?: number; result?: Array<{ label: string; detail?: string }>;
         method?: string; params?: { uri: string; diagnostics: Array<{ source: string; message: string }> };
-      }).filter(message => message.method === 'textDocument/publishDiagnostics');
+      });
+    const diagnostics = responses.filter(message => message.method === 'textDocument/publishDiagnostics');
     assert.deepEqual(diagnostics.find(message => message.params?.uri === exampleUri)?.params?.diagnostics, []);
     const bad = diagnostics.find(message => message.params?.uri === badUri)?.params?.diagnostics;
     assert.equal(bad?.length, 1);
     assert.match(bad![0].source, /TypeChecker/);
     assert.match(bad![0].message, /Intersección incompatible/);
+    assert.deepEqual(diagnostics.find(message => message.params?.uri === tupleUri)?.params?.diagnostics, []);
+    const badTuple = diagnostics.find(message => message.params?.uri === badTupleUri)?.params?.diagnostics;
+    assert.equal(badTuple?.length, 1);
+    assert.match(badTuple![0].source, /TypeChecker/);
+    assert.match(badTuple![0].message, /Longitud incompatible/);
+    const completion = responses.find(message => message.id === 2)?.result;
+    assert.equal(completion?.find(item => item.label === 'length')?.detail, '2');
+    assert.ok(completion!.some(item => item.label === 'map'));
+    assert.ok(!completion!.some(item => item.label === 'push' || item.label === 'pop'));
 
     const formatter = spawnSync(process.execPath, ['--input-type=module', '-e',
       `import {formatCraftScript} from ${JSON.stringify(pathToFileURL(join(root, 'build', 'formatter', 'formatter.js')).href)}; process.stdout.write(formatCraftScript('let x=1;'));`],

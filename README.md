@@ -114,6 +114,32 @@ firmas repetidas deben ser idénticas. Las combinaciones imposibles se
 diagnostican; no se introduce `never` ni sobrecargas de funciones.
 Ver `examples/intersecciones.csc`.
 
+### Tuplas
+
+```csc
+type Registro = [number, string, boolean];
+let registro: Registro = [1, "Ada", true];
+registro[0] += 1;
+let [id, ...datos] = registro; // id: number, datos: [string, boolean]
+let cantidad: 3 = registro.length;
+```
+
+Las tuplas tienen longitud fija y tipos por posición. La inferencia de los
+literales sin contexto sigue creando arrays ordinarios; usa una anotación,
+un parámetro o un retorno de tipo tupla para construir una tupla. Los índices
+literales fuera de rango se rechazan; los índices dinámicos verifican el rango
+en ejecución y devuelven la unión de los tipos posibles. Las escrituras
+dinámicas solo se permiten cuando todas las posiciones posibles tienen el
+mismo tipo. Las tuplas y los arrays mutables no son intercambiables como
+referencias; se puede crear una copia mediante spread, por ejemplo
+`let copia: (number | string | boolean)[] = [...registro];`.
+
+Las tuplas admiten desestructuración, alias genéricos, iteración y métodos
+que no modifican la longitud. `map`, `filter` y `slice` producen arrays
+nuevos (salvo `slice` de una tupla vacía, que produce otra vacía).
+`push` y `pop` están prohibidos.
+Ver `examples/tuplas.csc`.
+
 ## Ejemplos y validación
 
 - Los archivos de `examples/` son válidos, salvo los fallos intencionales.

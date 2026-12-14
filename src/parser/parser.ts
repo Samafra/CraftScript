@@ -807,6 +807,16 @@ export class Parser {
       baseType = { kind: 'LiteralType', value: String(token.literal), line: token.line, column: token.column };
     } else if (this.match(TokenType.TRUE, TokenType.FALSE)) {
       baseType = { kind: 'LiteralType', value: token.type === TokenType.TRUE, line: token.line, column: token.column };
+    } else if (this.match(TokenType.LBRACKET)) {
+      const elements: TypeNode[] = [];
+      if (!this.check(TokenType.RBRACKET)) {
+        do {
+          if (this.check(TokenType.RBRACKET)) break;
+          elements.push(this.parseType());
+        } while (this.match(TokenType.COMMA));
+      }
+      this.consume(TokenType.RBRACKET, "Se esperaba ']' al cerrar el tipo tupla");
+      baseType = { kind: 'TupleType', elements, line: token.line, column: token.column };
     } else if (this.match(TokenType.IDENTIFIER)) {
       let typeArgs: TypeNode[] | undefined;
       if (this.match(TokenType.LT)) {

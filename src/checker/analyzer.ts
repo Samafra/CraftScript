@@ -5,6 +5,8 @@ import { AliasOccurrence, JS_RESERVED_BINDINGS } from './checker.js';
 import { dirname, resolve } from 'node:path';
 import {
   Expression,
+  DestructureDeclStmt,
+  ForInStmt,
   InterfaceDeclStmt,
   Program,
   Statement,
@@ -15,6 +17,9 @@ import {
   isAssignable,
   isRecordType,
   CraftType,
+  makeUnion,
+  tupleAlternatives,
+  tupleBindingType,
   STRING_TYPE,
   typeToString,
 } from './types.js';
@@ -74,7 +79,7 @@ interface AnalyzedModule {
   filePath: string;
   ast: Program;
   nodeTypes?: Map<Expression, CraftType>;
-  declarationTypes?: Map<VarDeclStmt, CraftType>;
+  declarationTypes?: Map<VarDeclStmt | DestructureDeclStmt | ForInStmt, CraftType>;
   aliasOccurrences?: AliasOccurrence[];
 }
 
@@ -224,7 +229,9 @@ export class SemanticAnalyzer {
     const dotMatch = /([a-zA-Z_][a-zA-Z0-9_]*)\.\s*$/.exec(textBeforeCursor);
     if (dotMatch) {
       const targetName = dotMatch[1];
-      const targetType = this.getTypeOfSymbol(filePath, targetName);
+      const mod = this.modules.get(filePath) ?? this.findModuleByPath(filePath);
+      const occurrence = mod?.nodeTypes ? this.findSymbolAt(filePath, line1, (dotMatch.index ?? 0) + 1) : null;
+      const targetType = occurrence?.type ?? this.getTypeOfSymbol(filePath, targetName);
       if (targetType) {
         return this.getCompletionsForType(targetType);
       }
@@ -582,7 +589,7 @@ export class SemanticAnalyzer {
           }
           case 'DestructureDecl': {
             checkExpr(stmt.initializer);
-            const initType = nodeTypes.get(stmt.initializer);
+            const initType = mod.declarationTypes?.get(stmt) ?? nodeTypes.get(stmt.initializer);
             if (stmt.patternKind === 'object' && stmt.objectProps) {
               for (const prop of stmt.objectProps) {
                 let propType: CraftType = { kind: 'primitive', name: 'string' };
@@ -609,10 +616,13 @@ export class SemanticAnalyzer {
                 });
               }
             } else if (stmt.patternKind === 'array' && stmt.arrayElems) {
-              for (const el of stmt.arrayElems) {
+              for (const [index, el] of stmt.arrayElems.entries()) {
                 let elType: CraftType = { kind: 'primitive', name: 'string' };
                 if (initType && initType.kind === 'array') {
                   elType = el.isRest ? initType : initType.elementType;
+                } else if (initType) {
+                  const shapes = tupleAlternatives(initType);
+                  if (shapes) elType = tupleBindingType(shapes, index, el.isRest) ?? elType;
                 }
                 currentScope().set(el.name, {
                   filePath,
@@ -832,12 +842,12 @@ export class SemanticAnalyzer {
               line: stmt.line,
               column: stmt.column + 5,
               kind: 'variable',
-              type: { kind: 'primitive', name: 'string' },
+              type: mod.declarationTypes?.get(stmt) ?? { kind: 'primitive', name: 'string' },
             });
             symbols.push({
               name: stmt.variable,
               kind: 'variable',
-              type: { kind: 'primitive', name: 'string' },
+              type: mod.declarationTypes?.get(stmt) ?? { kind: 'primitive', name: 'string' },
               line: stmt.line,
               column: stmt.column + 5,
               length: stmt.variable.length,
@@ -1021,6 +1031,16 @@ export class SemanticAnalyzer {
       if (stmt.kind === 'VarDecl' && stmt.name === name) {
         return mod.declarationTypes?.get(stmt) ?? mod.nodeTypes?.get(stmt.initializer) ?? null;
       }
+      if (stmt.kind === 'DestructureDecl' && stmt.patternKind === 'array') {
+        const index = stmt.arrayElems?.findIndex(el => el.name === name) ?? -1;
+        if (index >= 0) {
+          const type = mod.declarationTypes?.get(stmt) ?? mod.nodeTypes?.get(stmt.initializer);
+          const rest = stmt.arrayElems![index].isRest;
+          if (type?.kind === 'array') return rest ? type : type.elementType;
+          const shapes = type && tupleAlternatives(type);
+          if (shapes) return tupleBindingType(shapes, index, rest) ?? null;
+        }
+      }
       if (stmt.kind === 'StructDecl' && stmt.name === name) {
         const fields = new Map<string, CraftType>();
         for (const f of stmt.fields) {
@@ -1043,6 +1063,29 @@ export class SemanticAnalyzer {
         items.push({ label: mName, kind: 'method', detail: typeToString(mType) });
       }
       return items;
+    }
+
+    const shapes = tupleAlternatives(type);
+    if (shapes) {
+      const positions = shapes.flatMap(t => t.elements);
+      const element = positions.length ? typeToString(makeUnion(positions)) : 'unknown';
+      const copied = positions.length ? typeToString({ kind: 'array', elementType: makeUnion(positions) }) : '[]';
+      const basic: CompletionItemData[] = [
+        { label: 'length', kind: 'field', detail: typeToString(makeUnion(shapes.map(t => ({ kind: 'literal', value: t.elements.length })))) },
+        { label: 'join', kind: 'method', detail: '(sep: string) => string' },
+        { label: 'includes', kind: 'method', detail: `(item: ${element}) => boolean` },
+        { label: 'indexOf', kind: 'method', detail: `(item: ${element}) => number` },
+        { label: 'slice', kind: 'method', detail: `(start: number, end?: number) => ${copied}` },
+      ];
+      if (positions.length) basic.push(
+        { label: 'map', kind: 'method', detail: `(cb: (item: ${element}) => U) => U[]` },
+        { label: 'filter', kind: 'method', detail: `(cb: (item: ${element}) => boolean) => ${copied}` },
+        { label: 'find', kind: 'method', detail: `(cb: (item: ${element}) => boolean) => ${element} | null` },
+        { label: 'forEach', kind: 'method', detail: `(cb: (item: ${element}) => void) => void` },
+        { label: 'some', kind: 'method', detail: `(cb: (item: ${element}) => boolean) => boolean` },
+        { label: 'every', kind: 'method', detail: `(cb: (item: ${element}) => boolean) => boolean` },
+      );
+      return basic;
     }
 
     if (type.kind === 'array') {

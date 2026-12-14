@@ -139,7 +139,8 @@ DeclareModule  := "module" STRING "{" ("export"? (DeclareVar | DeclareFn | Decla
 
 Type           := IntersectionType ("|" IntersectionType)* ;
 IntersectionType := SingleType ("&" SingleType)* ;
-SingleType     := ("number" | "string" | "boolean" | "void" | "null" | "-"? NUMBER | STRING | "true" | "false" | IDENTIFIER ("<" TypeArgs ">")? | FunctionType | "(" Type ")") ("[" "]")* ;
+SingleType     := ("number" | "string" | "boolean" | "void" | "null" | "-"? NUMBER | STRING | "true" | "false" | IDENTIFIER ("<" TypeArgs ">")? | TupleType | FunctionType | "(" Type ")") ("[" "]")* ;
+TupleType      := "[" (Type ("," Type)* ","?)? "]" ;
 FunctionType   := "(" (Type ("," Type)*)? ")" "=>" Type ;
 
 Expression     := Assignment ;
@@ -377,3 +378,58 @@ El analizador semántico muestra el tipo declarado y ofrece completado de los
 miembros combinados; para miembros compartidos usa el primer contrato
 declarado que los define. Las pruebas verifican también que el servidor
 empaquetado acepta el ejemplo y diagnostica una intersección vacía.
+
+## 14. Ampliación del sistema de tipos — G.4: tuplas
+
+`TupleTypeNode` contiene una lista ordenada de tipos; `TupleType` conserva
+el tipo de cada posición y su longitud. Se admite la tupla vacía, un solo
+elemento, tuplas anidadas, literales, alias y genéricos. `void` no es admisible
+como elemento, tampoco por sustitución genérica. La gramática permite una
+coma final. `[number, string][]` es un array de tuplas, no una tupla.
+
+Las asignaciones entre referencias a tuplas son invariantes (longitud,
+orden y tipos idénticos) igual que en los arrays mutables. No se convierte un
+array mutable en tupla ni una tupla en array sin copiar. Un literal de array
+contextualizado por una tupla construye esa forma, comprobando cada elemento.
+La inferencia ordinaria sin contexto no cambia; una lista heterogénea requiere
+un tipo esperado. La inferencia genérica compara posiciones y admite literales
+contextualizados por parámetros de tupla. En patrones genéricos complejos se
+pueden dar argumentos de tipo explícitos.
+
+Un índice numérico literal, o una unión finita de índices literales, debe
+estar dentro del rango de todas las formas posibles; uno numérico abierto
+lee una unión de tipos y reutiliza las comprobaciones de rango y huecos del
+runtime. Las escrituras y actualizaciones no pueden atravesar un índice que
+permita tipos posicionales distintos. La longitud tiene tipo literal numérico
+(o unión de longitudes) y es de solo lectura. Tanto `const` como `let`
+permiten modificar sus elementos válidos; solo el binding const es inmutable.
+
+Se admiten spreads de longitud conocida en tuplas, y copias a arrays nuevos
+mediante spreads. La desestructuración comprueba la cantidad de posiciones y
+produce una tupla sufijo para el resto. Si un tipo es una unión exclusivamente
+de tuplas, las lecturas, la iteración, la desestructuración y los métodos
+seguros usan las uniones de posiciones; los índices estáticos deben existir
+en todas las alternativas. Los literales sin spread pueden seleccionar una
+alternativa concreta compatible incluso cuando varias comparten longitud;
+no se infiere correlación de discriminantes mediante el análisis de flujo.
+Las uniones ambiguas de arrays y tuplas, spreads ambiguos o patrones genéricos
+complejos requieren una anotación intermedia o tipos explícitos.
+
+La iteración y los callbacks reciben la unión de tipos de los elementos;
+una tupla vacía requiere anotación para iterar y no admite métodos de callback.
+`length`, `join`, `includes`, `indexOf`, `slice`, `forEach`, `map`,
+`filter`, `find`, `some` y `every` no cambian la forma del receptor.
+Los resultados de `map`, `filter` y `slice` son arrays independientes
+de longitud variable, salvo el corte de una tupla vacía. `push` y `pop`
+se rechazan. No se admiten posiciones opcionales, variádicas ni etiquetadas.
+
+La emisión usa arrays JavaScript y los helpers de índice, desestructuración,
+iteración y callbacks existentes, sin añadir constructores ni wrappers de
+tupla. Las declaraciones de JavaScript externo deben respetar sus contratos
+de tipos, incluida la longitud; no se añade una frontera de validación
+automática para código externo. El LSP usa el tipo declarado de variables,
+posiciones desestructuradas e iteración, muestra la longitud literal y no
+sugiere métodos que cambian el tamaño. Para completar un miembro incompleto
+tras el punto, puede analizar una copia temporal que elimina ese punto; nunca
+modifica el documento. El servidor empaquetado se prueba con el ejemplo
+positivo, uno negativo y una solicitud de completado incompleta.

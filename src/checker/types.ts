@@ -68,10 +68,17 @@ export function isRecordType(type: CraftType): type is RecordType {
     (type.kind === 'intersection' && type.types.some(isRecordType));
 }
 
+export interface TupleType {
+  kind: 'tuple';
+  elements: CraftType[];
+  position?: Position & { filePath?: string };
+}
+
 export type CraftType =
   | { kind: 'primitive'; name: 'number' | 'string' | 'boolean' | 'void' | 'null' | 'unknown' }
   | LiteralType
   | { kind: 'array'; elementType: CraftType }
+  | TupleType
   | { kind: 'emptyArray' }
   | PromiseType
   | TypeVarType
@@ -88,6 +95,21 @@ export const VOID_TYPE: CraftType = { kind: 'primitive', name: 'void' };
 export const NULL_TYPE: CraftType = { kind: 'primitive', name: 'null' };
 export const UNKNOWN_TYPE: CraftType = { kind: 'primitive', name: 'unknown' };
 export const EMPTY_ARRAY_TYPE: CraftType = { kind: 'emptyArray' };
+
+// Las uniones formadas exclusivamente por tuplas garantizan una colección
+// en todas sus alternativas, aunque difieran en longitud o tipos posicionales.
+export function tupleAlternatives(type: CraftType): TupleType[] | undefined {
+  if (type.kind === 'tuple') return [type];
+  if (type.kind === 'union' && type.types.length &&
+      type.types.every((t): t is TupleType => t.kind === 'tuple')) return type.types;
+  return undefined;
+}
+
+export function tupleBindingType(shapes: TupleType[], index: number, rest: boolean): CraftType | undefined {
+  if (rest) return makeUnion(shapes.map(t => ({ kind: 'tuple', elements: t.elements.slice(index) })));
+  if (shapes.some(t => index >= t.elements.length)) return undefined;
+  return makeUnion(shapes.map(t => t.elements[index]));
+}
 
 export function literalBase(type: LiteralType): CraftType {
   if (typeof type.value === 'number') return NUMBER_TYPE;
@@ -319,6 +341,8 @@ export function typeToString(type: CraftType): string {
       return type.elementType.kind === 'union' || type.elementType.kind === 'intersection' || type.elementType.kind === 'function'
         ? `(${typeToString(type.elementType)})[]`
         : `${typeToString(type.elementType)}[]`;
+    case 'tuple':
+      return `[${type.elements.map(typeToString).join(', ')}]`;
     case 'emptyArray':
       return '[]';
     case 'promise':
@@ -363,6 +387,9 @@ export function areTypesEqual(a: CraftType, b: CraftType): boolean {
       return b.kind === a.kind && a === b;
     case 'array':
       return b.kind === 'array' && areTypesEqual(a.elementType, b.elementType);
+    case 'tuple':
+      return b.kind === 'tuple' && a.elements.length === b.elements.length &&
+        a.elements.every((t, i) => areTypesEqual(t, b.elements[i]));
     case 'intersection':
     case 'union':
       return (
@@ -417,7 +444,9 @@ export function isAssignable(
     return true;
   }
 
-  if (target.kind === 'array' && source.kind === 'emptyArray') {
+  // Como los arrays son mutables, no pueden ser alias de una tupla,
+  // ni una tupla puede ser covariante en sus posiciones.
+  if ((target.kind === 'array' || (target.kind === 'tuple' && !target.elements.length)) && source.kind === 'emptyArray') {
     return true;
   }
 
@@ -528,6 +557,16 @@ export function substituteType(type: CraftType, subst: Map<TypeVarType, CraftTyp
       return { kind: 'promise', valueType: substituteType(type.valueType, subst, position) };
     case 'array':
       return { kind: 'array', elementType: substituteType(type.elementType, subst, position) };
+    case 'tuple': {
+      const elements = type.elements.map(t => substituteType(t, subst, position));
+      if (elements.some(t => areTypesEqual(t, VOID_TYPE))) {
+        const origin = position ?? type.position ?? { line: 1, column: 1 };
+        const error = new CraftError('TypeChecker', "Una tupla no puede contener elementos de tipo 'void'", origin.line, origin.column);
+        if ('filePath' in origin && origin.filePath) error.filePath = origin.filePath;
+        throw error;
+      }
+      return { kind: 'tuple', elements, position: position ?? type.position };
+    }
     case 'union':
       return makeUnion(type.types.map((t) => substituteType(t, subst, position)));
     case 'intersection':
@@ -567,6 +606,8 @@ export function hasTypeVar(type: CraftType): boolean {
       return hasTypeVar(type.valueType);
     case 'array':
       return hasTypeVar(type.elementType);
+    case 'tuple':
+      return type.elements.some(hasTypeVar);
     case 'intersection':
     case 'union':
       return type.types.some(hasTypeVar);
@@ -597,6 +638,13 @@ export function unifyTypes(
 
   if (pattern.kind === 'promise' && actual.kind === 'promise') {
     unifyTypes(pattern.valueType, actual.valueType, inferred);
+    return;
+  }
+
+  if (pattern.kind === 'tuple' && actual.kind === 'tuple') {
+    if (pattern.elements.length === actual.elements.length) {
+      pattern.elements.forEach((element, i) => unifyTypes(element, actual.elements[i], inferred));
+    }
     return;
   }
 

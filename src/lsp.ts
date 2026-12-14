@@ -114,11 +114,33 @@ function validateDocument(uri: string, text: string): void {
   }
 }
 
-function getAnalyzer(fsPath: string, text: string): SemanticAnalyzer {
+function getAnalyzer(fsPath: string, text: string, completion?: { line: number; character: number }): SemanticAnalyzer {
   try {
     const project = compileProject(fsPath, openDocuments);
     return new SemanticAnalyzer(project.modules, openDocuments);
   } catch {
+    // Al escribir "valor." todavía no existe un nombre de miembro. Para
+    // completar ese receptor, probar una copia temporal que elimina el
+    // punto (o cierra la sentencia). No editar el buffer ni publicarlo.
+    if (completion) {
+      const lines = text.split('\n');
+      const line = lines[completion.line] ?? '';
+      const prefix = line.slice(0, completion.character);
+      if (/[a-zA-Z_][a-zA-Z0-9_]*\.\s*$/.test(prefix)) {
+        const dot = prefix.lastIndexOf('.');
+        const replacements = line.slice(completion.character).trim() ? [' '] : [' ', ';'];
+        for (const replacement of replacements) {
+          const repaired = [...lines];
+          repaired[completion.line] = line.slice(0, dot) + replacement + line.slice(dot + 1);
+          const overrides = new Map(openDocuments);
+          overrides.set(fsPath, repaired.join('\n'));
+          try {
+            const project = compileProject(fsPath, overrides);
+            return new SemanticAnalyzer(project.modules, overrides);
+          } catch { /* Otro error impide resolver la expresión: usar fallback. */ }
+        }
+      }
+    }
     try {
       const tokens = new Lexer(text).tokenize();
       const ast = new Parser(tokens).parse();
@@ -348,7 +370,7 @@ function handleMessage(msg: LspMessage): void {
 
       const fsPath = fileURLToPath(td.uri);
       const docText = openDocuments.get(fsPath) ?? '';
-      const analyzer = getAnalyzer(fsPath, docText);
+      const analyzer = getAnalyzer(fsPath, docText, { line: pos.line, character: pos.character });
       const items = analyzer.getCompletions(fsPath, pos.line + 1, pos.character + 1, docText);
 
       const lspItems = items.map((it) => ({

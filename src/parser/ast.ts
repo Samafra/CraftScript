@@ -8,6 +8,7 @@ export type TypeNode =
   | LiteralTypeNode
   | PrimitiveTypeNode
   | ArrayTypeNode
+  | TupleTypeNode
   | StructTypeNode
   | UnionTypeNode
   | IntersectionTypeNode
@@ -48,6 +49,12 @@ export interface UnionTypeNode extends Position {
 export interface IntersectionTypeNode extends Position {
   kind: 'IntersectionType';
   types: TypeNode[];
+}
+
+// Las posiciones de una tupla tienen tipos independientes y longitud fija.
+export interface TupleTypeNode extends Position {
+  kind: 'TupleType';
+  elements: TypeNode[];
 }
 
 export interface ArrayTypeNode extends Position {

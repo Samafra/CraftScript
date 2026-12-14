@@ -520,3 +520,41 @@ navegación sin información semántica completa conserva su comportamiento
 de recuperación. Esta auditoría no constituye una prueba formal de
 corrección del sistema completo ni amplía la gramática a nuevas
 características.
+
+
+## 17. Fase H — candidata de distribución 1.2.0
+
+El bloque G queda validado por el autor en macOS. El incremento de versión es
+menor por las ampliaciones compatibles de lenguaje; 1.2.0 es una candidata
+en develop, sin etiquetas, merge a main ni publicación de paquetes. Se
+sincronizan manifiestos y lockfile y se incluye el historial de cambios tanto
+en el tarball como en el VSIX.
+
+`release:prepare` ejecuta chequeos completos con el npm del entorno, crea
+los paquetes en un directorio temporal de dist y valida la instalación npm
+offline sin scripts ni dependencias de ejecución. Comprueba los comandos
+version, check, run, build, fmt y la ejecución del grafo ESM generado desde
+un directorio ajeno a la instalación. Lee el VSIX real con yauzl (3.4.0,
+ya presente como dependencia de VSCE, ahora dependencia directa de
+desarrollo fijada en el lockfile); comprueba el manifiesto, los archivos,
+la igualdad byte a byte del JS entre CLI, VSIX y compilación, y ejecuta el
+LSP y el formateador extraídos. No necesita instalar VS Code para este smoke
+test, que no sustituye la validación del editor real.
+
+Los artefactos se mueven a dist solo después de la validación y se escribe
+la lista de SHA-256 al final de la pareja. `release:verify` exige la pareja
+de esta versión y verifica los hashes antes de ejecutar los smoke tests.
+La instalación y verificación usan prefijos temporales, que se limpian,
+y no ejecutan scripts de instalación del tarball. Los archivos previos y
+las versiones anteriores permanecen en dist. Los checksums detectan
+alteraciones de los bytes, no autentican a su autor. La comprobación de
+vulnerabilidades mediante npm audit es un paso separado que requiere red.
+
+
+Validación de H en Linux: preparación y verificación con Node 24.24.0
+y Node 22.24.0, esta última desde una instalación limpia del lockfile.
+Pruebas del servidor y formateador extraídos con Node 16.20.2 como runtime
+aislado (no como versión soportada del CLI). Se verificaron 107 tests y
+`npm audit` informó cero vulnerabilidades conocidas el 14 de diciembre
+de 2026. La instalación de la candidata en el editor real y la
+validación en Windows siguen pendientes.

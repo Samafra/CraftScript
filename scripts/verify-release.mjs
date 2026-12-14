@@ -1,0 +1,320 @@
+// Verificación local de paquetes propios. No instala nada global ni consulta
+// el registro npm: instala el tarball en un prefijo temporal sin lifecycle.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import yauzl from 'yauzl';
+
+export const root = fileURLToPath(new URL('../', import.meta.url));
+export const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+export const extensionManifest = JSON.parse(readFileSync(join(root, 'vscode-craftscript', 'package.json'), 'utf8'));
+
+export function releasePaths(directory = join(root, 'dist')) {
+  const { name, version } = manifest;
+  assert.match(version, /^\d+\.\d+\.\d+$/, 'La versión común de CLI/VSIX debe ser numérica');
+  return {
+    cli: join(directory, `${name}-${version}.tgz`),
+    vsix: join(directory, `${extensionManifest.name}-${version}.vsix`),
+    checksums: join(directory, `SHA256SUMS-${version}.txt`),
+  };
+}
+
+export function plainEnvironment() {
+  const env = { ...process.env, NO_COLOR: '1', NODE_DISABLE_COLORS: '1' };
+  // Las pruebas del producto instalado no deben depender de tsx, loaders ni
+  // NODE_PATH procedentes del proyecto que construyó los paquetes.
+  delete env.FORCE_COLOR;
+  delete env.NODE_OPTIONS;
+  delete env.NODE_PATH;
+  return env;
+}
+
+export function npm(args, options = {}) {
+  const cli = process.env.npm_execpath;
+  // npm run proporciona la ruta absoluta de npm-cli.js también en Windows.
+  // Evitar shell=true preserva rutas con espacios y caracteres especiales.
+  if (!cli && process.platform === 'win32') {
+    throw new Error('Ejecuta este script mediante npm run en Windows');
+  }
+  return spawnSync(cli ? process.execPath : 'npm', cli ? [cli, ...args] : args, {
+    cwd: root, encoding: 'utf8', env: plainEnvironment(), timeout: 300000,
+    maxBuffer: 8 * 1024 * 1024, ...options,
+  });
+}
+
+export function successful(result, label) {
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, `${label}:\n${result.stdout ?? ''}\n${result.stderr ?? ''}`);
+  return result.stdout ?? '';
+}
+
+function node(args, cwd, options = {}, executable = process.execPath) {
+  return spawnSync(executable, args, {
+    cwd, encoding: 'utf8', env: plainEnvironment(), timeout: 30000,
+    maxBuffer: 8 * 1024 * 1024, ...options,
+  });
+}
+
+function sha256(path) {
+  return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
+
+export function checksumText(paths) {
+  return [paths.cli, paths.vsix].map(path => `${sha256(path)}  ${basename(path)}\n`).join('');
+}
+
+export function verifyChecksums(paths) {
+  assert.equal(readFileSync(paths.checksums, 'utf8'), checksumText(paths),
+    'Los SHA-256 no coinciden con la pareja de paquetes de esta versión');
+}
+
+// Leer solo archivos regulares; tampoco aceptar enlaces dentro del paquete.
+function filesIn(directory, base = directory) {
+  const result = new Map();
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      for (const [name, bytes] of filesIn(path, base)) result.set(name, bytes);
+    } else {
+      assert.ok(entry.isFile(), `Entrada no regular en el paquete: ${path}`);
+      result.set(relative(base, path).split(sep).join('/'), readFileSync(path));
+    }
+  }
+  return result;
+}
+
+// El VSIX es un ZIP: leerlo realmente, no comprobar el directorio de
+// preparación. Limitar tamaño, nombres y enlaces antes de extraerlo.
+async function readVsix(path) {
+  const zip = await new Promise((accept, reject) => {
+    yauzl.open(path, { lazyEntries: true, strictFileNames: true, validateEntrySizes: true }, (err, file) =>
+      err ? reject(err) : accept(file));
+  });
+  return new Promise((accept, reject) => {
+    const result = new Map();
+    const seen = new Set();
+    let failure;
+    let ended = false;
+    let total = 0;
+    const fail = err => { failure ??= err; zip.close(); };
+    zip.on('error', fail);
+    zip.on('close', () => failure ? reject(failure) : ended ? accept(result) : reject(new Error('VSIX incompleto')));
+    zip.on('end', () => { ended = true; });
+    zip.on('entry', async entry => {
+      try {
+        const name = entry.fileName;
+        const directory = name.endsWith('/');
+        const parts = (directory ? name.slice(0, -1) : name).split('/');
+        assert.ok(parts.every(part => part && part !== '.' && part !== '..' && !/[\\:\0]/.test(part)), `Ruta VSIX no válida: ${name}`);
+        assert.ok(!seen.has(name.toLowerCase()), `Ruta VSIX duplicada: ${name}`);
+        seen.add(name.toLowerCase());
+        assert.ok(seen.size <= 256, 'Demasiadas entradas en VSIX');
+        assert.notEqual((entry.externalFileAttributes >>> 16) & 0o170000, 0o120000, 'Enlace simbólico en VSIX');
+        if (directory) { zip.readEntry(); return; }
+        total += entry.uncompressedSize;
+        assert.ok(entry.uncompressedSize <= 8 * 1024 * 1024 && total <= 32 * 1024 * 1024, 'VSIX demasiado grande');
+        const stream = await new Promise((accept, reject) =>
+          zip.openReadStream(entry, (err, input) => err ? reject(err) : accept(input)));
+        const chunks = [];
+        for await (const chunk of stream) chunks.push(chunk);
+        const bytes = Buffer.concat(chunks);
+        assert.equal(bytes.length, entry.uncompressedSize, `Tamaño VSIX incorrecto: ${name}`);
+        result.set(name, bytes);
+        zip.readEntry();
+      } catch (error) { fail(error); }
+    });
+    zip.readEntry();
+  });
+}
+
+function exactNames(actual, expected, label) {
+  assert.deepEqual([...actual].sort(), [...expected].sort(), label);
+}
+
+function frames(messages) {
+  return messages.map(message => {
+    const json = JSON.stringify(message);
+    return `Content-Length: ${Buffer.byteLength(json)}\r\n\r\n${json}`;
+  }).join('');
+}
+
+function decodeFrames(output) {
+  const bytes = Buffer.from(output);
+  const responses = [];
+  let pos = 0;
+  while (pos < bytes.length) {
+    const end = bytes.indexOf('\r\n\r\n', pos);
+    assert.ok(end >= 0, 'Cabecera JSON-RPC incompleta');
+    const header = bytes.subarray(pos, end).toString('ascii');
+    const length = /^Content-Length: (\d+)$/i.exec(header);
+    assert.ok(length, 'Cabecera JSON-RPC inválida');
+    const start = end + 4;
+    pos = start + Number(length[1]);
+    assert.ok(pos <= bytes.length, 'Respuesta JSON-RPC incompleta');
+    responses.push(JSON.parse(bytes.subarray(start, pos).toString('utf8')));
+  }
+  return responses;
+}
+
+function smokeCli(install, workspace, installedManifest) {
+  const cli = join(install, 'node_modules', manifest.name, installedManifest.bin.craftc);
+  // Verificar el launcher npm real además de la ejecución JS absoluta desde
+  // un cwd ajeno al prefijo de instalación.
+  assert.ok(existsSync(join(install, 'node_modules', '.bin', process.platform === 'win32' ? 'craftc.cmd' : 'craftc')));
+  const launcher = successful(npm(['exec', '--offline', '--yes=false', '--', 'craftc', '--version'], { cwd: install }), 'launcher craftc');
+  assert.equal(launcher.trim(), `CraftScript v${manifest.version}`);
+  const run = (...args) => node([cli, ...args], workspace);
+  assert.equal(successful(run('--version'), 'CLI instalado').trim(), `CraftScript v${manifest.version}`);
+  writeFileSync(join(workspace, 'package.json'), '{"type":"module"}');
+  const lib = join(workspace, 'model.csc');
+  const main = join(workspace, 'main.csc');
+  const bad = join(workspace, 'bad.csc');
+  writeFileSync(lib, `export type State = ("ok" | "other" | 1) & string;
+export interface Payload<T>{ row?:[State,T]; }
+export interface Id { id:number; }
+export type View<T> = Id & Payload<T>;
+export struct Model<T>{ id:number; row?:[State,T]; }
+export fn make():View<number> { return Model<number>{id:1,row:["ok",42]}; }\n`);
+  writeFileSync(main, `import { make } from "./model";
+let model=make();
+const row=model.row;
+if(row!=null){print(row[1]);}\n`);
+  writeFileSync(bad, 'struct A { n:number; value?:string; } let a=A{};\n');
+  successful(run('check', main), 'check instalado');
+  assert.equal(successful(run('run', main), 'run instalado').trim(), '42');
+  const output = join(workspace, 'compiled');
+  successful(run('build', main, '-o', output), 'build instalado');
+  assert.ok(readFileSync(join(output, 'main.js'), 'utf8').startsWith(`// Generado automáticamente por CraftScript v${manifest.version}`));
+  assert.equal(successful(node([join(output, 'main.js')], workspace), 'JS ESM generado').trim(), '42');
+  assert.equal(run('fmt', main, '--check').status, 1);
+  successful(run('fmt', main), 'fmt instalado');
+  successful(run('fmt', main, '--check'), 'fmt --check instalado');
+  assert.equal(run('check', bad).status, 1, 'El CLI debe rechazar un campo obligatorio ausente');
+  return { main, bad };
+}
+
+function smokeVsix(extensionRoot, workspace, fixture) {
+  const executable = process.env.CRAFTSCRIPT_LSP_NODE || process.execPath;
+  const runtime = successful(node(['--version'], workspace, {}, executable), 'runtime del servidor').trim();
+  const lsp = join(extensionRoot, 'build', 'lsp.js');
+  const formatter = join(extensionRoot, 'build', 'formatter', 'formatter.js');
+  const goodUri = pathToFileURL(fixture.main).href;
+  const badUri = pathToFileURL(fixture.bad).href;
+  const open = (uri, text) => ({ jsonrpc: '2.0', method: 'textDocument/didOpen',
+    params: { textDocument: { uri, languageId: 'craftscript', version: 1, text } } });
+  // Un archivo deliberadamente roto en el workspace no se debe cargar.
+  mkdirSync(join(workspace, 'build'));
+  writeFileSync(join(workspace, 'build', 'lsp.js'), 'throw new Error("servidor del workspace");');
+  const responses = decodeFrames(successful(node([lsp], workspace, {
+    input: frames([
+      { jsonrpc: '2.0', id: 1, method: 'initialize' },
+      open(goodUri, readFileSync(fixture.main, 'utf8')),
+      open(badUri, readFileSync(fixture.bad, 'utf8')),
+    ]),
+  }, executable), 'LSP extraído del VSIX'));
+  assert.ok(responses.find(r => r.id === 1)?.result?.capabilities?.renameProvider);
+  const diagnostics = uri => responses.find(r => r.method === 'textDocument/publishDiagnostics' && r.params.uri === uri)?.params.diagnostics;
+  assert.deepEqual(diagnostics(goodUri), []);
+  assert.match(diagnostics(badUri)?.[0]?.message ?? '', /campo obligatorio 'n'/);
+  const formatted = successful(node(['--input-type=module', '-e',
+    `import {formatCraftScript} from ${JSON.stringify(pathToFileURL(formatter).href)}; process.stdout.write(formatCraftScript('let x=1;'));`], workspace, {}, executable),
+    'formateador extraído del VSIX');
+  assert.equal(formatted, 'let x = 1;\n');
+  console.log(`Servidor y formateador del VSIX comprobados con Node ${runtime}.`);
+}
+
+export async function verifyArtifactPair(paths, { compareBuild = false } = {}) {
+  const temp = mkdtempSync(join(tmpdir(), 'craftscript-package-'));
+  try {
+    const install = join(temp, 'prefijo aislado');
+    const workspace = join(temp, 'proyecto externo');
+    mkdirSync(install); mkdirSync(workspace);
+    writeFileSync(join(install, 'package.json'), '{"name":"craftscript-check","version":"0.0.0","private":true}');
+    successful(npm(['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund',
+      '--no-package-lock', '--omit=dev', resolve(paths.cli)], { cwd: install }), 'instalación offline del tarball');
+    const cliRoot = join(install, 'node_modules', manifest.name);
+    const cliFiles = filesIn(cliRoot);
+    const installedManifest = JSON.parse(cliFiles.get('package.json').toString('utf8'));
+    assert.equal(installedManifest.version, manifest.version);
+    assert.equal(installedManifest.name, manifest.name);
+    assert.equal(installedManifest.bin.craftc, manifest.bin.craftc);
+    assert.equal(Object.keys(installedManifest.dependencies ?? {}).length, 0);
+    assert.equal(Object.keys(installedManifest.optionalDependencies ?? {}).length, 0);
+    assert.equal(Object.keys(installedManifest.peerDependencies ?? {}).length, 0);
+    const compiled = [...cliFiles.keys()].filter(name => /^build\/.+\.js$/.test(name));
+    for (const name of ['build/cli.js', 'build/lsp.js', 'build/compiler.js', 'build/checker/checker.js', 'build/formatter/formatter.js']) {
+      assert.ok(compiled.includes(name), `Falta ${name} en CLI`);
+    }
+    exactNames(cliFiles.keys(), ['package.json', 'README.md', 'LICENSE', 'CHANGELOG.md', 'ARQUITECTURA.md', ...compiled], 'Contenido inesperado del tarball');
+    if (compareBuild) {
+      const current = filesIn(join(root, 'build'));
+      exactNames(compiled, [...current.keys()].map(name => `build/${name}`), 'Archivos compilados incompletos');
+      for (const [name, bytes] of current) assert.ok(cliFiles.get(`build/${name}`)?.equals(bytes), `CLI distinto de build/${name}`);
+      for (const name of ['README.md', 'LICENSE', 'CHANGELOG.md', 'ARQUITECTURA.md']) {
+        assert.ok(cliFiles.get(name)?.equals(readFileSync(join(root, name))), `Documento CLI distinto: ${name}`);
+      }
+    }
+
+    const zip = await readVsix(paths.vsix);
+    const extensionFiles = [
+      'extension.vsixmanifest', '[Content_Types].xml',
+      'extension/package.json', 'extension/extension.js', 'extension/language-configuration.json',
+      'extension/syntaxes/craftscript.tmLanguage.json', 'extension/readme.md', 'extension/LICENSE.txt',
+      'extension/changelog.md',
+      'extension/build/package.json', ...compiled.map(name => `extension/${name}`),
+    ];
+    exactNames(zip.keys(), extensionFiles, 'Contenido inesperado del VSIX');
+    const ext = JSON.parse(zip.get('extension/package.json').toString('utf8'));
+    assert.equal(ext.name, extensionManifest.name);
+    assert.equal(ext.publisher, extensionManifest.publisher);
+    assert.equal(ext.version, manifest.version);
+    assert.equal(ext.capabilities.untrustedWorkspaces.supported, false);
+    assert.equal(ext.engines.vscode, extensionManifest.engines.vscode);
+    assert.equal(Object.keys(ext.dependencies ?? {}).length, 0);
+    const xmlIdentity = /<Identity\b[^>]*\bVersion="([^"]+)"/.exec(zip.get('extension.vsixmanifest').toString('utf8'));
+    assert.equal(xmlIdentity?.[1], manifest.version);
+    assert.deepEqual(JSON.parse(zip.get('extension/build/package.json').toString('utf8')), { type: 'module' });
+    for (const name of compiled) {
+      assert.ok(zip.get(`extension/${name}`)?.equals(cliFiles.get(name)), `Diferencia entre CLI y VSIX: ${name}`);
+    }
+    // Los dos paquetes contienen la misma licencia y el tarball incluye
+    // el changelog que corresponde al manifiesto.
+    assert.ok(zip.get('extension/LICENSE.txt')?.equals(cliFiles.get('LICENSE')), 'Licencia distinta');
+    assert.ok(zip.get('extension/changelog.md')?.equals(cliFiles.get('CHANGELOG.md')), 'Changelog distinto');
+    if (compareBuild) {
+      for (const name of ['package.json', 'extension.js', 'language-configuration.json', 'syntaxes/craftscript.tmLanguage.json']) {
+        assert.ok(zip.get(`extension/${name}`)?.equals(readFileSync(join(root, 'vscode-craftscript', name))),
+          `Recurso VSIX distinto del repositorio: ${name}`);
+      }
+    }
+    assert.match(cliFiles.get('CHANGELOG.md').toString('utf8'), new RegExp(`^## \\[?${manifest.version.replaceAll('.', '\\.')}`, 'm'));
+    const extRoot = join(temp, 'vsix', 'extension');
+    for (const [name, bytes] of zip) {
+      if (!name.startsWith('extension/')) continue;
+      const path = join(temp, 'vsix', ...name.split('/'));
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, bytes);
+    }
+    const fixture = smokeCli(install, workspace, installedManifest);
+    smokeVsix(extRoot, workspace, fixture);
+    console.log(`Paquetes ${manifest.version}: instalación aislada, CLI, ESM, LSP y formateador correctos.`);
+  } finally { rmSync(temp, { recursive: true, force: true, maxRetries: 3 }); }
+}
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  try {
+    const args = process.argv.slice(2);
+    assert.ok(args.length === 0 || (args.length === 2 && args[0] === '--dir' && args[1]),
+      'Uso: npm run release:verify -- [--dir directorio]');
+    const paths = releasePaths(args.length ? resolve(args[1]) : undefined);
+    verifyChecksums(paths);
+    await verifyArtifactPair(paths);
+  } catch (error) {
+    console.error(`Verificación de release: ${error.message}`);
+    process.exitCode = 1;
+  }
+}

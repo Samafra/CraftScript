@@ -1,6 +1,6 @@
 {
   "name": "craftscript",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Compilador CraftScript a JavaScript ESM, con CLI y formateador.",
   "bin": {
     "craftc": "./build/cli.js"
@@ -15,7 +15,9 @@
     "prepack": "npm run build",
     "sync:version": "node scripts/version.mjs --sync",
     "check:release": "node scripts/version.mjs --check",
-    "package:vscode": "node scripts/package-vscode.mjs"
+    "package:vscode": "node scripts/package-vscode.mjs",
+    "release:prepare": "node scripts/prepare-release.mjs",
+    "release:verify": "node scripts/verify-release.mjs"
   },
   "keywords": [],
   "author": "",
@@ -25,7 +27,8 @@
     "@types/node": "22.20.8",
     "@vscode/vsce": "4.1.1",
     "tsx": "4.23.15",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "yauzl": "3.4.0"
   },
   "repository": {
     "type": "git",
@@ -38,7 +41,9 @@
   "files": [
     "build/**/*.js",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "CHANGELOG.md",
+    "ARQUITECTURA.md"
   ],
   "overrides": {
     "@vscode/vsce": {

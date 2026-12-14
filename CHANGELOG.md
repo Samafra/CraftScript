@@ -1,0 +1,34 @@
+# Historial de cambios
+
+## 1.2.0 — candidata en develop
+
+Esta versión reúne las ampliaciones de tipos del bloque G y la preparación
+local de distribución del bloque H. No está publicada en npm ni Marketplace.
+
+### Añadido
+
+- Alias de tipos genéricos, exportables e importables.
+- Tipos literales de cadenas, números y booleanos, con narrowing y match exhaustivo.
+- Intersecciones de contratos y normalización de combinaciones de literales.
+- Tuplas de longitud fija y tipos por posición, con acceso, desestructuración e iteración.
+- Propiedades opcionales en structs, interfaces y declaraciones externas.
+- Ejemplo integrado de las cinco ampliaciones.
+- Preparación local de la pareja de paquetes CLI y VSIX, instalación aislada,
+  verificación de contenido y sumas SHA-256.
+
+### Corregido y consolidado
+
+- Garantías de tipos mutables, refinamientos tras llamadas y condiciones compuestas.
+- Inferencia genérica de void, recursión estructural creciente y reutilización del checker.
+- Propiedades ausentes y undefined externos representados como null.
+- Navegación semántica entre declaraciones homónimas de distintos módulos.
+- Resaltado, diagnósticos, formateo, hover y completado de los tipos avanzados.
+
+### Límites
+
+- El CLI requiere Node 22 o superior; los módulos externos deben respetar sus declaraciones.
+- No se añaden encadenamiento opcional, parámetros opcionales, sobrecargas,
+  posiciones opcionales en tuplas ni publicación automática.
+- Las comparaciones recursivas no demostrables se rechazan conservadoramente.
+- La preparación genera sumas de cada pareja concreta de artefactos; no son
+  firmas digitales ni una garantía de igualdad binaria entre plataformas.

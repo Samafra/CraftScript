@@ -9,4 +9,5 @@ rmSync(destination, { recursive: true, force: true });
 mkdirSync(destination, { recursive: true });
 cpSync(join(root, 'build'), destination, { recursive: true });
 cpSync(join(root, 'LICENSE'), join(root, 'vscode-craftscript', 'LICENSE'));
+cpSync(join(root, 'CHANGELOG.md'), join(root, 'vscode-craftscript', 'CHANGELOG.md'));
 writeFileSync(join(destination, 'package.json'), '{"type":"module"}\n');

@@ -209,8 +209,9 @@ npm audit
 
 Matriz objetivo: Node 22 y Node 24 en Linux, macOS y Windows. En la fase F se
 validaron Linux con Node 22.24.0 (instalación limpia) y 24.24.0.
-La instalación y ejecución reales en macOS, Windows y VS Code quedan
-pendientes. No se usan GitHub Actions.
+El bloque G fue validado en el Mac del autor con la extensión instalada.
+La instalación de la candidata H en macOS y la matriz Windows siguen
+pendientes de validación local. No se usan GitHub Actions.
 
 Las dependencias se fijan en el lockfile. Para empaquetar el VSIX se fija además
 `minimatch` 11.0.13 dentro de VSCE por las alertas de seguridad de las versiones
@@ -220,6 +221,43 @@ garantizar resultados futuros.
 
 ## Distribución local
 
+### Preparar y verificar una candidata
+
+Desde la rama `develop`, con las dependencias del lockfile instaladas:
+
+```bash
+npm ci
+npm run release:prepare
+npm run release:verify
+```
+
+La primera orden de release comprueba versión, tipos, compilación y tests,
+empaqueta el CLI y el VSIX en una carpeta temporal, instala el tarball sin
+red ni scripts en un prefijo aislado y prueba el binario, el grafo ESM y el
+servidor/formateador extraídos del VSIX real. Compara los JS de los paquetes
+con la compilación. Solo entonces mueve los paquetes y sus SHA-256 a
+`dist/`. Para la candidata 1.2.0 se generan:
+
+- `dist/craftscript-1.2.0.tgz`
+- `dist/craftscript-lang-1.2.0.vsix`
+- `dist/SHA256SUMS-1.2.0.txt`
+
+La segunda orden verifica los SHA-256 y repite las pruebas de instalación
+de los artefactos, sin reconstruirlos. Puede comprobar otro directorio de
+paquetes propios mediante `npm run release:verify -- --dir ruta`.
+Para probar el servidor con otro runtime Node se puede indicar su ruta en
+`CRAFTSCRIPT_LSP_NODE`; el CLI sigue usando Node 22 o superior.
+La verificación ejecuta los paquetes: úsala solo con artefactos propios o
+de confianza. Los hashes no constituyen una firma digital y se calculan
+para cada construcción, no prometen igualdad binaria entre plataformas.
+
+No se publica, no se etiqueta, no se instala nada global, no se altera
+ninguna rama y no se borran otros paquetes de dist. Una generación fallida
+no presenta artefactos nuevos como una pareja validada.
+
+### Empaquetar individualmente
+
+
 CLI (tarball estándar npm, sin dependencias de ejecución):
 
 ```bash
@@ -228,7 +266,7 @@ npm install -g ./craftscript-$(node -p "require('./package.json').version").tgz
 craftc --version
 ```
 
-El paquete incluye el JavaScript compilado, el manifiesto, README y LICENSE.
+El paquete incluye el JavaScript compilado, el manifiesto, README, LICENSE, CHANGELOG y ARQUITECTURA.
 `npm pack` recompila y comprueba la versión antes de crear el tarball.
 
 Extensión VS Code (VSIX):
@@ -251,5 +289,6 @@ No se publican automáticamente paquetes en npm, Marketplace ni GitHub Releases.
 Revisar el diff antes de confirmar. El CLI y el código generado leen la versión
 del manifiesto; el lockfile y la extensión deben coincidir.
 
+Consulta el [historial de cambios](CHANGELOG.md) para el alcance de la versión candidata.
 La licencia declarada por el proyecto es [ISC](LICENSE).
 El desarrollo se realiza en `develop`; no se modifica `main` durante las fases.

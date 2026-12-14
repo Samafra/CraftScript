@@ -7,3 +7,4 @@ build/
 *.tgz
 *.vsix
 /vscode-craftscript/LICENSE
+/vscode-craftscript/CHANGELOG.md

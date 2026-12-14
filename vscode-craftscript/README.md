@@ -13,3 +13,8 @@ Código fuente, instrucciones de compilación y licencia:
 
 La compatibilidad declarada es VS Code 1.80 o posterior. Comprueba en tu
 instalación real que el editor puede ejecutar el servidor incluido.
+
+La versión candidata 1.2.0 incluye los tipos avanzados (alias, literales,
+intersecciones, tuplas y propiedades opcionales). Para regenerar los dos
+paquetes locales y sus sumas de comprobación, ejecuta
+`npm run release:prepare` desde el repositorio.

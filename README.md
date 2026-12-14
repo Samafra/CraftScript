@@ -238,6 +238,15 @@ No se añaden inicializadores de parámetros definidos por el usuario,
 métodos opcionales, posiciones opcionales en tuplas ni el operador `??`.
 Ver `examples/parametros_opcionales.csc`.
 
+### Integración de opcionales (H.2.C)
+
+`examples/opcionales_integrados.csc` combina propiedades, parámetros y
+llamadas opcionales con alias y structs genéricos, tuplas y promesas.
+El autocompletado semántico reconoce también receptores que terminan en
+llamadas e índices (`buscar()?.`, `lista?.[0]?.`) cuando el documento
+puede analizarse; no sugiere miembros tras un punto normal sobre un
+receptor nullable. Los paréntesis continúan delimitando el cortocircuito.
+
 ### Composición de tipos avanzados
 
 `examples/tipos_avanzados.csc` combina alias genéricos, literales,

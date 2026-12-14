@@ -47,6 +47,17 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
     const paramsPath = resolve('examples/parametros_opcionales.csc');
     const paramsUri = pathToFileURL(paramsPath).href;
     const badParamsUri = pathToFileURL(join(temp, 'bad-params.csc')).href;
+    const integratedUri = pathToFileURL(resolve('examples/opcionales_integrados.csc')).href;
+    const completionCases = [
+      { id: 5, receiver: 'find()?.', label: 'users', detail: '[User] | null (opcional)' },
+      { id: 6, receiver: 'find()?.users?.[0]?.', label: 'read', detail: '(number?) => string | null' },
+      { id: 7, receiver: 'find()?.main.', label: 'name', detail: 'string | null (opcional)' },
+      { id: 8, receiver: '(find()?.main).', label: undefined, detail: undefined },
+    ].map(c => ({
+      ...c, uri: pathToFileURL(join(temp, `completion-${c.id}.csc`)).href,
+      text: 'struct User { name?:string; fn read(n?:number):string|null{return this.name;} } struct Group { users?:[User]; main:User; } fn find(n?:number):Group|null{return null;}\n' +
+        `print(${c.receiver});`,
+    }));
     const editingUri = pathToFileURL(join(temp, 'editing.csc')).href;
     const editingText = 'let t: [number, string] = [1, "a"];\nprint(t.);';
     const messages = [
@@ -94,6 +105,17 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
         textDocument: { uri: badParamsUri, languageId: 'craftscript', version: 1, text: 'fn f(x:number,y?:number):void{} f();' },
       } },
       { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
+        textDocument: { uri: integratedUri, languageId: 'craftscript', version: 1, text: readFileSync(resolve('examples/opcionales_integrados.csc'), 'utf8') },
+      } },
+      ...completionCases.flatMap(c => [
+        { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
+          textDocument: { uri: c.uri, languageId: 'craftscript', version: 1, text: c.text },
+        } },
+        { jsonrpc: '2.0', id: c.id, method: 'textDocument/completion', params: {
+          textDocument: { uri: c.uri }, position: { line: 1, character: 6 + c.receiver.length },
+        } },
+      ]),
+      { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
         textDocument: { uri: editingUri, languageId: 'craftscript', version: 1, text: editingText },
       } },
       { jsonrpc: '2.0', id: 2, method: 'textDocument/completion', params: {
@@ -139,6 +161,12 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
     assert.equal(badParams?.length, 1);
     assert.match(badParams![0].source, /TypeChecker/);
     assert.match(badParams![0].message, /entre 1 y 2/);
+    assert.deepEqual(diagnostics.find(message => message.params?.uri === integratedUri)?.params?.diagnostics, []);
+    for (const c of completionCases) {
+      const result = responses.find(message => message.id === c.id)?.result;
+      if (c.label) assert.equal(result?.find(item => item.label === c.label)?.detail, c.detail, c.receiver);
+      else assert.deepEqual(result, [], c.receiver);
+    }
     const completion = responses.find(message => message.id === 2)?.result;
     assert.equal(completion?.find(item => item.label === 'length')?.detail, '2');
     assert.ok(completion!.some(item => item.label === 'map'));

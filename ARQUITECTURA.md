@@ -616,3 +616,27 @@ declaraciones externas. Se validan formato, hover, completado, controles
 de aridad, módulos, genéricos, interoperabilidad y ejecución empaquetada.
 No se añaden inicializadores personalizados ni métodos o posiciones de
 tupla opcionales. La candidata conserva la versión 1.2.0.
+
+
+## 20. Fase H.2.C — auditoría de integración de opcionales
+
+La regresión conjunta comprueba propiedades opcionales G.5, cadenas H.2.A
+y parámetros H.2.B: tipo efectivo, aridad incluso en caminos cortados,
+orden de evaluación, valores falsy, límites de arrays/tuplas, efectos
+sobre refinamientos mutables, firmas de callbacks, import/export genérico,
+promesas y declaraciones externas con omisión real, getters y this.
+
+Se corrige el completado de miembros en cadenas con llamadas e índices.
+El lexer registra la posición final exclusiva de cada token (independiente
+del lexeme decodificado), el parser mantiene un mapa semántico de finales
+postfix y el compilador lo entrega al analizador. Al retirar un operador
+incompleto en una copia temporal, el LSP localiza el receptor completo
+por esa posición. En una cadena continua consulta el tipo alcanzable;
+una agrupación mantiene la nulabilidad del resultado. Un punto ordinario
+sobre un nullable no ofrece métodos inexistentes. La recuperación sigue
+siendo conservadora si otros errores impiden analizar el documento.
+
+El ejemplo integrado y los smoke tests de la pareja CLI/VSIX cubren
+el uso conjunto de opcionales. Se mantiene la candidata 1.2.0; no se
+amplía la gramática a inicializadores personalizados ni se cambian
+las reglas de aridad o de nulabilidad.

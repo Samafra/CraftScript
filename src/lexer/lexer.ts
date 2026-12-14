@@ -164,8 +164,11 @@ export class Lexer {
           }
           break;
       }
+      const last = this.tokens[this.tokens.length - 1];
+      last.endLine = this.line;
+      last.endColumn = this.column;
       if (this.captureSpans) {
-        this.sourceSpans.push({ type: this.tokens[this.tokens.length - 1].type, start, end: this.pos });
+        this.sourceSpans.push({ type: last.type, start, end: this.pos });
       }
     }
 

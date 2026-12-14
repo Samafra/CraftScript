@@ -9,6 +9,7 @@ import {
   ArrowParam,
   FnDeclStmt,
   DeclareFnStmt,
+  Position,
   DestructureDeclStmt,
   DeclareStructStmt,
   ForInStmt,
@@ -21,6 +22,9 @@ import {
 } from '../parser/ast.js';
 import {
   isAssignable,
+  containsNull,
+  NUMBER_TYPE,
+  BOOLEAN_TYPE,
   isRecordType,
   isOptionalField,
   removeNull,
@@ -89,6 +93,7 @@ interface AnalyzedModule {
   filePath: string;
   ast: Program;
   nodeTypes?: Map<Expression, CraftType>;
+  postfixEnds?: Map<Expression, Position>;
   fieldTypes?: Map<StructField, CraftType>;
   parameterTypes?: Map<Param | ArrowParam, CraftType>;
   functionTypes?: Map<FnDeclStmt | DeclareFnStmt, FunctionType>;
@@ -239,16 +244,37 @@ export class SemanticAnalyzer {
     const currentLine = lines[line1 - 1] ?? '';
     const textBeforeCursor = currentLine.slice(0, col1 - 1);
 
-    const dotMatch = /([a-zA-Z_][a-zA-Z0-9_]*)(\?\.|\.)\s*$/.exec(textBeforeCursor);
+    const dotMatch = /(\?\.|\.)\s*$/.exec(textBeforeCursor);
     if (dotMatch) {
-      const targetName = dotMatch[1];
       const mod = this.modules.get(filePath) ?? this.findModuleByPath(filePath);
-      const occurrence = mod?.nodeTypes ? this.findSymbolAt(filePath, line1, (dotMatch.index ?? 0) + 1) : null;
-      const targetType = occurrence?.type ?? this.getTypeOfSymbol(filePath, targetName);
-      if (targetType) {
-        return this.getCompletionsForType(dotMatch[2] === '?.' ? removeNull(targetType) : targetType);
+      // El final del receptor puede ser ')', ']' o un miembro de una
+      // cadena. Al reparar el documento, sus posiciones no cambian.
+      const receiverPrefix = [...lines.slice(0, line1 - 1),
+        textBeforeCursor.slice(0, dotMatch.index)].join('\n').trimEnd();
+      const receiverLines = receiverPrefix.split('\n');
+      const endLine = receiverLines.length;
+      const endColumn = receiverLines[endLine - 1].length + 1;
+      let targetType: CraftType | undefined;
+      for (const [expr, end] of mod?.postfixEnds ?? []) {
+        if (end.line !== endLine || end.column !== endColumn) continue;
+        // La envoltura representa también los caminos cortados; un acceso
+        // contiguo solo ve el camino activo. Una Grouping sí conserva null.
+        if (expr.kind === 'OptionalChain') continue;
+        const type = mod?.nodeTypes?.get(expr);
+        if (type) { targetType = type; break; }
       }
-      return [];
+      // El fallback sintáctico histórico solo puede resolver identificadores.
+      if (!targetType && !mod?.postfixEnds) {
+        const identifier = /([a-zA-Z_][a-zA-Z0-9_]*)$/.exec(receiverPrefix);
+        if (identifier) {
+          const occurrence = mod?.nodeTypes
+            ? this.findSymbolAt(filePath, endLine, endColumn - identifier[1].length) : null;
+          targetType = occurrence?.type ?? this.getTypeOfSymbol(filePath, identifier[1]) ?? undefined;
+        }
+      }
+      return targetType
+        ? this.getCompletionsForType(dotMatch[1] === '?.' ? removeNull(targetType) : targetType)
+        : [];
     }
 
     const items: CompletionItemData[] = [];
@@ -1047,6 +1073,10 @@ export class SemanticAnalyzer {
   private getCompletionsForType(type: CraftType): CompletionItemData[] {
     const items: CompletionItemData[] = [];
 
+    // Un punto ordinario sobre null es inválido, incluso para toString.
+    // El receptor de ?. llega aquí ya sin la alternativa null.
+    if (containsNull(type)) return items;
+
     if (isRecordType(type)) {
       for (const [fName, fType] of type.fields) {
         items.push({ label: fName, kind: 'field', detail: typeToString(fType) + (isOptionalField(type, fName) ? ' (opcional)' : '') });
@@ -1105,7 +1135,11 @@ export class SemanticAnalyzer {
       ];
     }
 
-    return [{ label: 'toString', kind: 'method', detail: '() => string' }];
+    if (isAssignable(NUMBER_TYPE, type) || isAssignable(BOOLEAN_TYPE, type)) {
+      return [{ label: 'toString', kind: 'method', detail: '() => string' }];
+    }
+    if (type.kind === 'emptyArray') return [{ label: 'length', kind: 'field', detail: 'number' }];
+    return items;
   }
 
   private collectScopeSymbols(filePath: string, line1: number): SymbolOccurrence[] {

@@ -5,7 +5,7 @@ import { AliasOccurrence, ExportedSymbol, TypeChecker } from './checker/checker.
 import { Emitter } from './codegen/emitter.js';
 import { RawSourceMap } from './codegen/sourcemap.js';
 import { Lexer } from './lexer/lexer.js';
-import { Expression, Program, VarDeclStmt, DestructureDeclStmt, ForInStmt, StructField, Param, ArrowParam, FnDeclStmt, DeclareFnStmt } from './parser/ast.js';
+import { Expression, Program, VarDeclStmt, DestructureDeclStmt, ForInStmt, StructField, Param, ArrowParam, FnDeclStmt, DeclareFnStmt, Position } from './parser/ast.js';
 import { Parser } from './parser/parser.js';
 import { CraftError } from './utils/errors.js';
 
@@ -16,6 +16,7 @@ export interface CompiledModule {
   sourceMap: RawSourceMap;
   exports: Map<string, ExportedSymbol>;
   nodeTypes: Map<Expression, CraftType>;
+  postfixEnds: Map<Expression, Position>;
   fieldTypes: Map<StructField, CraftType>;
   parameterTypes: Map<Param | ArrowParam, CraftType>;
   functionTypes: Map<FnDeclStmt | DeclareFnStmt, FunctionType>;
@@ -127,6 +128,7 @@ export function compileProject(
         sourceMap,
         exports,
         nodeTypes: checker.nodeTypes,
+        postfixEnds: parser.postfixEnds,
         declarationTypes: checker.declarationTypes,
         fieldTypes: checker.fieldTypes,
         parameterTypes: checker.parameterTypes,

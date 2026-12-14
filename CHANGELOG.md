@@ -25,6 +25,7 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 - Propiedades ausentes y undefined externos representados como null.
 - Navegación semántica entre declaraciones homónimas de distintos módulos.
 - Resaltado, diagnósticos, formateo, hover y completado de los tipos avanzados.
+- Auditoría conjunta de opcionales y completado de cadenas, llamadas e índices (H.2.C).
 
 ### Límites
 

@@ -35,6 +35,7 @@ import {
   MatchStmtArm,
   ObjectDestructureProp,
   Param,
+  Position,
   PrintStmt,
   Program,
   ReturnStmt,
@@ -60,6 +61,9 @@ import {
 
 export class Parser {
   private current = 0;
+  // El LSP necesita localizar el receptor completo, no solo el último
+  // identificador (una llamada o un índice terminan en otro token).
+  public readonly postfixEnds = new Map<Expression, Position>();
 
   constructor(private readonly tokens: Token[]) {}
 
@@ -1105,8 +1109,17 @@ export class Parser {
     return this.call();
   }
 
+  private recordPostfixEnd(expr: Expression): void {
+    const token = this.previous();
+    this.postfixEnds.set(expr, {
+      line: token.endLine ?? token.line,
+      column: token.endColumn ?? token.column + token.lexeme.length,
+    });
+  }
+
   private call(): Expression {
     let expr = this.primary();
+    this.recordPostfixEnd(expr);
     let chainStart: Token | undefined;
 
     while (true) {
@@ -1133,6 +1146,7 @@ export class Parser {
             line: expr.line,
             column: expr.column,
           };
+          this.recordPostfixEnd(expr);
           continue;
         }
       }
@@ -1179,10 +1193,12 @@ export class Parser {
       } else {
         break;
       }
+      this.recordPostfixEnd(expr);
     }
 
     if (chainStart) {
       expr = { kind: 'OptionalChain', expression: expr, line: chainStart.line, column: chainStart.column };
+      this.recordPostfixEnd(expr);
     }
 
     if (this.match(TokenType.PLUS_PLUS, TokenType.MINUS_MINUS)) {
@@ -1249,7 +1265,9 @@ export class Parser {
             throw new CraftError('Parser', 'Expresión vacía dentro de ${...}', part.line, part.column);
           }
           const subTokens = new Lexer(part.source, part.line, part.column).tokenize();
-          const expr = new Parser(subTokens).parseSingleExpression();
+          const subParser = new Parser(subTokens);
+          const expr = subParser.parseSingleExpression();
+          for (const [node, end] of subParser.postfixEnds) this.postfixEnds.set(node, end);
           parts.push({ kind: 'expr', expression: expr });
         }
       }

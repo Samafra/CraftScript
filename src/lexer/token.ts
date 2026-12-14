@@ -99,6 +99,9 @@ export interface Token {
   templateParts?: TemplateTokenPart[];
   line: number;
   column: number;
+  // Posición exclusiva: el lexeme de las cadenas puede estar decodificado.
+  endLine?: number;
+  endColumn?: number;
 }
 
 export const KEYWORDS = new Map<string, TokenType>([

@@ -27,11 +27,20 @@ function file(path: string, content: string): void {
   writeFileSync(path, content, 'utf8');
 }
 
+// console.log colorea números con FORCE_COLOR aunque stdout esté capturado.
+// Los tests comparan texto exacto, no una representación decorada de Node.
+// No alteramos process.env ni la configuración de colores de CraftScript.
+function plainEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, ...extra, NO_COLOR: '1', NODE_DISABLE_COLORS: '1' };
+  delete env.FORCE_COLOR;
+  return env;
+}
+
 function craft(cwd: string, temp: string, ...args: string[]) {
   // La carga absoluta de tsx permite ejecutar craftc desde un cwd distinto
   // al del compilador, igual que el binario instalado.
   return spawnSync(process.execPath, ['--import', tsx, cli, ...args], {
-    cwd, encoding: 'utf8', env: { ...process.env, TMPDIR: temp, TMP: temp, TEMP: temp },
+    cwd, encoding: 'utf8', env: plainEnv({ TMPDIR: temp, TMP: temp, TEMP: temp }),
   });
 }
 
@@ -68,7 +77,7 @@ describe('Auditoría D: módulos y CLI', () => {
     const out = join(project, 'dist', 'renamed.js');
     const build = craft(root, temp, 'build', entry, '-o', out);
     assert.equal(build.status, 0, build.stderr);
-    const built = spawnSync(process.execPath, [out], { cwd: root, encoding: 'utf8' });
+    const built = spawnSync(process.execPath, [out], { cwd: root, encoding: 'utf8', env: plainEnv() });
     assert.equal(built.status, 0, built.stderr);
     assert.equal(built.stdout, run.stdout);
     assert.equal(readFileSync(entry, 'utf8'), source);
@@ -159,7 +168,7 @@ describe('Auditoría D: módulos y CLI', () => {
     assert.ok(existsSync(join(out, 'lib #%.js')));
     assert.ok(existsSync(join(out, 'worker.js.js')));
     assert.match(readFileSync(generated, 'utf8'), /lib%20%23%25\.js/);
-    const direct = spawnSync(process.execPath, ['--enable-source-maps', generated], { encoding: 'utf8', cwd: root });
+    const direct = spawnSync(process.execPath, ['--enable-source-maps', generated], { encoding: 'utf8', cwd: root, env: plainEnv() });
     assert.equal(direct.status, 0, direct.stderr);
     const run = craft(root, temp, 'run', main);
     assert.equal(run.status, 0, run.stderr);
@@ -201,7 +210,7 @@ describe('Auditoría D: módulos y CLI', () => {
     // espacios y caracteres reservados de URL.
     file(main, 'const a: number[] = []; print(a[0]);');
     assert.equal(craft(root, temp, 'build', main, '-o', out).status, 0);
-    const failed = spawnSync(process.execPath, ['--enable-source-maps', out], { encoding: 'utf8' });
+    const failed = spawnSync(process.execPath, ['--enable-source-maps', out], { encoding: 'utf8', env: plainEnv() });
     assert.notEqual(failed.status, 0);
     assert.match(failed.stderr, /main\.csc:1/);
   }));
@@ -228,7 +237,7 @@ describe('Auditoría D: módulos y CLI', () => {
     const build = craft(root, temp, 'build', main, '-o', out);
     assert.equal(build.status, 0, build.stderr);
     assert.match(readFileSync(out, 'utf8'), /from "\.\/helper\.mjs";/);
-    const direct = spawnSync(process.execPath, [out], { encoding: 'utf8', cwd: root });
+    const direct = spawnSync(process.execPath, [out], { encoding: 'utf8', cwd: root, env: plainEnv() });
     const run = craft(root, temp, 'run', main);
     assert.equal(direct.status, 0, direct.stderr);
     assert.equal(run.status, 0, run.stderr);

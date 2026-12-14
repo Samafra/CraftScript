@@ -855,3 +855,41 @@ regresiones cubren tipos, efectos condicionales, const/imports,
 cadenas de asignación, arrays/tuplas, getters, setters, await,
 diagnósticos y hover del VSIX instalado de forma aislada.
 La candidata permanece en 1.2.0.
+
+## 26. Fase H.3.C — auditoría de coalescencia
+
+La auditoría reprodujo hechos de un statement ??= que sobrevivían a
+una rama de match sin guard (por ejemplo, con sujeto literal) y a
+determinados else-if. withNarrowing crea ahora un ámbito de control
+incluso sin hechos iniciales; las invalidaciones pueden afectar al
+padre, pero un refinamiento nuevo de una rama nunca se instala allí.
+No se añade unión completa de hechos de todas las ramas.
+
+Se extendió la deducción diferida a expresiones construidas únicamente
+con flechas, null, agrupaciones y ??. No se difieren llamadas, lecturas
+ni asignaciones: las inferencias no alteran su orden. Los métodos
+de colecciones suministran un contrato contextual con retorno interno
+unknown cuando este aún no se conoce, sin imponerlo a la flecha
+ni deducir argumentos genéricos solo a partir de ese placeholder.
+Si el operando izquierdo de ?? está refinado exclusivamente a null,
+su contrato declarado puede contextualizar un array vacío o una
+flecha alternativa.
+
+Una lectura de un campo en un struct externo, interfaz o colección
+puede ejecutar un getter; la selección de métodos también ocurre
+antes de los argumentos. El checker invalida conservadoramente
+refinamientos mutables en esos accesos, escrituras, actualizaciones,
+desestructuración, spreads y la iteración de colecciones. El análisis
+de condiciones reconoce esos efectos y no reinstala hechos obsoletos.
+Los structs nominales locales conservan su modelo de campos de datos;
+no hay seguimiento de procedencia individual de arrays/tuplas.
+Los contratos externos deben respetar sus tipos y las garantías de
+índices. Los bindings estables siguen conservando refinamientos;
+alias_tipos usa const para el nombre que nunca modifica y conserva
+su salida anterior. Una unión exhaustiva de hechos y el análisis de
+escape/procedencia quedan fuera de este bloque.
+
+Se añaden regresiones de integración CLI/ESM: callbacks alternativos,
+propagación de tipos precisa, evaluación diferida sin efectos,
+diagnósticos por ramas no ejecutadas, accesores JS, await/defaults,
+mapas de origen y hover del VSIX. La candidata permanece en 1.2.0.

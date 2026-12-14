@@ -430,6 +430,40 @@ invalidan conservadoramente refinamientos mutables.
 
 Ejemplo: `craftc run examples/asignacion_coalescencia.csc`.
 
+### Integración de coalescencia (H.3.C)
+
+La auditoría verifica conjuntamente `?.`, `??` y `??=` con parámetros
+omitibles, defaults, callbacks genéricos, `await`, tuplas y módulos JS.
+
+- Los nuevos refinamientos de una rama de `match` o un `else if` no
+  se instalan en ramas hermanas ni después de una ruta condicional.
+- Una elección pura de flechas y literales `null` con `??` recibe el
+  contexto del contrato genérico, aunque sus tipos se deduzcan desde
+  argumentos posteriores. `map`, `forEach` y los predicados también
+  contextualizan una flecha alternativa sin convertir su retorno
+  concreto en `unknown`.
+- El refinamiento exacto a `null` de una variable no pierde el tipo
+  declarado para contextualizar una flecha alternativa o un array
+  vacío.
+
+Los getters/setters y lecturas de colecciones procedentes de JS pueden
+mutar bindings. El análisis conserva menos refinamientos mutables en
+accesos, selección de métodos, desestructuración, spreads e iteración
+de contratos opacos. No garantiza distinguir una colección local de
+una externa: si un callback o una lectura puede invalidar un guard,
+utiliza una referencia estable (`const`), o comprueba de nuevo el valor.
+
+```typescript
+let nombres: string[] = [];
+let nombre: string|null = "CraftScript";
+if (nombre != null) {
+  const seguro = nombre;
+  nombres.push(seguro);
+}
+```
+
+Ejemplo: `craftc run examples/integracion_h3.csc`.
+
 ### Composición de tipos avanzados
 
 `examples/tipos_avanzados.csc` combina alias genéricos, literales,

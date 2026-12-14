@@ -24,6 +24,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Corregido y consolidado
 
+- Auditoría H.3.C: aislamiento de hechos condicionales, contextualización de callbacks coalescidos, contratos refinados a null y efectos de accesores JS.
+
 - Garantías de tipos mutables, refinamientos tras llamadas y condiciones compuestas.
 - Inferencia genérica de void, recursión estructural creciente y reutilización del checker.
 - Propiedades ausentes y undefined externos representados como null.

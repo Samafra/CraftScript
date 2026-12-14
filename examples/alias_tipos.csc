@@ -12,7 +12,8 @@ fn buscar(id: Identificador): Opcional<string> {
 }
 
 let etiquetas: Etiquetas = ["tipos", "alias"];
-let nombre: Opcional<string> = buscar(1);
+// Una referencia estable mantiene el refinamiento al seleccionar métodos de arrays.
+const nombre: Opcional<string> = buscar(1);
 if (nombre != null) {
   etiquetas.push(nombre);
 }

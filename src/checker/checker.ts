@@ -1302,6 +1302,7 @@ export class TypeChecker {
 
         const targetType = declaredType ?? initType;
         this.declarationTypes.set(stmt, targetType);
+        if (this.accessorMayMutateBindings(targetType)) this.currentScope.invalidateMutableNarrowing();
 
         if (stmt.patternKind === 'object') {
           if (!isRecordType(targetType)) {
@@ -1750,7 +1751,9 @@ export class TypeChecker {
         column: stmt.column,
       });
 
-      if (this.mayInvalidateFacts(stmt.body)) this.currentScope.invalidateMutableNarrowing();
+      if (this.accessorMayMutateBindings(iterableType) || this.mayInvalidateFacts(stmt.body)) {
+        this.currentScope.invalidateMutableNarrowing();
+      }
       this.loopDepth++;
       try {
         this.checkBlock(stmt.body);
@@ -1990,7 +1993,8 @@ export class TypeChecker {
   }
   
   private withNarrowing<T>(narrowMap: Map<string, CraftType>, fn: () => T): T {
-    if (narrowMap.size === 0) return fn();
+    // También una rama sin guard explícito es condicional. Sus nuevos
+    // hechos (por ejemplo x ??= v) no se pueden instalar en el padre.
     const previousScope = this.currentScope;
     const scoped = new Scope(previousScope);
     for (const [name, type] of narrowMap) {
@@ -2007,15 +2011,23 @@ export class TypeChecker {
   // Análisis conservador: una llamada (incluidos callbacks), una asignación
   // o una suspensión pueden cambiar un binding mutable. No inspeccionamos el
   // cuerpo de una función que se declara pero todavía no se ejecuta.
+  // Los campos de structs locales son datos. Los contratos estructurales,
+  // structs externos y colecciones pueden proceder de JS con accesores.
+  private accessorMayMutateBindings(type: CraftType | undefined): boolean {
+    if (!type) return true;
+    if (type.kind === 'union' || type.kind === 'intersection') {
+      return type.types.some(t => this.accessorMayMutateBindings(t));
+    }
+    if (type.kind === 'struct') return !!type.isAmbient;
+    return type.kind === 'interface' || type.kind === 'array' || type.kind === 'tuple';
+  }
+
   private callMayMutateBindings(expr: Extract<Expression, { kind: 'Call' }>): boolean {
     if (expr.callee.kind !== 'Member') return true;
     const receiver = this.nodeTypes.get(expr.callee.object);
     if (!receiver) return true;
-    if (receiver.kind === 'array' || tupleAlternatives(receiver)) {
-      // Los callbacks son código arbitrario; los demás métodos nativos no
-      // pueden reasignar bindings. Los argumentos se analizan por separado.
-      return ['forEach', 'map', 'filter', 'find', 'some', 'every'].includes(expr.callee.property);
-    }
+    // También métodos nativos pueden leer getters de una colección JS.
+    if (this.accessorMayMutateBindings(receiver)) return true;
     return !(isAssignable(STRING_TYPE, receiver) || isAssignable(NUMBER_TYPE, receiver) ||
       isAssignable(BOOLEAN_TYPE, receiver));
   }
@@ -2025,6 +2037,12 @@ export class TypeChecker {
     const obj = node as Record<string, unknown>;
     if (obj.kind === 'FnDecl' || obj.kind === 'ArrowFn' || obj.kind === 'StructDecl') return false;
     if (obj.kind === 'Call' && this.callMayMutateBindings(node as Extract<Expression, { kind: 'Call' }>)) return true;
+    if ((obj.kind === 'Member' || obj.kind === 'Index') &&
+        this.accessorMayMutateBindings(this.nodeTypes.get(obj.object as Expression))) return true;
+    if ((obj.kind === 'Spread' || obj.kind === 'DestructureDecl' || obj.kind === 'ForIn') &&
+        this.accessorMayMutateBindings(this.nodeTypes.get((
+          obj.kind === 'Spread' ? obj.expression : obj.kind === 'ForIn' ? obj.iterable : obj.initializer
+        ) as Expression))) return true;
     if (obj.kind === 'Await' || obj.kind === 'Assign' || obj.kind === 'Update') return true;
     return Object.values(obj).some(child => this.mayInvalidateFacts(child));
   }
@@ -2178,6 +2196,7 @@ export class TypeChecker {
         const context: TupleType | undefined = length === undefined ? undefined
           : { kind: 'tuple', elements: expected.elements.slice(elements.length, elements.length + length) };
         const spread = this.checkExpression(item.expression, context);
+        if (this.accessorMayMutateBindings(spread)) this.currentScope.invalidateMutableNarrowing();
         if (spread.kind === 'emptyArray') continue;
         const shapes = tupleAlternatives(spread);
         if (!shapes || shapes.some(t => t.elements.length !== shapes[0].elements.length)) {
@@ -2222,6 +2241,8 @@ export class TypeChecker {
         `El índice de un arreglo o tupla debe ser 'number', se encontró '${typeToString(indexType)}'`,
         expr.index.line, expr.index.column);
     }
+    // La lectura comprobada puede disparar un getter de un array externo.
+    if (!write) this.currentScope.invalidateMutableNarrowing();
     if (objType.kind === 'array') return objType.elementType;
     const literal = literalExpressionType(expr.index);
     const candidates = literal ? [literal] : indexType.kind === 'union' ? indexType.types : [indexType];
@@ -2280,6 +2301,22 @@ export class TypeChecker {
   private arrowInside(expr: Expression): ArrowFnExpr | undefined {
     while (expr.kind === 'Grouping') expr = expr.expression;
     return expr.kind === 'ArrowFn' ? expr : undefined;
+  }
+
+  // Diferir únicamente una selección de flechas/literales null sin
+  // lecturas ni efectos. Una llamada o asignación sigue en orden original.
+  private deferredCallbackChoice(expr: Expression): boolean {
+    const classify = (value: Expression): 'arrow' | 'null' | undefined => {
+      while (value.kind === 'Grouping') value = value.expression;
+      if (value.kind === 'ArrowFn') return 'arrow';
+      if (value.kind === 'Literal' && value.value === null) return 'null';
+      if (value.kind === 'Binary' && value.operator === '??') {
+        const left = classify(value.left), right = classify(value.right);
+        if (left && right) return left === 'arrow' || right === 'arrow' ? 'arrow' : 'null';
+      }
+      return undefined;
+    };
+    return classify(expr) === 'arrow';
   }
 
   private freshFunction(type: FunctionType): FunctionType {
@@ -2348,7 +2385,7 @@ export class TypeChecker {
     // Crear una flecha (incluidos los defaults) no ejecuta su cuerpo ni
     // inicializadores. Una expresión genérica ordinaria sí se comprueba
     // ahora; se especializará luego sin volver a comprobar sus efectos.
-    if (this.arrowInside(expression) && this.getExpectedFunctionType(pattern)) {
+    if (this.deferredCallbackChoice(expression) && this.getExpectedFunctionType(pattern)) {
       pending.set(index, { expression, pattern });
       return;
     }
@@ -2564,7 +2601,10 @@ export class TypeChecker {
     }
     // En un callback (T) => U, T puede estar resuelto y U seguir siendo
     // una incógnita del llamador. El cuerpo aporta la evidencia para U.
-    const contextualReturn = !allowAnyReturn ? expectedFn?.returnType : undefined;
+    // unknown interno contextualiza las entradas sin imponer el resultado
+    // de map/forEach; la flecha aporta su tipo de retorno efectivo.
+    const contextualReturn = !allowAnyReturn && expectedFn && !areTypesEqual(expectedFn.returnType, UNKNOWN_TYPE)
+      ? expectedFn.returnType : undefined;
     const explicitReturn = isAsync && declaredReturn?.kind === 'promise' ? declaredReturn.valueType : declaredReturn;
     const contextualValue = isAsync
       ? contextualReturn?.kind === 'promise' ? contextualReturn.valueType : undefined
@@ -2704,7 +2744,8 @@ export class TypeChecker {
     let type = this.validateResolvedType(this.computeExpression(expr, expectedType));
     const expectedFn = this.getExpectedFunctionType(expectedType);
     if (type.kind === 'function' && type.typeParams?.length && expectedFn) {
-      type = this.specializeCallback(type, expectedFn, this.contextualUnknowns) ?? type;
+      type = this.specializeCallback(type, expectedFn, this.contextualUnknowns,
+        !areTypesEqual(expectedFn.returnType, UNKNOWN_TYPE)) ?? type;
     }
     this.nodeTypes.set(expr, type);
     if ((expr.kind === 'Call' && this.callMayMutateBindings(expr)) || expr.kind === 'Await') {
@@ -2815,6 +2856,7 @@ export class TypeChecker {
             expr.entries.forEach((entry, idx) => {
               if (entry.kind === 'spread') {
                 const spreadType = this.checkExpression(entry.expression);
+                if (this.accessorMayMutateBindings(spreadType)) this.currentScope.invalidateMutableNarrowing();
                 preChecked.set(idx, spreadType);
                 if (spreadType.kind === 'struct' &&
                     spreadType.genericBase === baseStruct && spreadType.typeArgs) {
@@ -2877,6 +2919,9 @@ export class TypeChecker {
         expr.entries.forEach((entry, idx) => {
           if (entry.kind === 'spread') {
             const spreadType = preChecked.get(idx) ?? this.checkExpression(entry.expression);
+            if (!preChecked.has(idx) && this.accessorMayMutateBindings(spreadType)) {
+              this.currentScope.invalidateMutableNarrowing();
+            }
             if (!isRecordType(spreadType)) {
               throw new CraftError(
                 'TypeChecker',
@@ -2974,6 +3019,7 @@ export class TypeChecker {
               ? ({ kind: 'array', elementType: expectedElemType } as CraftType)
               : undefined;
             const spreadType = this.checkExpression(elem.expression, spreadExpected);
+            if (this.accessorMayMutateBindings(spreadType)) this.currentScope.invalidateMutableNarrowing();
 
             if (spreadType.kind === 'emptyArray') {
               continue;
@@ -3114,11 +3160,13 @@ export class TypeChecker {
         }
 
         readType ??= targetType;
-        if (expr.operator === '??=') {
-          this.nodeTypes.set(expr.target, readType);
-          // La lectura de un slot puede ejecutar un getter externo
-          // antes del RHS. No usar hechos mutables previos a esa lectura.
-          if (expr.target.kind !== 'Identifier') this.currentScope.invalidateMutableNarrowing();
+        const opaqueSlot = expr.target.kind !== 'Identifier' &&
+          (expr.operator === '??=' || this.accessorMayMutateBindings(this.nodeTypes.get(expr.target.object)));
+        if (expr.operator === '??=') this.nodeTypes.set(expr.target, readType);
+        // Un getter compuesto o una comprobación de índice puede ejecutar
+        // código externo antes del RHS.
+        if (opaqueSlot && (expr.operator !== '=' || expr.target.kind === 'Index')) {
+          this.currentScope.invalidateMutableNarrowing();
         }
         let valueType = this.checkExpression(
           expr.value,
@@ -3131,9 +3179,10 @@ export class TypeChecker {
           this.currentScope.clearNarrowing(expr.target.name);
         }
 
+        // Cualquier setter externo puede invalidar un hecho previo,
+        // incluido el establecido por un statement ??= anterior.
+        if (opaqueSlot) this.currentScope.invalidateMutableNarrowing();
         if (expr.operator === '??=') {
-          // La escritura condicional puede ejecutar un setter externo.
-          if (expr.target.kind !== 'Identifier') this.currentScope.invalidateMutableNarrowing();
           // Un fallback vacío adopta el tipo de array de su contrato,
           // incluso si el binding está refinado exactamente a null.
           const elementType = this.getExpectedArrayElementType(targetType);
@@ -3179,17 +3228,25 @@ export class TypeChecker {
           // inalcanzable en ejecución también se comprueba estáticamente.
           const left = this.checkExpression(expr.left, expectedType);
           const reachable = subtractLiterals(left, [NULL_TYPE]);
+          // El refinamiento a null no elimina el contrato declarado que
+          // contextualiza un array vacío o una flecha alternativa.
+          let contract = reachable;
+          let operand = expr.left;
+          while (operand.kind === 'Grouping') operand = operand.expression;
+          if (!contract && operand.kind === 'Identifier') {
+            contract = subtractLiterals(this.currentScope.lookup(operand.name, operand.line, operand.column).type, [NULL_TYPE]);
+          }
           // Si no hay contexto exterior, una flecha alternativa puede
           // recibir el contrato de la función nullable de la izquierda.
           const fallbackContext = expectedType ??
-            (this.arrowInside(expr.right) ? this.getExpectedFunctionType(reachable) : undefined);
+            (this.arrowInside(expr.right) ? this.getExpectedFunctionType(contract) : undefined);
           let right = this.checkExpression(expr.right, fallbackContext);
           if (areTypesEqual(left, VOID_TYPE) || areTypesEqual(right, VOID_TYPE)) {
             throw new CraftError('TypeChecker', "El operador '??' no admite operandos de tipo 'void'", expr.line, expr.column);
           }
           // [] no tiene elementos que permitan inferir su tipo. Propagar
           // únicamente el contexto de array ya conocido al fallback vacío.
-          if (right.kind === 'emptyArray' && reachable?.kind === 'array') right = reachable;
+          if (right.kind === 'emptyArray' && contract?.kind === 'array') right = contract;
           if (!reachable) return right;
           return mayBeNullish(left) ? makeUnion([reachable, right]) : left;
         }
@@ -3431,6 +3488,9 @@ export class TypeChecker {
           );
         }
         if (expr.target.kind === 'Identifier') this.currentScope.clearNarrowing(expr.target.name);
+        else if (this.accessorMayMutateBindings(this.nodeTypes.get(expr.target.object))) {
+          this.currentScope.invalidateMutableNarrowing();
+        }
         return NUMBER_TYPE;
       }
 
@@ -3709,6 +3769,7 @@ export class TypeChecker {
       );
     }
 
+    if (this.accessorMayMutateBindings(objType)) this.currentScope.invalidateMutableNarrowing();
     if (isRecordType(objType)) {
       const fieldType = objType.fields.get(expr.property);
       if (fieldType) return fieldType;
@@ -3766,6 +3827,10 @@ export class TypeChecker {
         member.column
       );
     }
+
+    // El método se selecciona antes de evaluar los argumentos; un getter
+    // externo puede afectar los bindings empleados por esos argumentos.
+    if (this.accessorMayMutateBindings(objType)) this.currentScope.invalidateMutableNarrowing();
 
     // Campos de tipo función dentro de un struct (ej. boton.onClick("ok"))
     if (isRecordType(objType)) {
@@ -3851,9 +3916,9 @@ export class TypeChecker {
       const checkArrayCallback = (expectedReturn?: CraftType, allowAnyReturn = false) => {
         assertArgCount(1);
         const cbArg = args[0];
-        const expectedFn: CraftType | undefined = expectedReturn
-          ? { kind: 'function', params: [elemType], returnType: expectedReturn }
-          : undefined;
+        const expectedFn: FunctionType = {
+          kind: 'function', params: [elemType], returnType: expectedReturn ?? UNKNOWN_TYPE,
+        };
 
         const arrow = this.arrowInside(cbArg);
         let cbType: CraftType;

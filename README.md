@@ -234,7 +234,7 @@ en las llamadas a JS externo: el código externo recibe los argumentos
 suministrados y conserva sus valores por defecto. Un null explícito
 se transmite como null y debe ser admitido por el contrato declarado.
 
-No se añaden inicializadores de parámetros definidos por el usuario,
+Los inicializadores personalizados se incorporan en H.2.D. No se añaden
 métodos opcionales, posiciones opcionales en tuplas ni el operador `??`.
 Ver `examples/parametros_opcionales.csc`.
 
@@ -246,6 +246,46 @@ El autocompletado semántico reconoce también receptores que terminan en
 llamadas e índices (`buscar()?.`, `lista?.[0]?.`) cuando el documento
 puede analizarse; no sugiere miembros tras un punto normal sobre un
 receptor nullable. Los paréntesis continúan delimitando el cortocircuito.
+
+### Valores por defecto personalizados (H.2.D)
+
+```csc
+fn saludar(nombre: string = "Francisco"): string {
+  return "Hola " + nombre;
+}
+fn total(base: number, extra: number = base * 2): number {
+  return base + extra;
+}
+type Transformar = (number=) => number;
+let doble: Transformar = (n = 21) => n * 2;
+print(saludar());
+print(total(5));
+print(doble());
+```
+
+Disponibles en funciones, métodos y flechas (también async). Se evalúan
+en cada llamada únicamente si falta el argumento (o si JS externo pasa
+undefined), de izquierda a derecha. Un null explícito se conserva y solo
+es válido si el tipo declarado lo admite. El cuerpo recibe el tipo
+declarado, sin añadir null; `param?: T` sigue teniendo tipo `T | null`.
+
+Los inicializadores pueden emplear parámetros anteriores, bindings del
+ámbito exterior y `this` en métodos. No pueden acceder al propio parámetro
+ni a posteriores, tampoco desde una flecha definida dentro de ellos.
+No se permite `await` directamente en un inicializador. Una flecha sin
+anotación ni contexto puede inferir el tipo desde su valor por defecto,
+salvo valores sin tipo de parámetro útil como `[]` o `void`.
+
+Para una firma sin cuerpo, `(number=) => number` o
+`fn get(n: number=): number;` indica que se puede omitir el argumento,
+pero no añade null. Este marcador no contiene un inicializador ni genera
+código, y sirve en tipos función, interfaces y declaraciones externas.
+La forma `number?` conserva la semántica distinta de H.2.B. Los parámetros
+obligatorios deben ir antes de los omitibles; `?` y un valor por defecto
+no se combinan en una misma posición. Los defaults genéricos deben ser
+válidos para el tipo declarado; no infieren argumentos de tipo omitidos.
+
+Ver `examples/valores_por_defecto.csc`.
 
 ### Composición de tipos avanzados
 

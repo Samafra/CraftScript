@@ -19,6 +19,8 @@ export interface FunctionTypeNode extends Position {
   params: TypeNode[];
   // El sufijo opcional no forma parte del tipo del argumento.
   requiredParams?: number;
+  // Posiciones omitibles sin añadir null al tipo declarado.
+  defaultParams?: number[];
   returnType: TypeNode;
 }
 
@@ -237,6 +239,9 @@ export interface Param extends Position {
   name: string;
   optional?: boolean;
   typeAnnotation: TypeNode;
+  // Una firma sin cuerpo solo contiene el marcador; no ejecuta un valor.
+  hasDefault?: boolean;
+  defaultValue?: Expression;
 }
 
 export interface FnDeclStmt extends Position {
@@ -365,6 +370,9 @@ export interface ArrowParam extends Position {
   name: string;
   optional?: boolean;
   typeAnnotation?: TypeNode;
+  // Una firma sin cuerpo solo contiene el marcador; no ejecuta un valor.
+  hasDefault?: boolean;
+  defaultValue?: Expression;
 }
 
 export interface ArrowFnExpr extends Position {

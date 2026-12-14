@@ -161,6 +161,17 @@ export const JS_RESERVED_BINDINGS = new Set([
 class Scope {
   private symbols = new Map<string, SymbolInfo>();
   private narrowed = new Map<string, CraftType>();
+  // Los parámetros aún no inicializados ocultan los homónimos exteriores
+  // durante la evaluación de los inicializadores JS.
+  private pendingParameters = new Set<string>();
+
+  public reserveParameters(names: string[]): void {
+    this.pendingParameters = new Set(names);
+  }
+
+  public initializeParameter(name: string): void {
+    this.pendingParameters.delete(name);
+  }
 
   constructor(
     public readonly parent?: Scope,
@@ -186,6 +197,9 @@ class Scope {
   }
 
   public lookup(name: string, line: number, column: number): SymbolInfo {
+    if (this.pendingParameters.has(name)) {
+      throw new CraftError('TypeChecker', `El parámetro '${name}' todavía no está inicializado en el valor por defecto`, line, column);
+    }
     const found = this.symbols.get(name);
     if (found) return found;
     if (this.parent) return this.parent.lookup(name, line, column);
@@ -202,7 +216,7 @@ class Scope {
   private findNarrowed(name: string): CraftType | undefined {
     const local = this.narrowed.get(name);
     if (local) return local;
-    if (this.symbols.has(name) || this.isFunctionBoundary) return undefined;
+    if (this.symbols.has(name) || this.pendingParameters.has(name) || this.isFunctionBoundary) return undefined;
     return this.parent?.findNarrowed(name);
   }
 
@@ -401,7 +415,7 @@ export class TypeChecker {
           return pt;
         });
         const returnType = this.resolveType(node.returnType);
-        return { kind: 'function', params, requiredParams: node.requiredParams, returnType };
+        return { kind: 'function', params, requiredParams: node.requiredParams, defaultParams: node.defaultParams, returnType };
       }
       case 'StructType': {
         if (node.name === 'Promise') {
@@ -837,7 +851,8 @@ export class TypeChecker {
           kind: 'function',
           isAsync,
           params: paramTypes,
-          requiredParams: method.params.filter(p => !p.optional).length,
+          requiredParams: method.params.filter(p => !p.optional && !p.hasDefault).length,
+          defaultParams: method.params.flatMap((p, i) => p.hasDefault ? [i] : []),
           returnType,
         };
         structType.methods.set(method.name, signature);
@@ -889,17 +904,8 @@ export class TypeChecker {
         });
       }
 
-      method.params.forEach((p, idx) => {
-        this.currentScope.define(p.name, {
-          type: parameterType(sig, idx),
-          isConst: false,
-          isType: false,
-          line: p.line,
-          column: p.column,
-        });
-      });
-
       try {
+        this.bindParameters(method.params, sig.params.map((_, idx) => parameterType(sig, idx)));
         this.checkStatements(method.body.statements);
       } finally {
         this.currentScope = prevScope;
@@ -1070,7 +1076,8 @@ export class TypeChecker {
       isAsync,
       typeParams,
       params: paramTypes,
-      requiredParams: stmt.params.filter(p => !p.optional).length,
+      requiredParams: stmt.params.filter(p => !p.optional && !p.hasDefault).length,
+      defaultParams: stmt.params.flatMap((p, i) => p.hasDefault ? [i] : []),
       returnType,
     };
     this.functionTypes.set(stmt, signature);
@@ -1384,19 +1391,9 @@ export class TypeChecker {
           });
         }
 
-        stmt.params.forEach((param, idx) => {
-          const paramType =
-            fnSymbol.type.kind === 'function' ? parameterType(fnSymbol.type, idx) : VOID_TYPE;
-          this.currentScope.define(param.name, {
-            type: paramType,
-            isConst: false,
-            isType: false,
-            line: param.line,
-            column: param.column,
-          });
-        });
-
         try {
+          this.bindParameters(stmt.params, fnSymbol.type.params.map((_, idx) =>
+            parameterType(fnSymbol.type as FunctionType, idx)));
           this.checkStatements(stmt.body.statements);
         } finally {
           this.currentScope = previousScope;
@@ -2253,6 +2250,48 @@ export class TypeChecker {
     return undefined;
   }
 
+  // Los inicializadores se comprueban antes del cuerpo, en orden de
+  // izquierda a derecha. No pueden suspender la inicialización de parámetros.
+  private bindParameters(params: (Param | ArrowParam)[], types: (CraftType | undefined)[]): CraftType[] {
+    this.currentScope.reserveParameters(params.map(p => p.name));
+    const bindings: CraftType[] = [];
+    for (const [idx, param] of params.entries()) {
+      let type = types[idx];
+      if (param.defaultValue) {
+        const previousAsync = this.currentIsAsync;
+        this.currentIsAsync = false;
+        try {
+          const actual = this.checkExpression(param.defaultValue, type);
+          if (!type) {
+            // Una flecha sin anotación ni contexto puede inferir T desde su
+            // inicializador, pero [] y void no son tipos de parámetro útiles.
+            if (actual.kind === 'emptyArray' || areTypesEqual(actual, VOID_TYPE)) {
+              throw new CraftError('TypeChecker',
+                `No se pudo inferir el tipo del parámetro '${param.name}' desde el valor por defecto; añade una anotación`,
+                param.line, param.column);
+            }
+            type = actual;
+          } else if (!isAssignable(type, actual)) {
+            throw new CraftError('TypeChecker',
+              `Valor por defecto incompatible para '${param.name}': se esperaba '${typeToString(type)}', se recibió '${typeToString(actual)}'`,
+              param.defaultValue.line, param.defaultValue.column);
+          }
+        } finally {
+          this.currentIsAsync = previousAsync;
+        }
+      }
+      // Los parámetros sin inicializador siempre llegan con un tipo resuelto.
+      const effective = type!;
+      this.parameterTypes.set(param, effective);
+      bindings.push(effective);
+      this.currentScope.initializeParameter(param.name);
+      this.currentScope.define(param.name, {
+        type: effective, isConst: false, isType: false, line: param.line, column: param.column,
+      });
+    }
+    return bindings;
+  }
+
   private checkArrowFn(
     expr: ArrowFnExpr,
     expectedType?: CraftType,
@@ -2262,7 +2301,7 @@ export class TypeChecker {
     const expectedFn = this.getExpectedFunctionType(expectedType);
     const paramSource = forcedParamTypes ?? expectedFn?.params;
 
-    const resolvedParams: CraftType[] = [];
+    const resolvedParams: (CraftType | undefined)[] = [];
     const seenParams = new Set<string>();
 
     expr.params.forEach((param, idx) => {
@@ -2276,10 +2315,10 @@ export class TypeChecker {
       }
       seenParams.add(param.name);
 
-      let paramType: CraftType;
+      let resolvedParam: CraftType | undefined;
       if (param.typeAnnotation) {
-        paramType = this.resolveType(param.typeAnnotation);
-        if (areTypesEqual(paramType, VOID_TYPE)) {
+        resolvedParam = this.resolveType(param.typeAnnotation);
+        if (areTypesEqual(resolvedParam, VOID_TYPE)) {
           throw new CraftError(
             'TypeChecker',
             `El parámetro '${param.name}' no puede ser de tipo 'void'`,
@@ -2288,8 +2327,9 @@ export class TypeChecker {
           );
         }
       } else if (paramSource && idx < paramSource.length) {
-        paramType = paramSource[idx];
-      } else {
+        resolvedParam = param.hasDefault && !forcedParamTypes && expectedFn
+          ? parameterType(expectedFn, idx) : paramSource[idx];
+      } else if (!param.defaultValue) {
         throw new CraftError(
           'TypeChecker',
           `No se pudo inferir el tipo del parámetro '${param.name}'; añade una anotación (ej: ${param.name}: number)`,
@@ -2298,8 +2338,7 @@ export class TypeChecker {
         );
       }
 
-      resolvedParams.push(paramType);
-      this.parameterTypes.set(param, param.optional ? makeUnion([paramType, NULL_TYPE]) : paramType);
+      resolvedParams.push(resolvedParam);
     });
 
     const isAsync = Boolean(expr.isAsync);
@@ -2326,19 +2365,13 @@ export class TypeChecker {
     this.loopDepth = 0;
     this.currentIsAsync = isAsync;
 
-    expr.params.forEach((param, idx) => {
-      this.currentScope.define(param.name, {
-        type: this.parameterTypes.get(param)!,
-        isConst: false,
-        isType: false,
-        line: param.line,
-        column: param.column,
-      });
-    });
-
     let finalReturnType: CraftType;
 
     try {
+      const bindings = this.bindParameters(expr.params, resolvedParams.map((type, idx) =>
+        type && expr.params[idx].optional ? makeUnion([type, NULL_TYPE]) : type));
+      // Las posiciones inferidas desde su default no son anulables por omisión.
+      bindings.forEach((type, idx) => { resolvedParams[idx] ??= type; });
       if (expr.body.kind !== 'Block') {
         const bodyType = awaited(this.checkExpression(expr.body, targetReturn));
         if (explicitReturn) {
@@ -2432,8 +2465,9 @@ export class TypeChecker {
     return {
       kind: 'function',
       isAsync,
-      params: resolvedParams,
-      requiredParams: expr.params.filter(p => !p.optional).length,
+      params: resolvedParams as CraftType[],
+      requiredParams: expr.params.filter(p => !p.optional && !p.hasDefault).length,
+      defaultParams: expr.params.flatMap((p, i) => p.hasDefault ? [i] : []),
       returnType: isAsync ? { kind: 'promise', valueType: finalReturnType } : finalReturnType,
     };
   }

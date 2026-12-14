@@ -640,3 +640,43 @@ El ejemplo integrado y los smoke tests de la pareja CLI/VSIX cubren
 el uso conjunto de opcionales. Se mantiene la candidata 1.2.0; no se
 amplía la gramática a inicializadores personalizados ni se cambian
 las reglas de aridad o de nulabilidad.
+
+
+## 21. Fase H.2.D — valores por defecto personalizados
+
+Los parámetros implementados admiten `nombre: T = expresión` en funciones,
+métodos y flechas. Param/ArrowParam distinguen hasDefault de optional, y
+defaultValue guarda el AST del inicializador. En firmas sin cuerpo, el
+marcador `T=` o `nombre: T=` expresa un parámetro omitible sin añadir null,
+no una expresión ejecutable. El parser exige que las posiciones omitibles
+formen un sufijo y rechaza combinar ambos marcadores.
+
+FunctionType añade defaultParams (índices omitibles sin null implícito).
+requiredParams sigue describiendo la aridad mínima y parameterType
+distingue el contrato nullable de H.2.B del nuevo parámetro con default.
+La igualdad y asignabilidad comprueban aridad y tipos efectivos, la
+sustitución genérica conserva el marcador y typeToString lo representa
+con '='. No se deducen argumentos genéricos de los valores omitidos.
+
+El checker reserva los nombres de todos los parámetros para impedir
+referencias a sí mismos o a los posteriores (incluso si hay un homónimo
+exterior). Comprueba e inicializa cada binding de izquierda a derecha
+antes del cuerpo, con el tipo esperado, y no permite await directo.
+La restricción sobre nombres posteriores también rige para callbacks
+creados en inicializadores, aunque su futura ejecución podría ser segura.
+Las flechas pueden inferir el tipo del default cuando no hay anotación ni
+contexto, siempre que sea un tipo de parámetro válido.
+
+El emisor conserva el entorno nativo de inicialización de JavaScript:
+la omisión o undefined activa el default, no null ni los valores falsy.
+Cuando se necesitan temporales para match o cadenas opcionales se
+introduce una flecha síncrona interna, independiente del cuerpo y con
+this léxico. Así se conservan la evaluación única, el scope, los efectos
+por invocación y la no evaluación en llamadas cortocircuitadas. No se
+rellenan argumentos en el punto de llamada ni se cambia la semántica
+de los parámetros opcionales de H.2.B.
+
+El analizador semántico visita la expresión inicializadora antes de
+registrar el parámetro. Las pruebas cubren firma, hover, navegación,
+formato, orden y efectos de evaluación, métodos, genéricos, callbacks,
+ESM y async. La candidata permanece en 1.2.0.

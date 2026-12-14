@@ -13,6 +13,8 @@ export interface FunctionType {
   params: CraftType[];
   // Los tipos son los declarados; solo las posiciones del sufijo admiten omisión.
   requiredParams?: number;
+  // Parámetros omitibles con el tipo declarado, sin null implícito.
+  defaultParams?: number[];
   returnType: CraftType;
 }
 
@@ -372,7 +374,8 @@ export function acceptsArgumentCount(type: FunctionType, count: number): boolean
 // parámetro es opcional; T | null obligatorio NO permite omitirlo.
 export function parameterType(type: FunctionType, index: number): CraftType {
   const declared = type.params[index];
-  return index < requiredArgumentCount(type) ? declared : makeUnion([declared, NULL_TYPE]);
+  return index < requiredArgumentCount(type) || type.defaultParams?.includes(index)
+    ? declared : makeUnion([declared, NULL_TYPE]);
 }
 
 export function typeToString(type: CraftType): string {
@@ -411,7 +414,8 @@ export function typeToString(type: CraftType): string {
       const params = type.params.map((p, i) => {
         const rendered = typeToString(p);
         if (i < requiredArgumentCount(type)) return rendered;
-        return ['union', 'intersection', 'function'].includes(p.kind) ? `(${rendered})?` : `${rendered}?`;
+        const marker = type.defaultParams?.includes(i) ? '=' : '?';
+        return ['union', 'intersection', 'function'].includes(p.kind) ? `(${rendered})${marker}` : `${rendered}${marker}`;
       }).join(', ');
       return `${tp}(${params}) => ${typeToString(type.returnType)}`;
     }
@@ -663,6 +667,7 @@ export function substituteType(type: CraftType, subst: Map<TypeVarType, CraftTyp
         typeParams: type.typeParams,
         params: type.params.map((p) => substituteType(p, subst, position)),
         ...(type.requiredParams === undefined ? {} : { requiredParams: type.requiredParams }),
+        ...(type.defaultParams ? { defaultParams: type.defaultParams } : {}),
         returnType: substituteType(type.returnType, subst, position),
       };
     case 'struct':

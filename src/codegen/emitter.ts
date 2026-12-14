@@ -11,6 +11,8 @@ import {
   MatchPattern,
   MatchStmt,
   Position,
+  Param,
+  ArrowParam,
   Program,
   Statement,
   StructDeclStmt,
@@ -399,11 +401,37 @@ export class Emitter {
     this.write(`${asyncPrefix}function ${stmt.name}(`, stmt);
     stmt.params.forEach((p, idx) => {
       if (idx > 0) this.write(', ');
-      this.write(p.name, p);
-      if (p.optional) this.write(' = null');
+      this.emitParameter(p);
     });
     this.write(') ');
     this.emitBlock(stmt.body, true);
+  }
+
+  private emitParameter(param: Param | ArrowParam): void {
+    this.write(param.name, param);
+    if (param.defaultValue) {
+      this.write(' = ');
+      const temps = this.collectExpressionTemps(param.defaultValue);
+      if (temps.length) {
+        // El entorno de parámetros JS se ejecuta ANTES del cuerpo: los
+        // temporales de match y ?. deben ser locales a este inicializador.
+        // La flecha conserva this y los parámetros anteriores.
+        this.write('(() => {\n');
+        this.indentLevel++;
+        this.emitTempDeclarations(temps);
+        this.write(`${this.indent()}return (`);
+        this.emitExpression(param.defaultValue);
+        this.write(');\n');
+        this.indentLevel--;
+        this.write(`${this.indent()}})()`);
+      } else {
+        this.write('(');
+        this.emitExpression(param.defaultValue);
+        this.write(')');
+      }
+    } else if (param.optional) {
+      this.write(' = null');
+    }
   }
 
   private emitStructDecl(stmt: StructDeclStmt, withIndent = true): void {
@@ -436,8 +464,7 @@ export class Emitter {
       this.write(`${this.indent()}${asyncPrefix}${method.name}(`, method);
       method.params.forEach((p, idx) => {
         if (idx > 0) this.write(', ');
-        this.write(p.name, p);
-        if (p.optional) this.write(' = null');
+        this.emitParameter(p);
       });
       this.write(') ');
       this.emitBlock(method.body, true);
@@ -548,8 +575,7 @@ export class Emitter {
         this.write(`${asyncPrefix}(`, expr);
         expr.params.forEach((p, idx) => {
           if (idx > 0) this.write(', ');
-          this.write(p.name, p);
-          if (p.optional) this.write(' = null');
+          this.emitParameter(p);
         });
         this.write(') => ');
         if (expr.body.kind === 'Block') {

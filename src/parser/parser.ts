@@ -521,22 +521,34 @@ export class Parser {
   // Los argumentos posicionales omitidos forman necesariamente un sufijo.
   private checkParameterOrder(optional: boolean, seenOptional: boolean, at: Token): void {
     if (!optional && seenOptional) {
-      throw new CraftError('Parser', 'Un parámetro obligatorio no puede seguir a uno opcional', at.line, at.column);
+      throw new CraftError('Parser', 'Un parámetro obligatorio no puede seguir a uno opcional o con valor por defecto', at.line, at.column);
     }
   }
 
-  private parseNamedParams(): Param[] {
+  private checkDefaultMarker(optional: boolean, hasDefault: boolean, at: Token): void {
+    if (optional && hasDefault) {
+      throw new CraftError('Parser', "No se puede combinar '?' con un valor por defecto", at.line, at.column);
+    }
+  }
+
+  private parseNamedParams(ambient = false): Param[] {
     const params: Param[] = [];
     let seenOptional = false;
     if (!this.check(TokenType.RPAREN)) {
       do {
         const name = this.consume(TokenType.IDENTIFIER, 'Se esperaba nombre de parámetro');
         const optional = this.match(TokenType.QUESTION);
-        this.checkParameterOrder(optional, seenOptional, name);
-        seenOptional ||= optional;
         this.consume(TokenType.COLON, "Se esperaba ':' después del parámetro");
         const typeAnnotation = this.parseType();
+        const hasDefault = this.match(TokenType.ASSIGN);
+        this.checkDefaultMarker(optional, hasDefault, name);
+        // En declaraciones externas e interfaces '=' describe la omisión,
+        // pero no lleva expresión: su implementación es responsabilidad externa.
+        const defaultValue = hasDefault && !ambient ? this.expression() : undefined;
+        this.checkParameterOrder(optional || hasDefault, seenOptional, name);
+        seenOptional ||= optional || hasDefault;
         params.push({ name: name.lexeme, ...(optional ? { optional: true } : {}),
+          ...(hasDefault ? { hasDefault: true, defaultValue } : {}),
           typeAnnotation, line: name.line, column: name.column });
       } while (this.match(TokenType.COMMA));
     }
@@ -857,6 +869,7 @@ export class Parser {
 
       const params: TypeNode[] = [];
       let requiredParams = 0;
+      const defaultParams: number[] = [];
       let hasLabels = false;
       let seenOptional = false;
       const labels = new Set<string>();
@@ -882,9 +895,12 @@ export class Parser {
           }
           params.push(this.parseType());
           if (!named) optional = this.match(TokenType.QUESTION);
-          this.checkParameterOrder(optional, seenOptional, start);
-          seenOptional ||= optional;
-          if (!optional) requiredParams++;
+          const hasDefault = this.match(TokenType.ASSIGN);
+          this.checkDefaultMarker(optional, hasDefault, start);
+          if (hasDefault) defaultParams.push(params.length - 1);
+          this.checkParameterOrder(optional || hasDefault, seenOptional, start);
+          seenOptional ||= optional || hasDefault;
+          if (!optional && !hasDefault) requiredParams++;
         } while (this.match(TokenType.COMMA));
       }
       this.consume(TokenType.RPAREN, "Se esperaba ')' después del tipo");
@@ -892,6 +908,7 @@ export class Parser {
         baseType = {
           kind: 'FunctionType', params,
           ...(seenOptional ? { requiredParams } : {}),
+          ...(defaultParams.length ? { defaultParams } : {}),
           returnType: this.parseType(), line: lparen.line, column: lparen.column,
         };
       } else if (params.length === 1 && !seenOptional && !hasLabels) {
@@ -1509,7 +1526,7 @@ export class Parser {
     const typeParams = this.parseTypeParams();
 
     this.consume(TokenType.LPAREN, "Se esperaba '(' después del nombre de la función");
-    const params = this.parseNamedParams();
+    const params = this.parseNamedParams(true);
     this.consume(TokenType.COLON, "Se esperaba ':' y el tipo de retorno en 'declare fn'");
     const returnType = this.parseType();
     this.consume(TokenType.SEMICOLON, "Se esperaba ';' al final de 'declare fn'");
@@ -1899,15 +1916,19 @@ export class Parser {
           'Se esperaba nombre de parámetro'
         );
         const optional = this.match(TokenType.QUESTION);
-        this.checkParameterOrder(optional, seenOptional, paramName);
-        seenOptional ||= optional;
         let typeAnnotation: TypeNode | undefined;
         if (this.match(TokenType.COLON)) {
           typeAnnotation = this.parseType();
         }
+        const hasDefault = this.match(TokenType.ASSIGN);
+        this.checkDefaultMarker(optional, hasDefault, paramName);
+        const defaultValue = hasDefault ? this.expression() : undefined;
+        this.checkParameterOrder(optional || hasDefault, seenOptional, paramName);
+        seenOptional ||= optional || hasDefault;
         params.push({
           name: paramName.lexeme,
           ...(optional ? { optional: true } : {}),
+          ...(hasDefault ? { hasDefault: true, defaultValue } : {}),
           typeAnnotation,
           line: paramName.line,
           column: paramName.column,

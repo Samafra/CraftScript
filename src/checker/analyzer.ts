@@ -569,7 +569,10 @@ export class SemanticAnalyzer {
           break;
         case 'ArrowFn':
           pushScope();
-          expr.params.forEach(p => addParameter(p));
+          expr.params.forEach(p => {
+            if (p.defaultValue) checkExpr(p.defaultValue);
+            addParameter(p);
+          });
           if (expr.body.kind === 'Block') {
             checkStatements(expr.body.statements);
           } else {
@@ -710,7 +713,10 @@ export class SemanticAnalyzer {
               defColumn: fnCol,
             });
             pushScope();
-            stmt.params.forEach(p => addParameter(p));
+            stmt.params.forEach(p => {
+                if (p.defaultValue) checkExpr(p.defaultValue);
+                addParameter(p);
+              });
             checkStatements(stmt.body.statements);
             popScope();
             break;
@@ -764,7 +770,10 @@ export class SemanticAnalyzer {
                 defColumn: mPos.column,
               });
               pushScope();
-              m.params.forEach(p => addParameter(p));
+              m.params.forEach(p => {
+                if (p.defaultValue) checkExpr(p.defaultValue);
+                addParameter(p);
+              });
               checkStatements(m.body.statements);
               popScope();
             }

@@ -442,7 +442,12 @@ export class SemanticAnalyzer {
                   (t.fields.has(expr.property) || t.methods.has(expr.property)))
               : objType;
             if (origin && isRecordType(origin)) {
-              memberDef = this.findStructMemberOrigin(origin.name, expr.property);
+              // Los módulos o los declare module pueden contener registros
+              // homónimos. La instancia genérica conserva su plantilla.
+              const declaration = origin.kind === 'intersection' ? undefined
+                : (origin.genericBase ?? origin).memberOrigins?.get(expr.property);
+              memberDef = declaration?.filePath ? declaration
+                : this.findStructMemberOrigin(origin.name, expr.property);
             }
           }
 
@@ -725,17 +730,17 @@ export class SemanticAnalyzer {
               });
             }
             for (const m of stmt.methods) {
-              const mCol = m.column + 3;
+              const mPos = m.namePosition ?? { line: m.line, column: m.column + 3 };
               symbols.push({
                 name: m.name,
                 kind: 'method',
                 type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
-                line: m.line,
-                column: mCol,
+                line: mPos.line,
+                column: mPos.column,
                 length: m.name.length,
                 defFilePath: filePath,
-                defLine: m.line,
-                defColumn: mCol,
+                defLine: mPos.line,
+                defColumn: mPos.column,
               });
               pushScope();
               m.params.forEach((p) => {
@@ -798,12 +803,12 @@ export class SemanticAnalyzer {
                 name: m.name,
                 kind: 'method',
                 type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
-                line: m.line,
-                column: m.column + 3,
+                line: m.namePosition?.line ?? m.line,
+                column: m.namePosition?.column ?? m.column + 3,
                 length: m.name.length,
                 defFilePath: filePath,
-                defLine: m.line,
-                defColumn: m.column + 3,
+                defLine: m.namePosition?.line ?? m.line,
+                defColumn: m.namePosition?.column ?? m.column + 3,
               });
             }
             break;
@@ -1024,7 +1029,7 @@ export class SemanticAnalyzer {
           const field = sDecl.fields.find((f) => f.name === memberName);
           if (field) return { filePath: fPath, line: field.line, column: field.column };
           const method = sDecl.methods.find((m) => m.name === memberName);
-          if (method) return { filePath: fPath, line: method.line, column: method.column };
+          if (method) return { filePath: fPath, ...(method.namePosition ?? { line: method.line, column: method.column + 3 }) };
         }
       }
     }

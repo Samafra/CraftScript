@@ -173,6 +173,24 @@ Se admiten alias, genéricos, intersecciones y desestructuración. No se
 introducen el encadenamiento opcional, parámetros opcionales ni métodos
 opcionales. Ver `examples/propiedades_opcionales.csc`.
 
+### Composición de tipos avanzados
+
+`examples/tipos_avanzados.csc` combina alias genéricos, literales,
+intersecciones, tuplas y propiedades opcionales en un único programa.
+Los refinamientos de variables mutables se invalidan también en condiciones
+anidadas con llamadas, asignaciones o suspensión. Un nuevo guard tras esos
+efectos puede recuperar precisión. La inferencia genérica respeta la misma
+prohibición de `void` que los argumentos de tipo explícitos (`Promise<void>`
+y las firmas que retornan `void` sí son tipos válidos).
+
+Las interfaces recursivas compatibles con ciclos de tipos exactos se
+comparan sin expandirlos infinitamente. Las especializaciones crecientes
+que no pueden demostrarse compatibles dentro de los límites del checker se
+rechazan de forma conservadora; no son conversiones implícitas.
+La navegación de miembros en documentos comprobados conserva el módulo
+y la declaración de la plantilla original, aunque otros módulos exporten
+tipos homónimos.
+
 ## Ejemplos y validación
 
 - Los archivos de `examples/` son válidos, salvo los fallos intencionales.

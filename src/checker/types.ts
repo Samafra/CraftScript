@@ -30,6 +30,7 @@ export interface StructType {
   instances?: Array<{ args: CraftType[]; instance: StructType }>;
   fields: Map<string, CraftType>;
   optionalFields?: Set<string>;
+  memberOrigins?: ReadonlyMap<string, Position & { filePath: string }>;
   methods: Map<string, FunctionType>;
 }
 
@@ -43,6 +44,7 @@ export interface InterfaceType {
   instances?: Array<{ args: CraftType[]; instance: InterfaceType }>;
   fields: Map<string, CraftType>;
   optionalFields?: Set<string>;
+  memberOrigins?: ReadonlyMap<string, Position & { filePath: string }>;
   methods: Map<string, FunctionType>;
 }
 
@@ -290,6 +292,13 @@ function mergeIntersectionMembers(type: IntersectionType): {
 
 const validatedIntersections = new WeakSet<IntersectionType>();
 const validatingIntersections = new WeakSet<IntersectionType>();
+// Las intersecciones nominales pueden validar otras especializaciones que
+// no son el mismo objeto. Limitar esa expansión, no únicamente los ciclos
+// exactos, evita RangeError al enfrentarse a contratos recursivos crecientes.
+const intersectionValidationStack: IntersectionType[] = [];
+const MAX_INTERSECTION_VALIDATION_DEPTH = 32;
+const MAX_STRUCTURAL_DEPTH = 64;
+const MAX_EXPANDING_PAIRS = 4;
 
 export function validateIntersection(type: IntersectionType): void {
   if (validatedIntersections.has(type) || validatingIntersections.has(type)) return;
@@ -297,7 +306,12 @@ export function validateIntersection(type: IntersectionType): void {
     t.kind === 'struct' || t.kind === 'interface');
   // Alias definidos antes de sus componentes: no sellar un mapa incompleto.
   if (records.some(t => (t.genericBase ?? t).membersResolved === false)) return;
+  if (intersectionValidationStack.length >= MAX_INTERSECTION_VALIDATION_DEPTH ||
+      intersectionValidationStack.filter(t => sameRecordFamily(t, type)).length >= MAX_EXPANDING_PAIRS) {
+    throw intersectionError(type.position, 'Intersección demasiado compleja: validación recursiva de contratos');
+  }
   validatingIntersections.add(type);
+  intersectionValidationStack.push(type);
   try {
     mergeIntersectionMembers(type);
     const nominal = records.find(t => t.kind === 'struct');
@@ -307,6 +321,7 @@ export function validateIntersection(type: IntersectionType): void {
     }
     validatedIntersections.add(type);
   } finally {
+    intersectionValidationStack.pop();
     validatingIntersections.delete(type);
   }
 }
@@ -383,6 +398,7 @@ export function typeToString(type: CraftType): string {
 }
 
 export function areTypesEqual(a: CraftType, b: CraftType): boolean {
+  if (a === b) return true;
   if (a.kind !== b.kind) return false;
 
   switch (a.kind) {
@@ -420,6 +436,21 @@ export function areTypesEqual(a: CraftType, b: CraftType): boolean {
         a.params.every((p, i) => areTypesEqual(p, b.params[i]))
       );
   }
+}
+
+// Comparar familias de registros permite detectar una recursión que crea
+// A<T[]>, A<T[][]>, ... sin repetir jamás la misma instancia. Ante una
+// expansión no demostrable, rechazar la asignación en vez de asumirla.
+function sameRecordFamily(a: CraftType, b: CraftType): boolean {
+  if (a === b) return true;
+  if ((a.kind === 'struct' || a.kind === 'interface') && b.kind === a.kind) {
+    return (a.genericBase ?? a) === (b.genericBase ?? b);
+  }
+  if (a.kind === 'intersection' && b.kind === 'intersection') {
+    return a.types.length === b.types.length &&
+      a.types.every(part => b.types.some(other => sameRecordFamily(part, other)));
+  }
+  return false;
 }
 
 export function isAssignable(
@@ -468,6 +499,10 @@ export function isAssignable(
   if (target.kind === 'interface' && isRecordType(source)) {
     if (activePairs.some(([t, s]) => t === target && s === source)) {
       return true;
+    }
+    if (activePairs.length >= MAX_STRUCTURAL_DEPTH ||
+        activePairs.filter(([t, s]) => sameRecordFamily(t, target) && sameRecordFamily(s, source)).length >= MAX_EXPANDING_PAIRS) {
+      return false;
     }
     const nextPairs: Array<[CraftType, CraftType]> = [...activePairs, [target, source]];
 

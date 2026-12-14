@@ -169,6 +169,7 @@ export interface DeclareVarStmt extends Position {
 export interface DeclareFnStmt extends Position {
   kind: 'DeclareFn';
   name: string;
+  namePosition?: Position;
   typeParams?: TypeParam[];
   params: Param[];
   returnType: TypeNode;
@@ -238,6 +239,7 @@ export interface Param extends Position {
 export interface FnDeclStmt extends Position {
   kind: 'FnDecl';
   name: string;
+  namePosition?: Position;
   isAsync?: boolean;
   typeParams?: TypeParam[];
   params: Param[];

@@ -247,6 +247,18 @@ export class TypeChecker {
   constructor(private readonly resolveImport?: ImportResolver, private readonly filePath = '') {}
 
   public check(program: Program): Map<string, ExportedSymbol> {
+    // Una instancia reutilizada no debe conservar bindings ni hechos de
+    // flujo del documento anterior, incluso si su análisis falló.
+    this.currentScope = new Scope();
+    this.currentReturnType = null;
+    this.collectedReturns = null;
+    this.loopDepth = 0;
+    this.currentThisType = null;
+    this.currentIsAsync = false;
+    this.exhaustiveMatches = new WeakSet();
+    this.nodeTypes.clear();
+    this.fieldTypes.clear();
+    this.declarationTypes.clear();
     this.exports = new Map<string, ExportedSymbol>();
     this.declaredModules = new Map<string, Map<string, ExportedSymbol>>();
     this.aliasDeclarations.clear();
@@ -658,6 +670,16 @@ export class TypeChecker {
       });
     }
 
+    const memberOrigins = new Map<string, Position & { filePath: string }>();
+    for (const field of stmt.fields) {
+      memberOrigins.set(field.name, { filePath: this.filePath, line: field.line, column: field.column });
+    }
+    for (const method of stmt.methods) {
+      memberOrigins.set(method.name, {
+        filePath: this.filePath,
+        ...(method.namePosition ?? { line: method.line, column: method.column + 3 }),
+      });
+    }
     const baseObj =
       stmt.kind === 'InterfaceDecl'
         ? {
@@ -667,6 +689,7 @@ export class TypeChecker {
             typeParams,
             fields: new Map<string, CraftType>(),
             optionalFields: new Set<string>(),
+            memberOrigins,
             methods: new Map<string, FunctionType>(),
           }
         : {
@@ -677,6 +700,7 @@ export class TypeChecker {
             typeParams,
             fields: new Map<string, CraftType>(),
             optionalFields: new Set<string>(),
+            memberOrigins,
             methods: new Map<string, FunctionType>(),
           };
 
@@ -2006,16 +2030,19 @@ export class TypeChecker {
 
       if (expr.operator === '&&') {
         const left = this.analyzeCondition(expr.left);
-        const right = this.withNarrowing(left.whenTrue, () => this.analyzeCondition(expr.right));
+        // El análisis se repite tras comprobar toda la condición. Si el
+        // lado derecho puede mutar un binding, no reinstalar hechos de la
+        // izquierda al deducir nuevos hechos dentro de ese lado.
         const whenTrue = this.retainedFacts(left.whenTrue, expr.right);
+        const right = this.withNarrowing(whenTrue, () => this.analyzeCondition(expr.right));
         for (const [k, v] of right.whenTrue) whenTrue.set(k, v);
         return { whenTrue, whenFalse: new Map() };
       }
 
       if (expr.operator === '||') {
         const left = this.analyzeCondition(expr.left);
-        const right = this.withNarrowing(left.whenFalse, () => this.analyzeCondition(expr.right));
         const whenFalse = this.retainedFacts(left.whenFalse, expr.right);
+        const right = this.withNarrowing(whenFalse, () => this.analyzeCondition(expr.right));
         for (const [k, v] of right.whenFalse) whenFalse.set(k, v);
         return { whenTrue: new Map(), whenFalse };
       }
@@ -2537,6 +2564,11 @@ export class TypeChecker {
                   expr.column
                 );
               }
+              if (areTypesEqual(t, VOID_TYPE)) {
+                throw new CraftError('TypeChecker',
+                  "No se puede inferir 'void' como argumento de tipo genérico",
+                  expr.line, expr.column);
+              }
               return t;
             });
             targetStruct = instantiateStruct(baseStruct, resolvedArgs);
@@ -3049,6 +3081,11 @@ export class TypeChecker {
                   expr.line,
                   expr.column
                 );
+              }
+              if (areTypesEqual(subst.get(tp)!, VOID_TYPE)) {
+                throw new CraftError('TypeChecker',
+                  "No se puede inferir 'void' como argumento de tipo genérico",
+                  expr.line, expr.column);
               }
             }
 

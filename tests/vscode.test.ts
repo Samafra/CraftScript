@@ -34,6 +34,8 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
     const tuplePath = resolve('examples/tuplas.csc');
     const tupleUri = pathToFileURL(tuplePath).href;
     const badTupleUri = pathToFileURL(join(temp, 'bad-tuple.csc')).href;
+    const advancedPath = resolve('examples/tipos_avanzados.csc');
+    const advancedUri = pathToFileURL(advancedPath).href;
     const optionalPath = resolve('examples/propiedades_opcionales.csc');
     const optionalUri = pathToFileURL(optionalPath).href;
     const badOptionalUri = pathToFileURL(join(temp, 'bad-optional.csc')).href;
@@ -54,6 +56,9 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
       } },
       { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
         textDocument: { uri: badTupleUri, languageId: 'craftscript', version: 1, text: 'let t: [number,string] = [1];' },
+      } },
+      { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
+        textDocument: { uri: advancedUri, languageId: 'craftscript', version: 1, text: readFileSync(advancedPath, 'utf8') },
       } },
       { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
         textDocument: { uri: optionalUri, languageId: 'craftscript', version: 1, text: readFileSync(optionalPath, 'utf8') },
@@ -99,6 +104,7 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
     assert.equal(badTuple?.length, 1);
     assert.match(badTuple![0].source, /TypeChecker/);
     assert.match(badTuple![0].message, /Longitud incompatible/);
+    assert.deepEqual(diagnostics.find(message => message.params?.uri === advancedUri)?.params?.diagnostics, []);
     assert.deepEqual(diagnostics.find(message => message.params?.uri === optionalUri)?.params?.diagnostics, []);
     const badOptional = diagnostics.find(message => message.params?.uri === badOptionalUri)?.params?.diagnostics;
     assert.equal(badOptional?.length, 1);

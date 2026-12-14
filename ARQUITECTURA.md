@@ -476,3 +476,47 @@ en hover y marca los campos opcionales en completado sin alterar el nombre
 insertado. Se valida sintaxis, formatos, ejecución, checker, módulos ESM,
 genéricos, intersecciones y el servidor empaquetado. No se añaden
 encadenamiento opcional, el operador ternario, parámetros ni métodos opcionales.
+
+
+## 16. Auditoría integral — bloque G
+
+Se consolida la combinación de las cinco ampliaciones de tipos sin cambiar
+la sintaxis anterior ni la versión del compilador. El ejemplo
+`examples/tipos_avanzados.csc` y la suite de auditoría cubren la composición
+en check, ejecución ESM, formateo, import/export, LSP y el LSP empaquetado.
+La interoperabilidad prueba una propiedad opcional de tipo tupla genérica
+con un valor externo `undefined`, luego escritura desde CraftScript.
+
+Correcciones verificadas mediante casos mínimos:
+
+- **Refinamiento de condiciones compuestas.** Al deducir hechos del lado
+  derecho de `&&` o `||` después de comprobar la condición, solo se instalan
+  los hechos de la izquierda que permanecen válidos. Llamadas, callbacks,
+  asignaciones y `await` pueden invalidar bindings mutables. Esto impide
+  recuperar un tipo literal o no nulo obsoleto; los snapshots constantes
+  y los guards nuevos conservan los refinamientos válidos.
+- **Inferencia genérica coherente.** Los parámetros inferidos de funciones
+  y structs se validan frente a la misma prohibición de `void` que las
+  especializaciones explícitas. Se siguen admitiendo tipos como
+  `() => void` y `Promise<void>`.
+- **Comparación de registros recursivos.** Se conserva la prueba
+  coinductiva de parejas exactas. Si las especializaciones crecen sin
+  repetir una pareja, el checker no afirma su compatibilidad: se limita
+  a cuatro expansiones por pareja de familias y 64 parejas activas.
+  La validación recursiva de intersecciones limita familias repetidas
+  y profundidad (32). Una comparación no demostrada se rechaza; no se
+  agota la pila ni se introduce un tipo de escape.
+- **Identidad LSP.** Los shells conservan posiciones de miembros y fichero
+  de declaración, independientes del nombre exportado. Las instancias
+  genéricas remiten a la plantilla original; la definición no selecciona
+  un registro homónimo de otro módulo. Los métodos conservan además la
+  posición exacta del identificador, no la del token `fn`.
+- **Reutilización del checker.** Cada llamada pública a `check` inicia
+  ámbitos y mapas semánticos independientes. El análisis previo, incluso
+  fallido, no deja bindings, tipos de nodos, alias ni refinamientos.
+
+Los contratos externos continúan siendo una frontera de confianza y la
+navegación sin información semántica completa conserva su comportamiento
+de recuperación. Esta auditoría no constituye una prueba formal de
+corrección del sistema completo ni amplía la gramática a nuevas
+características.

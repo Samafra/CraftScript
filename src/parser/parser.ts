@@ -546,6 +546,7 @@ export class Parser {
     return {
       kind: 'FnDecl',
       name: nameToken.lexeme,
+      namePosition: { line: nameToken.line, column: nameToken.column },
       isAsync,
       typeParams,
       params,
@@ -1486,6 +1487,7 @@ export class Parser {
     return {
       kind: 'DeclareFn',
       name: nameToken.lexeme,
+      namePosition: { line: nameToken.line, column: nameToken.column },
       typeParams,
       params,
       returnType,

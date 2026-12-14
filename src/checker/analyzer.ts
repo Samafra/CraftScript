@@ -6,16 +6,19 @@ import { dirname, resolve } from 'node:path';
 import {
   Expression,
   DestructureDeclStmt,
+  DeclareStructStmt,
   ForInStmt,
   InterfaceDeclStmt,
   Program,
   Statement,
   StructDeclStmt,
+  StructField,
   VarDeclStmt,
 } from '../parser/ast.js';
 import {
   isAssignable,
   isRecordType,
+  isOptionalField,
   CraftType,
   makeUnion,
   tupleAlternatives,
@@ -79,6 +82,7 @@ interface AnalyzedModule {
   filePath: string;
   ast: Program;
   nodeTypes?: Map<Expression, CraftType>;
+  fieldTypes?: Map<StructField, CraftType>;
   declarationTypes?: Map<VarDeclStmt | DestructureDeclStmt | ForInStmt, CraftType>;
   aliasOccurrences?: AliasOccurrence[];
 }
@@ -711,7 +715,7 @@ export class SemanticAnalyzer {
               symbols.push({
                 name: f.name,
                 kind: 'field',
-                type: { kind: 'primitive', name: 'string' },
+                type: mod.fieldTypes?.get(f) ?? STRING_TYPE,
                 line: f.line,
                 column: f.column,
                 length: f.name.length,
@@ -760,23 +764,27 @@ export class SemanticAnalyzer {
               popScope();
             }
             break;
+          case 'DeclareModule':
+            checkStatements(stmt.declarations);
+            break;
+          case 'DeclareStruct':
           case 'InterfaceDecl':
             symbols.push({
               name: stmt.name,
               kind: 'struct',
               type: { kind: 'struct', name: stmt.name, fields: new Map(), methods: new Map() },
               line: stmt.line,
-              column: stmt.column + 10,
+              column: stmt.column + (stmt.kind === 'InterfaceDecl' ? 10 : 7),
               length: stmt.name.length,
               defFilePath: filePath,
               defLine: stmt.line,
-              defColumn: stmt.column + 10,
+              defColumn: stmt.column + (stmt.kind === 'InterfaceDecl' ? 10 : 7),
             });
             for (const f of stmt.fields) {
               symbols.push({
                 name: f.name,
                 kind: 'field',
-                type: { kind: 'primitive', name: 'string' },
+                type: mod.fieldTypes?.get(f) ?? STRING_TYPE,
                 line: f.line,
                 column: f.column,
                 length: f.name.length,
@@ -1000,9 +1008,9 @@ export class SemanticAnalyzer {
     memberName: string
   ): { filePath: string; line: number; column: number } | null {
     for (const [fPath, mod] of this.modules) {
-      for (const stmt of mod.ast.body) {
-        let sDecl: StructDeclStmt | InterfaceDeclStmt | null = null;
-        if ((stmt.kind === 'StructDecl' || stmt.kind === 'InterfaceDecl') && stmt.name === structName) {
+      for (const stmt of mod.ast.body.flatMap(stmt => stmt.kind === 'DeclareModule' ? stmt.declarations : [stmt])) {
+        let sDecl: StructDeclStmt | InterfaceDeclStmt | DeclareStructStmt | null = null;
+        if ((stmt.kind === 'StructDecl' || stmt.kind === 'InterfaceDecl' || stmt.kind === 'DeclareStruct') && stmt.name === structName) {
           sDecl = stmt;
         } else if (
           stmt.kind === 'Export' &&
@@ -1044,9 +1052,9 @@ export class SemanticAnalyzer {
       if (stmt.kind === 'StructDecl' && stmt.name === name) {
         const fields = new Map<string, CraftType>();
         for (const f of stmt.fields) {
-          fields.set(f.name, { kind: 'primitive', name: 'string' });
+          fields.set(f.name, mod.fieldTypes?.get(f) ?? STRING_TYPE);
         }
-        return { kind: 'struct', name: stmt.name, fields, methods: new Map() };
+        return { kind: 'struct', name: stmt.name, fields, optionalFields: new Set(stmt.fields.filter(f => f.optional).map(f => f.name)), methods: new Map() };
       }
     }
     return null;
@@ -1057,7 +1065,7 @@ export class SemanticAnalyzer {
 
     if (isRecordType(type)) {
       for (const [fName, fType] of type.fields) {
-        items.push({ label: fName, kind: 'field', detail: typeToString(fType) });
+        items.push({ label: fName, kind: 'field', detail: typeToString(fType) + (isOptionalField(type, fName) ? ' (opcional)' : '') });
       }
       for (const [mName, mType] of type.methods) {
         items.push({ label: mName, kind: 'method', detail: typeToString(mType) });

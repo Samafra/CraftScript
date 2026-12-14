@@ -20,6 +20,7 @@ import {
   Program,
   Statement,
   StructDeclStmt,
+  StructField,
   TypeAliasStmt,
   TypeNode,
   VarDeclStmt,
@@ -38,6 +39,7 @@ import {
   makeUnion,
   makeIntersection,
   isRecordType,
+  isOptionalField,
   validateIntersection,
   NULL_TYPE,
   NUMBER_TYPE,
@@ -224,6 +226,7 @@ class Scope {
 
 export class TypeChecker {
   public readonly nodeTypes = new Map<Expression, CraftType>();
+  public readonly fieldTypes = new Map<StructField, CraftType>();
   public readonly declarationTypes = new Map<VarDeclStmt | DestructureDeclStmt | ForInStmt, CraftType>();
   public readonly aliasOccurrences: AliasOccurrence[] = [];
   private aliasDeclarations = new Map<TypeAliasInfo, { stmt: TypeAliasStmt; scope: Scope; symbol: SymbolInfo }>();
@@ -663,6 +666,7 @@ export class TypeChecker {
             name: stmt.name,
             typeParams,
             fields: new Map<string, CraftType>(),
+            optionalFields: new Set<string>(),
             methods: new Map<string, FunctionType>(),
           }
         : {
@@ -672,6 +676,7 @@ export class TypeChecker {
             isAmbient: stmt.kind === 'DeclareStruct',
             typeParams,
             fields: new Map<string, CraftType>(),
+            optionalFields: new Set<string>(),
             methods: new Map<string, FunctionType>(),
           };
 
@@ -723,7 +728,10 @@ export class TypeChecker {
             field.column
           );
         }
-        structType.fields.set(field.name, fieldType);
+        const effectiveType = field.optional ? makeUnion([fieldType, NULL_TYPE]) : fieldType;
+        structType.fields.set(field.name, effectiveType);
+        this.fieldTypes.set(field, effectiveType);
+        if (field.optional) structType.optionalFields!.add(field.name);
       }
 
       for (const method of stmt.methods) {
@@ -2563,6 +2571,11 @@ export class TypeChecker {
             for (const [k, sField] of spreadType.fields) {
               const expected = targetStruct.fields.get(k);
               if (expected) {
+                if (isOptionalField(spreadType, k) && !isOptionalField(targetStruct, k)) {
+                  throw new CraftError('TypeChecker',
+                    `El campo opcional '${k}' no puede propagarse a un campo obligatorio`,
+                    entry.line, entry.column);
+                }
                 if (!isAssignable(expected, sField)) {
                   throw new CraftError(
                     'TypeChecker',
@@ -2612,7 +2625,7 @@ export class TypeChecker {
         });
 
         for (const requiredField of targetStruct.fields.keys()) {
-          if (!providedFields.has(requiredField)) {
+          if (!isOptionalField(targetStruct, requiredField) && !providedFields.has(requiredField)) {
             throw new CraftError(
               'TypeChecker',
               `Falta el campo obligatorio '${requiredField}' al instanciar '${expr.structName}'`,
@@ -3333,6 +3346,11 @@ export class TypeChecker {
 
     // Campos de tipo función dentro de un struct (ej. boton.onClick("ok"))
     if (isRecordType(objType)) {
+      if (isOptionalField(objType, method)) {
+        throw new CraftError('TypeChecker',
+          `El campo '${method}' puede ser 'null'. Guárdalo en una variable y compruébalo antes de invocarlo`,
+          member.line, member.column);
+      }
       const fnType = objType.methods.get(method) ?? objType.fields.get(method);
       if (fnType && fnType.kind === 'function') {
         if (args.length !== fnType.params.length) {

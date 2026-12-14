@@ -34,6 +34,11 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
     const tuplePath = resolve('examples/tuplas.csc');
     const tupleUri = pathToFileURL(tuplePath).href;
     const badTupleUri = pathToFileURL(join(temp, 'bad-tuple.csc')).href;
+    const optionalPath = resolve('examples/propiedades_opcionales.csc');
+    const optionalUri = pathToFileURL(optionalPath).href;
+    const badOptionalUri = pathToFileURL(join(temp, 'bad-optional.csc')).href;
+    const editingOptionalUri = pathToFileURL(join(temp, 'editing-optional.csc')).href;
+    const editingOptionalText = 'struct User { name?:string; } let user=User{};\nprint(user.);';
     const editingUri = pathToFileURL(join(temp, 'editing.csc')).href;
     const editingText = 'let t: [number, string] = [1, "a"];\nprint(t.);';
     const messages = [
@@ -49,6 +54,18 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
       } },
       { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
         textDocument: { uri: badTupleUri, languageId: 'craftscript', version: 1, text: 'let t: [number,string] = [1];' },
+      } },
+      { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
+        textDocument: { uri: optionalUri, languageId: 'craftscript', version: 1, text: readFileSync(optionalPath, 'utf8') },
+      } },
+      { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
+        textDocument: { uri: badOptionalUri, languageId: 'craftscript', version: 1, text: 'struct User { id:number; name?:string; } let user=User{};' },
+      } },
+      { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
+        textDocument: { uri: editingOptionalUri, languageId: 'craftscript', version: 1, text: editingOptionalText },
+      } },
+      { jsonrpc: '2.0', id: 3, method: 'textDocument/completion', params: {
+        textDocument: { uri: editingOptionalUri }, position: { line: 1, character: 11 },
       } },
       { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
         textDocument: { uri: editingUri, languageId: 'craftscript', version: 1, text: editingText },
@@ -82,6 +99,12 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
     assert.equal(badTuple?.length, 1);
     assert.match(badTuple![0].source, /TypeChecker/);
     assert.match(badTuple![0].message, /Longitud incompatible/);
+    assert.deepEqual(diagnostics.find(message => message.params?.uri === optionalUri)?.params?.diagnostics, []);
+    const badOptional = diagnostics.find(message => message.params?.uri === badOptionalUri)?.params?.diagnostics;
+    assert.equal(badOptional?.length, 1);
+    assert.match(badOptional![0].source, /TypeChecker/);
+    assert.match(badOptional![0].message, /campo obligatorio 'id'/);
+    assert.equal(responses.find(message => message.id === 3)?.result?.find(item => item.label === 'name')?.detail, 'string | null (opcional)');
     const completion = responses.find(message => message.id === 2)?.result;
     assert.equal(completion?.find(item => item.label === 'length')?.detail, '2');
     assert.ok(completion!.some(item => item.label === 'map'));

@@ -190,6 +190,7 @@ export interface DeclareModuleStmt extends Position {
 
 export interface StructField extends Position {
   name: string;
+  optional?: boolean;
   typeAnnotation: TypeNode;
 }
 

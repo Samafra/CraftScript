@@ -89,7 +89,8 @@ Program        := (ImportStmt | ExportStmt | StructDecl | Statement | DeclareStm
 ImportStmt     := "import" "{" ImportSpec ("," ImportSpec)* ","? "}" "from" STRING ";" ;
 ImportSpec     := IDENTIFIER ("as" IDENTIFIER)? ;
 ExportStmt     := "export" (VarDecl | FnDecl | StructDecl | InterfaceDecl) ;
-StructDecl     := "struct" IDENTIFIER ("<" TypeParams ">")? "{" (IDENTIFIER ":" Type ";" | FnDecl)* "}" ;
+StructField    := IDENTIFIER "?"? ":" Type ";" ;
+StructDecl     := "struct" IDENTIFIER ("<" TypeParams ">")? "{" (StructField | FnDecl)* "}" ;
 
 Statement      := VarDecl
                 | FnDecl
@@ -114,7 +115,7 @@ TypeParams     := IDENTIFIER ("," IDENTIFIER)* ;
 TypeArgs       := Type ("," Type)* ;
 ParamList      := Param ("," Param)* ;
 Param          := IDENTIFIER ":" Type ;
-InterfaceDecl  := "interface" IDENTIFIER ("<" TypeParams ">")? "{" (IDENTIFIER ":" Type ";" | DeclareFn)* "}" ;
+InterfaceDecl  := "interface" IDENTIFIER ("<" TypeParams ">")? "{" (StructField | DeclareFn)* "}" ;
 
 IfStmt         := "if" "(" Expression ")" Block ("else" (Block | IfStmt))? ;
 WhileStmt      := "while" "(" Expression ")" Block ;
@@ -433,3 +434,45 @@ sugiere métodos que cambian el tamaño. Para completar un miembro incompleto
 tras el punto, puede analizar una copia temporal que elimina ese punto; nunca
 modifica el documento. El servidor empaquetado se prueba con el ejemplo
 positivo, uno negativo y una solicitud de completado incompleta.
+
+
+## 15. Ampliación del sistema de tipos — G.5: propiedades opcionales
+
+El token `QUESTION` solo se consume tras un nombre de campo de un
+`struct`, `interface` o `declare struct` (incluido un módulo externo).
+El AST conserva `StructField.optional`. El checker mantiene el conjunto de
+nombres opcionales separado de `fields`, cuyo tipo efectivo es la unión
+del tipo declarado con `null`. Un campo obligatorio de tipo `T | null`
+sigue exigiendo inicializador. Los shells genéricos proyectan los tipos y
+conservan el conjunto de opcionales, incluso con referencias adelantadas.
+Inferir exclusivamente desde un valor ausente o `null` requiere indicar
+los argumentos de tipo. Las intersecciones exigen igualdad de tipos
+efectivos de campos homónimos; solo son opcionales si todos los contratos
+que declaran el campo lo son.
+
+El subtipado estructural exige slots declarados aun para campos opcionales:
+crear un alias mutable con un slot desconocido permitiría escribir sobre
+un campo oculto de otro tipo. Un campo obligatorio cuyo tipo admite
+`null` puede satisfacer uno opcional del mismo tipo efectivo, pero no
+al revés. Se conserva la compatibilidad bidireccional de campos mutables;
+un campo obligatorio no anulable tampoco satisface uno que admite
+escrituras de `null`. Los spreads no permiten que un opcional alimente
+un campo obligatorio, incluso si hay otro inicializador del campo.
+
+El emisor inicializa los opcionales ausentes a `null`, normaliza las
+lecturas de campos externos propios ausentes o `undefined`, y desestructura
+con el tipo declarado. Una escritura crea un campo propio sin invocar
+setters heredados; la evaluación del receptor ocurre una vez. Los spreads
+proyectan los nombres comunes declarados y comprobados, sin transferir
+propiedades ocultas hacia el destino; los opcionales ausentes no
+sobrescriben y los presentes con `undefined` se convierten en `null`.
+Los valores falsy se conservan. Los contratos de tipos externos siguen
+siendo responsabilidad de sus declaraciones; no se añade una frontera
+general de validación de JavaScript.
+
+El narrowing existente se aplica a una variable que contiene una lectura,
+no a accesos repetidos de miembros mutables. El LSP muestra el tipo efectivo
+en hover y marca los campos opcionales en completado sin alterar el nombre
+insertado. Se valida sintaxis, formatos, ejecución, checker, módulos ESM,
+genéricos, intersecciones y el servidor empaquetado. No se añaden
+encadenamiento opcional, el operador ternario, parámetros ni métodos opcionales.

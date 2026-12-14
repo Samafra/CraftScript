@@ -79,6 +79,7 @@ export enum TokenType {
   LBRACKET = 'LBRACKET', // [
   RBRACKET = 'RBRACKET', // ]
   COMMA = 'COMMA',       // ,
+  QUESTION = 'QUESTION', // ?
   COLON = 'COLON',       // :
   SEMICOLON = 'SEMICOLON', // ;
   DOT = 'DOT',           // .

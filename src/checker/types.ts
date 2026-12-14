@@ -29,6 +29,7 @@ export interface StructType {
   typeArgs?: CraftType[];
   instances?: Array<{ args: CraftType[]; instance: StructType }>;
   fields: Map<string, CraftType>;
+  optionalFields?: Set<string>;
   methods: Map<string, FunctionType>;
 }
 
@@ -41,6 +42,7 @@ export interface InterfaceType {
   typeArgs?: CraftType[];
   instances?: Array<{ args: CraftType[]; instance: InterfaceType }>;
   fields: Map<string, CraftType>;
+  optionalFields?: Set<string>;
   methods: Map<string, FunctionType>;
 }
 
@@ -58,6 +60,7 @@ export interface IntersectionType {
   position: Position & { filePath?: string };
   readonly name: string;
   readonly fields: Map<string, CraftType>;
+  readonly optionalFields?: Set<string>;
   readonly methods: Map<string, FunctionType>;
 }
 
@@ -66,6 +69,11 @@ export type RecordType = StructType | InterfaceType | IntersectionType;
 export function isRecordType(type: CraftType): type is RecordType {
   return type.kind === 'struct' || type.kind === 'interface' ||
     (type.kind === 'intersection' && type.types.some(isRecordType));
+}
+
+// La ausencia es distinta de un campo obligatorio cuyo valor admite null.
+export function isOptionalField(type: RecordType, name: string): boolean {
+  return type.optionalFields?.has(name) ?? false;
 }
 
 export interface TupleType {
@@ -170,6 +178,7 @@ export function makeIntersection(types: CraftType[], position: IntersectionType[
       kind: 'intersection', types: remaining, position,
       get name() { return typeToString(this); },
       get fields() { return mergeIntersectionMembers(this).fields; },
+      get optionalFields() { return mergeIntersectionMembers(this).optionalFields; },
       get methods() { return mergeIntersectionMembers(this).methods; },
     };
     return result;
@@ -250,9 +259,11 @@ export function makeIntersection(types: CraftType[], position: IntersectionType[
 // sea a la vez campo y método. Las sobrecargas requieren una fase propia.
 function mergeIntersectionMembers(type: IntersectionType): {
   fields: Map<string, CraftType>;
+  optionalFields: Set<string>;
   methods: Map<string, FunctionType>;
 } {
   const fields = new Map<string, CraftType>();
+  const optionalFields = new Set<string>();
   const methods = new Map<string, FunctionType>();
   for (const part of type.types) {
     if (!isRecordType(part)) continue;
@@ -261,6 +272,9 @@ function mergeIntersectionMembers(type: IntersectionType): {
       if (methods.has(name) || (previous && !areTypesEqual(previous, field))) {
         throw intersectionError(type.position, `Intersección incompatible: conflicto en el campo '${name}'`);
       }
+      // Solo es opcional cuando todos los contratos de ese campo lo son.
+      if (!previous && isOptionalField(part, name)) optionalFields.add(name);
+      if (!isOptionalField(part, name)) optionalFields.delete(name);
       fields.set(name, field);
     }
     for (const [name, method] of part.methods) {
@@ -271,7 +285,7 @@ function mergeIntersectionMembers(type: IntersectionType): {
       methods.set(name, method);
     }
   }
-  return { fields, methods };
+  return { fields, methods, optionalFields };
 }
 
 const validatedIntersections = new WeakSet<IntersectionType>();
@@ -462,7 +476,10 @@ export function isAssignable(
       // Los campos pueden leerse Y escribirse por cualquiera de los alias.
       // La compatibilidad debe ser bidireccional; las firmas de métodos
       // conservan la contravarianza de parámetros y covarianza de resultados.
+      // Incluso los campos opcionales exigen un slot declarado: un alias
+      // mutable no puede inventar campos ocultos de un tipo desconocido.
       if (!sourceFieldType ||
+          (isOptionalField(source, fieldName) && !isOptionalField(target, fieldName)) ||
           !isAssignable(targetFieldType, sourceFieldType, nextPairs) ||
           !isAssignable(sourceFieldType, targetFieldType, nextPairs)) {
         return false;
@@ -520,6 +537,7 @@ export function instantiateStruct(template: StructType, typeArgs: CraftType[]): 
     kind: 'struct', name: template.name, isAmbient: template.isAmbient,
     genericBase: template, typeArgs,
     get fields() { return fields(); },
+    get optionalFields() { return template.optionalFields; },
     get methods() { return methods(); },
   };
   template.instances.push({ args: typeArgs, instance });
@@ -539,6 +557,7 @@ export function instantiateInterface(template: InterfaceType, typeArgs: CraftTyp
   const instance: InterfaceType = {
     kind: 'interface', name: template.name, genericBase: template, typeArgs,
     get fields() { return fields(); },
+    get optionalFields() { return template.optionalFields; },
     get methods() { return methods(); },
   };
   template.instances.push({ args: typeArgs, instance });

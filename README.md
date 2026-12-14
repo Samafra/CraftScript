@@ -140,6 +140,39 @@ nuevos (salvo `slice` de una tupla vacía, que produce otra vacía).
 `push` y `pop` están prohibidos.
 Ver `examples/tuplas.csc`.
 
+### Propiedades opcionales
+
+```csc
+struct Usuario {
+  id: number;
+  correo?: string;
+}
+let usuario = Usuario { id: 1 };
+usuario.correo = "ada@example.com";
+const correo = usuario.correo;
+if (correo != null) {
+  print(correo.toUpperCase());
+}
+usuario.correo = null;
+```
+
+`campo?: T` se admite en structs, interfaces y declaraciones externas.
+Puede omitirse al construir un struct y su tipo efectivo es `T | null`.
+En cambio, `campo: T | null` sigue siendo obligatorio. Los campos propios
+ausentes o con valor `undefined` en JavaScript externo se leen como `null`.
+Los campos heredados no cuentan como opcionales presentes.
+
+Como los registros son mutables, una interfaz opcional exige que el origen
+declare el campo con un tipo efectivo compatible en ambos sentidos; un
+campo opcional no satisface uno obligatorio. El spread copia únicamente
+campos declarados y compatibles del origen; un opcional ausente no
+sobrescribe valores anteriores y no puede completar un campo obligatorio.
+Para operar sobre el valor no nulo, guarda una lectura en una variable y
+compruébala; no se estrechan lecturas repetidas de campos mutables.
+Se admiten alias, genéricos, intersecciones y desestructuración. No se
+introducen el encadenamiento opcional, parámetros opcionales ni métodos
+opcionales. Ver `examples/propiedades_opcionales.csc`.
+
 ## Ejemplos y validación
 
 - Los archivos de `examples/` son válidos, salvo los fallos intencionales.

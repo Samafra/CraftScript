@@ -1,5 +1,8 @@
 import {
   BlockStmt,
+  DestructureDeclStmt,
+  VarDeclStmt,
+  ForInStmt,
   Expression,
   IfStmt,
   ImportStmt,
@@ -14,7 +17,7 @@ import {
 import { RawSourceMap, SourceMapGenerator } from './sourcemap.js';
 import { CraftError } from '../utils/errors.js';
 import { pathToFileURL } from 'node:url';
-import { type CraftType, tupleAlternatives } from '../checker/types.js';
+import { type CraftType, tupleAlternatives, isRecordType, isOptionalField } from '../checker/types.js';
 import { VERSION } from '../version.js';
 
 export interface EmitOptions {
@@ -37,7 +40,10 @@ export class Emitter {
   private matchTemps = new WeakMap<MatchExpr, string>();
   private mapGen: SourceMapGenerator | null = null;
 
-  constructor(private readonly nodeTypes: ReadonlyMap<Expression, CraftType> = new Map()) {}
+  constructor(
+    private readonly nodeTypes: ReadonlyMap<Expression, CraftType> = new Map(),
+    private readonly declarationTypes: ReadonlyMap<VarDeclStmt | DestructureDeclStmt | ForInStmt, CraftType> = new Map(),
+  ) {}
 
   public emit(program: Program): string {
     return this.emitWithSourceMap(program, {
@@ -76,6 +82,7 @@ export class Emitter {
 
     this.write(`// Generado automáticamente por CraftScript v${VERSION}\n\n`);
     if (this.needsArrayRuntime(program)) this.emitArrayRuntime();
+    if (this.needsOptionalRuntime(program)) this.emitOptionalRuntime();
 
     // Los structs son declaraciones de módulo, conocidas por el checker desde
     // el inicio. Sus clases no tienen inicializadores estáticos con efectos.
@@ -207,8 +214,16 @@ export class Emitter {
 
       case 'DestructureDecl': {
         const kw = stmt.isConst ? 'const' : 'let';
+        const optionalKeys = this.objectFields(stmt);
         this.write(`${this.indent()}${kw} `, stmt);
-        if (stmt.patternKind === 'object' && stmt.objectProps) {
+        if (optionalKeys?.some(([, optional]) => optional)) {
+          this.write('[');
+          stmt.objectProps!.forEach((p, idx) => {
+            if (idx > 0) this.write(', ');
+            this.write(p.alias, p);
+          });
+          this.write(']');
+        } else if (stmt.patternKind === 'object' && stmt.objectProps) {
           this.write('{ ');
           stmt.objectProps.forEach((p, idx) => {
             if (idx > 0) this.write(', ');
@@ -228,7 +243,11 @@ export class Emitter {
           this.write(']');
         }
         this.write(' = ');
-        if (stmt.patternKind === 'array' && stmt.arrayElems) {
+        if (optionalKeys?.some(([, optional]) => optional)) {
+          this.write('$craft$objectFields(');
+          this.emitExpression(stmt.initializer);
+          this.write(`, ${JSON.stringify(optionalKeys)})`);
+        } else if (stmt.patternKind === 'array' && stmt.arrayElems) {
           const fixed = stmt.arrayElems.filter(el => !el.isRest).length;
           const rest = stmt.arrayElems.some(el => el.isRest);
           this.write('$craft$destructure(');
@@ -399,7 +418,10 @@ export class Emitter {
       this.write(`${this.indent()}constructor(data) {\n`);
       this.indentLevel++;
       for (const field of stmt.fields) {
-        this.write(`${this.indent()}this.${field.name} = data.${field.name};\n`, field);
+        const value = field.optional
+          ? `$craft$optionalGet(data, ${JSON.stringify(field.name)})`
+          : `data.${field.name}`;
+        this.write(`${this.indent()}this.${field.name} = ${value};\n`, field);
       }
       this.indentLevel--;
       this.write(`${this.indent()}}\n`);
@@ -486,7 +508,14 @@ export class Emitter {
           if (idx > 0) this.write(', ');
           if (entry.kind === 'spread') {
             this.write('...', entry);
-            this.emitExpression(entry.expression);
+            const fields = this.spreadFields(expr, entry.expression);
+            if (fields) {
+              this.write('$craft$recordSpread(');
+              this.emitExpression(entry.expression);
+              this.write(`, ${JSON.stringify(fields)})`);
+            } else {
+              this.emitExpression(entry.expression);
+            }
           } else {
             this.write(entry.name === "__proto__" ? '["__proto__"]: ' : `${entry.name}: `, entry);
             this.emitExpression(entry.value);
@@ -546,7 +575,9 @@ export class Emitter {
         break;
 
       case 'Member':
-        if (expr.object.kind === 'Literal' && expr.object.valueType === 'number') {
+        if (this.isOptionalMember(expr)) {
+          this.emitOptionalMember(expr, false);
+        } else if (expr.object.kind === 'Literal' && expr.object.valueType === 'number') {
           this.write('(');
           this.emitExpression(expr.object);
           this.write(').');
@@ -693,7 +724,81 @@ export class Emitter {
 
   private emitLValue(expr: Expression): void {
     if (expr.kind === 'Index') this.emitIndex(expr, true);
+    else if (expr.kind === 'Member' && this.isOptionalMember(expr)) this.emitOptionalMember(expr, true);
     else this.emitExpression(expr);
+  }
+
+  private isOptionalMember(expr: Extract<Expression, { kind: 'Member' }>): boolean {
+    const type = this.nodeTypes.get(expr.object);
+    return !!type && isRecordType(type) && isOptionalField(type, expr.property);
+  }
+
+  private objectFields(stmt: DestructureDeclStmt): Array<[string, boolean]> | undefined {
+    if (stmt.patternKind !== 'object') return undefined;
+    const type = this.declarationTypes.get(stmt) ?? this.nodeTypes.get(stmt.initializer);
+    if (!type || !isRecordType(type)) return undefined;
+    return stmt.objectProps?.map(p => [p.property, isOptionalField(type, p.property)]);
+  }
+
+  private spreadFields(expr: Extract<Expression, { kind: 'StructLiteral' }>, source: Expression): Array<[string, boolean]> | undefined {
+    const target = this.nodeTypes.get(expr);
+    const origin = this.nodeTypes.get(source);
+    if (!target || !origin || !isRecordType(target) || !isRecordType(origin)) return undefined;
+    // Un interface puede ocultar otros campos del objeto real. No se pueden
+    // introducir por spread propiedades que el checker no ha comprobado.
+    return [...origin.fields.keys()].filter(k => target.fields.has(k))
+      .map(k => [k, isOptionalField(origin, k)]);
+  }
+
+  private needsOptionalRuntime(node: unknown): boolean {
+    if (!node || typeof node !== 'object') return false;
+    const obj = node as Record<string, unknown>;
+    if (obj.kind === 'StructDecl' && (node as StructDeclStmt).fields.some(f => f.optional)) return true;
+    if (obj.kind === 'Member' && this.isOptionalMember(node as Extract<Expression, { kind: 'Member' }>)) return true;
+    if (obj.kind === 'DestructureDecl' && this.objectFields(node as DestructureDeclStmt)?.some(([, optional]) => optional)) return true;
+    if (obj.kind === 'StructLiteral') {
+      const expr = node as Extract<Expression, { kind: 'StructLiteral' }>;
+      if (expr.entries.some(entry => entry.kind === 'spread' && this.spreadFields(expr, entry.expression))) return true;
+    }
+    return Object.values(obj).some(child => this.needsOptionalRuntime(child));
+  }
+
+  private emitOptionalMember(expr: Extract<Expression, { kind: 'Member' }>, lvalue: boolean): void {
+    this.write(lvalue ? '$craft$optionalSlot(' : '$craft$optionalGet(', expr);
+    this.emitExpression(expr.object);
+    this.write(`, ${JSON.stringify(expr.property)}`);
+    this.write(lvalue ? ').value' : ')');
+  }
+
+  private emitOptionalRuntime(): void {
+    // Solo los campos propios cuentan como presentes; undefined de JavaScript
+    // se convierte a null. No se invocan setters de prototipos al crear campos.
+    this.write(`function $craft$optionalGet(o, k) {
+  return globalThis.Object.hasOwn(o, k) ? o[k] ?? null : null;
+}
+function $craft$optionalSlot(o, k) {
+  return {
+    get value() { return $craft$optionalGet(o, k); },
+    set value(v) {
+      if (globalThis.Object.hasOwn(o, k)) o[k] = v;
+      else globalThis.Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true });
+    }
+  };
+}
+function $craft$objectFields(o, fields) {
+  return fields.map(([k, optional]) => optional ? $craft$optionalGet(o, k) : o[k]);
+}
+function $craft$recordSpread(o, fields) {
+  const result = globalThis.Object.create(null);
+  for (const [k, optional] of fields) {
+    // Una ausencia real no sobrescribe un valor anterior; undefined propio
+    // representa null. Los campos obligatorios pueden ser no enumerables.
+    if (!optional || globalThis.Object.hasOwn(o, k)) result[k] = optional ? $craft$optionalGet(o, k) : o[k];
+  }
+  return result;
+}
+
+`);
   }
 
   private emitArrayRuntime(): void {

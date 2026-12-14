@@ -357,11 +357,13 @@ export class Parser {
           TokenType.IDENTIFIER,
           'Se esperaba un campo o método (fn)'
         );
+        const optional = this.match(TokenType.QUESTION);
         this.consume(TokenType.COLON, "Se esperaba ':' después del nombre del campo");
         const typeAnnotation = this.parseType();
         this.consume(TokenType.SEMICOLON, "Se esperaba ';' después del tipo del campo");
         fields.push({
           name: fieldName.lexeme,
+          ...(optional ? { optional: true } : {}),
           typeAnnotation,
           line: fieldName.line,
           column: fieldName.column,
@@ -1506,11 +1508,13 @@ export class Parser {
         methods.push(this.declareFn());
       } else {
         const fieldName = this.consume(TokenType.IDENTIFIER, 'Se esperaba un campo o método (fn)');
+        const optional = this.match(TokenType.QUESTION);
         this.consume(TokenType.COLON, "Se esperaba ':' después del campo");
         const typeAnnotation = this.parseType();
         this.consume(TokenType.SEMICOLON, "Se esperaba ';' después del tipo del campo");
         fields.push({
           name: fieldName.lexeme,
+          ...(optional ? { optional: true } : {}),
           typeAnnotation,
           line: fieldName.line,
           column: fieldName.column,
@@ -1545,11 +1549,13 @@ export class Parser {
         methods.push(this.declareFn());
       } else {
         const fieldName = this.consume(TokenType.IDENTIFIER, 'Se esperaba un campo o firma de método (fn)');
+        const optional = this.match(TokenType.QUESTION);
         this.consume(TokenType.COLON, "Se esperaba ':' después del nombre del campo");
         const typeAnnotation = this.parseType();
         this.consume(TokenType.SEMICOLON, "Se esperaba ';' después del tipo del campo");
         fields.push({
           name: fieldName.lexeme,
+          ...(optional ? { optional: true } : {}),
           typeAnnotation,
           line: fieldName.line,
           column: fieldName.column,

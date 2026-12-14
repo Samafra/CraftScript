@@ -632,6 +632,7 @@ export class TypeChecker {
 
   private checkImport(stmt: Extract<Statement, { kind: 'Import' }>): void {
     const declared = this.declaredModules.get(stmt.source);
+    stmt.isExternal = declared !== undefined;
     let moduleExports: Map<string, ExportedSymbol>;
 
     if (declared) {

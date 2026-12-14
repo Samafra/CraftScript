@@ -110,6 +110,8 @@ export interface ImportStmt extends Position {
   kind: 'Import';
   specifiers: ImportSpecifier[];
   source: string;
+  // El checker distingue los módulos CraftScript de los declarados como JS.
+  isExternal?: boolean;
 }
 
 export interface ExportStmt extends Position {

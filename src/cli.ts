@@ -2,15 +2,18 @@
 
 import { spawnSync } from 'node:child_process';
 import {
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { CompiledModule, compileProject } from './compiler.js';
+import { constants as osConstants, tmpdir } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { CompiledModule, CompiledProject, compileProject } from './compiler.js';
 import { CraftError } from './utils/errors.js';
 import { formatCraftScript } from './formatter/formatter.js';
 import { Lexer } from './lexer/lexer.js';
@@ -29,7 +32,8 @@ Uso:
   craftc fmt <archivo.csc> [--check]            Formatea el código a las normas estándar
 
 Opciones:
-  -o, --out <ruta>   Ruta o carpeta de salida para 'build' (por defecto: dist/)
+  -o, --out <ruta>   Carpeta de salida para 'build' (por defecto: dist/)
+                    Una ruta .js solo se admite para un proyecto de un módulo
   --no-map           No generar archivos .js.map en 'build'
   --check            Comprueba formato sin escribir (solo 'fmt'; 0 correcto, 1 cambios/error)
   --ast              Muestra el AST del archivo de entrada en consola
@@ -40,6 +44,9 @@ Opciones:
 
 function toJsRelativePath(commonRoot: string, filePath: string): string {
   const rel = relative(commonRoot, filePath);
+  if (!rel || isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep)) {
+    throw new Error(`La ruta del módulo está fuera de la raíz de compilación: '${filePath}'`);
+  }
   return rel.endsWith('.csc') ? rel.slice(0, -4) + '.js' : `${rel}.js`;
 }
 
@@ -53,7 +60,10 @@ function writeCompiledModule(targetJsPath: string, mod: CompiledModule, includeM
 
   const jsFileName = basename(targetJsPath);
   const mapFileName = `${jsFileName}.map`;
-  const relSource = relative(dirname(targetJsPath), mod.filePath).split(sep).join('/');
+  const relativeSource = relative(dirname(targetJsPath), mod.filePath);
+  const relSource = isAbsolute(relativeSource)
+    ? pathToFileURL(mod.filePath).href
+    : relativeSource.split(sep).map(segment => encodeURIComponent(segment)).join('/');
 
   const mapPayload = {
     ...mod.sourceMap,
@@ -61,9 +71,132 @@ function writeCompiledModule(targetJsPath: string, mod: CompiledModule, includeM
     sources: [relSource],
   };
 
-  const jsWithComment = `${mod.jsCode}\n//# sourceMappingURL=${mapFileName}\n`;
+  const jsWithComment = `${mod.jsCode}\n//# sourceMappingURL=${encodeURIComponent(mapFileName)}\n`;
   writeFileSync(targetJsPath, jsWithComment, 'utf-8');
   writeFileSync(`${targetJsPath}.map`, JSON.stringify(mapPayload), 'utf-8');
+}
+
+interface OutputModule {
+  mod: CompiledModule;
+  target: string;
+}
+
+function planOutput(project: CompiledProject, outDir: string, singleFile?: string): OutputModule[] {
+  return [...project.modules.values()].map(mod => ({
+    mod,
+    target: singleFile ?? join(outDir, toJsRelativePath(project.commonRoot, mod.filePath)),
+  }));
+}
+
+function fileExists(path: string): boolean {
+  try {
+    const stat = lstatSync(path);
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      throw new Error(`La ruta de salida no es un archivo regular: '${path}'`);
+    }
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+// Comprobar todas las rutas antes de escribir para no destruir JavaScript
+// ajeno ni seguir enlaces simbólicos al sobrescribir archivos de salida.
+function validateBuildTargets(outputs: OutputModule[], includeMap: boolean): void {
+  for (const { target } of outputs) {
+    const existing = fileExists(target);
+    if (existing && !readFileSync(target, 'utf8').startsWith('// Generado automáticamente por CraftScript ')) {
+      throw new Error(`No se sobrescribirá un archivo no generado por CraftScript: '${target}'`);
+    }
+    const mapPath = target + '.map';
+    if (includeMap && fileExists(mapPath)) {
+      let map: { version?: number; file?: string; sources?: unknown[] };
+      try {
+        map = JSON.parse(readFileSync(mapPath, 'utf8'));
+      } catch {
+        throw new Error(`No se sobrescribirá un Source Map no reconocido: '${mapPath}'`);
+      }
+      if (!existing || map?.version !== 3 || map.file !== basename(target) ||
+          !Array.isArray(map.sources) || map.sources.length !== 1) {
+        throw new Error(`No se sobrescribirá un Source Map no reconocido: '${mapPath}'`);
+      }
+    }
+  }
+}
+
+function prepareRunResolver(tempDir: string, outputs: OutputModule[]): string[] {
+  // Cada módulo generado mantiene como origen la ubicación de su .csc.
+  // El loader solo redirige imports que el checker identificó como externos.
+  // Los imports CraftScript mantienen su resolución relativa en el temporal.
+  const entries = outputs.flatMap(({ mod, target }) => {
+    const imports = mod.ast.body.flatMap(stmt =>
+      stmt.kind === 'Import' && stmt.isExternal ? [stmt.source] : []);
+    return imports.length === 0 ? [] : [{
+      generated: pathToFileURL(target).href,
+      // En macOS /var puede ser un alias de /private/var; Node normalmente
+      // canonicaliza el parentURL antes de resolver los imports.
+      canonical: pathToFileURL(realpathSync(target)).href,
+      original: pathToFileURL(realpathSync(mod.filePath)).href,
+      imports,
+    }];
+  });
+  if (entries.length === 0) return [];
+
+  const runtimeDir = join(tempDir, 'runtime');
+  mkdirSync(runtimeDir);
+  const hook = join(runtimeDir, 'resolve.mjs');
+  const bootstrap = join(runtimeDir, 'register.mjs');
+
+  // Node conserva sus condiciones ESM (import, exports, imports, subpaths
+  // y resolución de paquetes); no se utiliza createRequire ni se ejecutan
+  // las dependencias para descubrir dónde están.
+  writeFileSync(hook, `let origins;
+export function initialize(entries) {
+  origins = new Map();
+  for (const entry of entries) {
+    origins.set(entry.generated, entry);
+    origins.set(entry.canonical, entry);
+  }
+}
+export function resolve(specifier, context, nextResolve) {
+  const parent = origins.get(context.parentURL);
+  if (parent && parent.imports.includes(specifier)) {
+    return nextResolve(specifier, { ...context, parentURL: parent.original });
+  }
+  return nextResolve(specifier, context);
+}
+`, 'utf8');
+  writeFileSync(bootstrap, `import { register } from 'node:module';
+register(new URL('./resolve.mjs', import.meta.url), { data: ${JSON.stringify(entries)} });
+`, 'utf8');
+  return ['--import', pathToFileURL(bootstrap).href];
+}
+
+function runProject(project: CompiledProject): number {
+  const tempDir = mkdtempSync(join(tmpdir(), 'craftscript-'));
+  try {
+    // Separar los artefactos generados de la infraestructura del loader.
+    // El directorio es único y se elimina aun si falla la compilación,
+    // el arranque de Node o el código ejecutado.
+    const modulesDir = join(tempDir, 'modules');
+    writeFileSync(join(tempDir, 'package.json'), '{"type":"module"}', 'utf8');
+    const outputs = planOutput(project, modulesDir);
+    for (const { mod, target } of outputs) writeCompiledModule(target, mod, true);
+    const entry = outputs.find(output => output.mod.filePath === project.entryPath)!;
+    const loaderArgs = prepareRunResolver(tempDir, outputs);
+    const result = spawnSync(process.execPath, [
+      '--enable-source-maps', ...loaderArgs, entry.target,
+    ], { stdio: 'inherit' });
+    if (result.error) throw result.error;
+    if (result.signal) {
+      console.error(`La ejecución terminó por señal ${result.signal}`);
+      return 128 + (osConstants.signals[result.signal] ?? 0);
+    }
+    return result.status ?? 1;
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
 }
 
 function main(): void {
@@ -97,9 +230,9 @@ function main(): void {
       checkFormat = true;
     } else if (arg === '--ast') {
       showAst = true;
-    } else if (arg === '--no-map') {
+    } else if (arg === '--no-map' && command === 'build') {
       includeMap = false;
-    } else if (arg === '-o' || arg === '--out') {
+    } else if ((arg === '-o' || arg === '--out') && command === 'build') {
       const next = args[i + 1];
       if (!next || next.startsWith('-')) {
         console.error(`Error: '${arg}' requiere una ruta de salida.`);
@@ -170,56 +303,26 @@ function main(): void {
     }
 
     if (command === 'build') {
-      if (project.modules.size === 1 && outOption && outOption.endsWith('.js')) {
-        const targetPath = resolve(outOption);
-        writeCompiledModule(targetPath, entryModule, includeMap);
-        console.log(`✓ Compilado con éxito: ${filePath} -> ${outOption}`);
-        return;
+      const explicitFile = outOption?.endsWith('.js') ? resolve(outOption) : undefined;
+      // Renombrar solo la entrada de un grafo sin reescribir sus enlaces
+      // relativos sería ambiguo. En proyectos multiarchivo se exige una carpeta.
+      if (explicitFile && project.modules.size !== 1) {
+        throw new Error("La salida .js solo se admite para un módulo. Usa -o <carpeta> para proyectos multiarchivo.");
       }
-
-      const outBaseDir = outOption
-        ? outOption.endsWith('.js')
-          ? dirname(resolve(outOption))
-          : resolve(outOption)
-        : resolve('dist');
-
-      for (const mod of project.modules.values()) {
-        const relJs = toJsRelativePath(project.commonRoot, mod.filePath);
-        const targetPath = join(outBaseDir, relJs);
-        writeCompiledModule(targetPath, mod, includeMap);
-      }
-
-      console.log(
-        `✓ Compilado con éxito: ${project.modules.size} módulo(s) generados en '${outOption ?? 'dist/'}'`
-      );
+      const outDir = explicitFile ? dirname(explicitFile) : resolve(outOption ?? 'dist');
+      const outputs = planOutput(project, outDir, explicitFile);
+      validateBuildTargets(outputs, includeMap);
+      for (const { mod, target } of outputs) writeCompiledModule(target, mod, includeMap);
+      console.log(explicitFile
+        ? `✓ Compilado con éxito: ${filePath} -> ${explicitFile}`
+        : `✓ Compilado con éxito: ${outputs.length} módulo(s) generados en '${outDir}'`);
       return;
     }
 
     if (command === 'run') {
-      const tempDir = mkdtempSync(join(tmpdir(), 'craftscript-'));
-      try {
-        writeFileSync(join(tempDir, 'package.json'), '{"type":"module"}', 'utf-8');
-
-        for (const mod of project.modules.values()) {
-          const relJs = toJsRelativePath(project.commonRoot, mod.filePath);
-          const targetPath = join(tempDir, relJs);
-          writeCompiledModule(targetPath, mod, true);
-        }
-
-        const entryRelJs = toJsRelativePath(project.commonRoot, project.entryPath);
-        const entryTempPath = join(tempDir, entryRelJs);
-
-        const result = spawnSync(
-          process.execPath,
-          ['--enable-source-maps', entryTempPath],
-          { stdio: 'inherit' }
-        );
-        if (result.status !== 0) {
-          process.exit(result.status ?? 1);
-        }
-      } finally {
-        rmSync(tempDir, { recursive: true, force: true });
-      }
+      // Asignar el código de salida solo después de que finally haya eliminado
+      // todos los artefactos temporales. process.exit interrumpiría esa limpieza.
+      process.exitCode = runProject(project);
     }
   } catch (error) {
     if (error instanceof CraftError) {

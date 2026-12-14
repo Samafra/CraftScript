@@ -2,6 +2,7 @@ import {
   BlockStmt,
   Expression,
   IfStmt,
+  ImportStmt,
   MatchExpr,
   MatchPattern,
   MatchStmt,
@@ -11,6 +12,8 @@ import {
   StructDeclStmt,
 } from '../parser/ast.js';
 import { RawSourceMap, SourceMapGenerator } from './sourcemap.js';
+import { CraftError } from '../utils/errors.js';
+import { pathToFileURL } from 'node:url';
 import type { CraftType } from '../checker/types.js';
 
 export interface EmitOptions {
@@ -52,6 +55,24 @@ export class Emitter {
     this.matchTemps = new WeakMap<MatchExpr, string>();
     this.mapGen = new SourceMapGenerator();
 
+    // Un import externo y uno CraftScript no pueden terminar con el mismo
+    // specifier ESM: de otro modo run no podría distinguir sus destinos.
+    const imports = new Map<string, boolean>();
+    const sourceURL = pathToFileURL(options.sourceFile);
+    for (const stmt of program.body) {
+      if (stmt.kind !== 'Import') continue;
+      const specifier = this.importSource(stmt);
+      const key = specifier.startsWith('./') || specifier.startsWith('../')
+        ? new URL(specifier, sourceURL).href : specifier;
+      const external = Boolean(stmt.isExternal);
+      if (imports.has(key) && imports.get(key) !== external) {
+        throw new CraftError('Codegen',
+          `El import '${stmt.source}' colisiona con otro módulo JavaScript generado. Usa un nombre de módulo distinto.`,
+          stmt.line, stmt.column);
+      }
+      imports.set(key, external);
+    }
+
     this.write('// Generado automáticamente por CraftScript v0.2\n\n');
     if (this.needsArrayRuntime(program)) this.emitArrayRuntime();
 
@@ -92,6 +113,20 @@ export class Emitter {
     return false;
   }
 
+  private importSource(stmt: ImportStmt): string {
+    if (stmt.isExternal || !(stmt.source.startsWith('./') || stmt.source.startsWith('../'))) {
+      return stmt.source;
+    }
+    // Coincide con la resolución del compilador: solo los módulos
+    // CraftScript se convierten de .csc (o sin extensión) a .js.
+    const jsSource = stmt.source.endsWith('.csc')
+      ? stmt.source.slice(0, -4) + '.js'
+      : stmt.source + '.js';
+    // Los nombres físicos pueden contener espacios, #, ? o %. Los
+    // specifiers ESM son URLs; codificar cada segmento.
+    return jsSource.split('/').map(segment => encodeURIComponent(segment)).join('/');
+  }
+
   private indent(): string {
     return '  '.repeat(this.indentLevel);
   }
@@ -125,15 +160,7 @@ export class Emitter {
       case 'Import': {
         const runtimeSpecs = stmt.specifiers.filter((s) => !s.isTypeOnly);
 
-        let jsSource = stmt.source;
-        const isRelative = jsSource.startsWith('./') || jsSource.startsWith('../');
-        if (isRelative) {
-          if (jsSource.endsWith('.csc')) {
-            jsSource = jsSource.slice(0, -4) + '.js';
-          } else if (!jsSource.endsWith('.js')) {
-            jsSource += '.js';
-          }
-        }
+        const jsSource = this.importSource(stmt);
 
         this.write(this.indent());
         // Un import de tipos borra los bindings pero conserva la evaluación

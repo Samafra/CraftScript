@@ -42,6 +42,7 @@ export enum TokenType {
   MINUS_ASSIGN = 'MINUS_ASSIGN', // -=
   STAR_ASSIGN = 'STAR_ASSIGN',   // *=
   SLASH_ASSIGN = 'SLASH_ASSIGN', // /=
+  NULLISH_ASSIGN = 'NULLISH_ASSIGN', // ??=
   PLUS_PLUS = 'PLUS_PLUS',       // ++
   MINUS_MINUS = 'MINUS_MINUS',   // --
 

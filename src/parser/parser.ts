@@ -954,7 +954,8 @@ export class Parser {
         TokenType.PLUS_ASSIGN,
         TokenType.MINUS_ASSIGN,
         TokenType.STAR_ASSIGN,
-        TokenType.SLASH_ASSIGN
+        TokenType.SLASH_ASSIGN,
+        TokenType.NULLISH_ASSIGN
       )
     ) {
       const opToken = this.previous();

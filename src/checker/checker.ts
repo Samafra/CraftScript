@@ -1627,9 +1627,19 @@ export class TypeChecker {
         break;
       }
 
-      case 'ExprStmt':
-        this.checkExpression(stmt.expression);
+      case 'ExprStmt': {
+        const result = this.checkExpression(stmt.expression);
+        let expression = stmt.expression;
+        while (expression.kind === 'Grouping') expression = expression.expression;
+        // El statement completo se ejecutó: para un binding directo, el
+        // valor resultante de ??= es el valor actual. No propagar hechos
+        // desde expresiones condicionales, índices o propiedades mutables.
+        if (expression.kind === 'Assign' && expression.operator === '??=' &&
+            expression.target.kind === 'Identifier') {
+          this.currentScope.narrow(expression.target.name, result);
+        }
         break;
+      }
 
       case 'MatchStmt':
         this.checkMatchStmt(stmt);
@@ -3038,6 +3048,9 @@ export class TypeChecker {
 
       case 'Assign': {
         let targetType: CraftType;
+        // La escritura se valida respecto al contrato declarado. La lectura
+        // de ??= se hace antes de comprobar los efectos de la alternativa.
+        let readType: CraftType | undefined;
 
         if (expr.target.kind === 'Identifier') {
           const symbol = this.currentScope.lookup(
@@ -3062,6 +3075,9 @@ export class TypeChecker {
             );
           }
           targetType = symbol.type;
+          if (expr.operator === '??=') {
+            readType = this.currentScope.lookupType(expr.target.name, expr.target.line, expr.target.column);
+          }
         } else if (expr.target.kind === 'Member') {
           const objType = this.checkExpression(expr.target.object);
           if (containsNull(objType)) {
@@ -3097,15 +3113,36 @@ export class TypeChecker {
           targetType = this.checkExpression(expr.target);
         }
 
-        const valueType = this.checkExpression(
+        readType ??= targetType;
+        if (expr.operator === '??=') {
+          this.nodeTypes.set(expr.target, readType);
+          // La lectura de un slot puede ejecutar un getter externo
+          // antes del RHS. No usar hechos mutables previos a esa lectura.
+          if (expr.target.kind !== 'Identifier') this.currentScope.invalidateMutableNarrowing();
+        }
+        let valueType = this.checkExpression(
           expr.value,
-          expr.operator === '=' ? targetType : undefined
+          expr.operator === '=' || expr.operator === '??=' ? targetType : undefined
         );
 
         this.validateAssignmentOp(expr.operator, targetType, valueType, expr.line, expr.column);
 
         if (expr.target.kind === 'Identifier') {
           this.currentScope.clearNarrowing(expr.target.name);
+        }
+
+        if (expr.operator === '??=') {
+          // La escritura condicional puede ejecutar un setter externo.
+          if (expr.target.kind !== 'Identifier') this.currentScope.invalidateMutableNarrowing();
+          // Un fallback vacío adopta el tipo de array de su contrato,
+          // incluso si el binding está refinado exactamente a null.
+          const elementType = this.getExpectedArrayElementType(targetType);
+          if (valueType.kind === 'emptyArray' && elementType) {
+            valueType = { kind: 'array', elementType };
+          }
+          const reachable = subtractLiterals(readType, [NULL_TYPE]);
+          if (!reachable) return valueType;
+          return mayBeNullish(readType) ? makeUnion([reachable, valueType]) : readType;
         }
         return targetType;
       }
@@ -3624,7 +3661,7 @@ export class TypeChecker {
     line: number,
     column: number
   ): void {
-    if (op === '=') {
+    if (op === '=' || op === '??=') {
       if (!isAssignable(targetType, valueType)) {
         throw new CraftError(
           'TypeChecker',

@@ -383,7 +383,7 @@ export interface ArrowFnExpr extends Position {
   body: BlockStmt | Expression;
 }
 
-export type AssignOp = '=' | '+=' | '-=' | '*=' | '/=';
+export type AssignOp = '=' | '+=' | '-=' | '*=' | '/=' | '??=';
 
 export interface AssignExpr extends Position {
   kind: 'Assign';

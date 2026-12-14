@@ -50,7 +50,7 @@ it('H.3.A: token exacto, precedencia, asociación y fronteras lógicas', () => {
   assert.ok(expr.right.kind === 'Binary' && expr.right.operator === '+');
   assert.ok(expr.right.right.kind === 'Binary' && expr.right.right.operator === '*');
   for (const bad of ['a ?? b || c;', 'a || b ?? c;', 'a ?? b && c;', 'a && b ?? c;',
-    'a ?? b ?? c || d;', 'a ?? b = c;', 'a ??= b;', 'a ? ? b;', 'a ??;', 'a ??? b;']) {
+    'a ?? b ?? c || d;', 'a ?? b = c;', 'a ?? = b;', 'a ? ? b;', 'a ??;', 'a ??? b;']) {
     assert.throws(() => parse(bad), (e: unknown) => e instanceof CraftError && e.phase === 'Parser', bad);
   }
   expectOutput('let x:boolean|null=null; print((x??false)||true); print(x??(true&&false)); print((false||true)??false); print(null??2+3*4);', 'true\nfalse\ntrue\n14');
@@ -180,5 +180,5 @@ it('H.3.A: una flecha devuelta recibe el contexto inferido por otro callback', (
 it('H.3.A: el resaltado trata ?? como un operador y conserva ? y ?.', () => {
   const grammar = JSON.parse(readFileSync(resolve('vscode-craftscript/syntaxes/craftscript.tmLanguage.json'), 'utf8'));
   const pattern = new RegExp(grammar.repository.operators.patterns[0].match, 'g');
-  assert.deepEqual('a?.b??c?'.match(pattern), ['?.', '??', '?']);
+  assert.deepEqual('a?.b??c??=d?'.match(pattern), ['?.', '??', '??=', '?']);
 });

@@ -626,6 +626,9 @@ export class Emitter {
         break;
 
       case 'Assign':
+        // La referencia JS se conserva durante el cortocircuito. En slots
+        // comprobados solo se ejecuta el setter si el getter devuelve null
+        // o undefined; el RHS mantiene su contexto (incluido await).
         this.emitLValue(expr.target);
         this.write(` ${expr.operator} `, expr);
         this.emitExpression(expr.value);

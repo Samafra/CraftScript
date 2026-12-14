@@ -390,9 +390,45 @@ estáticamente. El tipo `void` no es un valor alternativo válido.
 Las cadenas de `??` se asocian de izquierda a derecha, con menor
 precedencia que las operaciones aritméticas y de comparación. Al
 mezclar `??` con `&&` o `||` se exigen paréntesis, como en JS.
-No se introduce todavía la asignación `??=`.
 
 Ejemplo: `craftc run examples/coalescencia_nula.csc`.
+
+### Asignación por coalescencia nula (H.3.B)
+
+El operador `??=` comprueba una variable mutable, propiedad o índice
+y escribe el valor alternativo solo si el actual es nulo. Conserva
+`0`, `false` y `""`; el valor de la expresión es el anterior cuando
+no hay escritura o el nuevo cuando se asigna.
+
+```typescript
+let puntos: number|null = null;
+puntos ??= 10;
+print(puntos + 2); // 12
+
+struct Perfil { nombre?: string; }
+const perfil = Perfil{};
+perfil.nombre ??= "Anónimo";
+print(perfil.nombre); // Anónimo
+```
+
+El destino se evalúa una vez. Los campos opcionales ausentes se crean
+como propios; arrays y tuplas conservan sus comprobaciones de rango
+y de elemento presente (no se rellenan huecos ni elementos JS
+`undefined`). Una variable `const` o importada no admite `??=`,
+aunque su contenido mutable sí puede admitir una escritura.
+No se permite asignar directamente sobre una cadena `?.`.
+El valor alternativo debe ser compatible con el tipo declarado,
+incluso si no llega a ejecutarse. Las asignaciones encadenadas
+`a ??= b ??= c` se asocian a la derecha.
+
+El resultado de la expresión puede excluir null. Un statement directo
+sobre una variable permite usar ese tipo refinado en su ámbito hasta
+que otro efecto invalide el hecho. No se propaga automáticamente ese
+refinamiento desde inicializadores, argumentos, ramas condicionales,
+propiedades ni índices. Los accesos con posibles getters/setters
+invalidan conservadoramente refinamientos mutables.
+
+Ejemplo: `craftc run examples/asignacion_coalescencia.csc`.
 
 ### Composición de tipos avanzados
 

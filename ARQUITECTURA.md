@@ -815,3 +815,43 @@ extraído. No se implementa todavía ??=, nuevas reglas de narrowing de
 bindings ni restricciones genéricas no nulas. Las expresiones complejas
 con callbacks que dependan de tipos genéricos aún sin resolver pueden
 requerir anotaciones. La versión candidata continúa en 1.2.0.
+
+## 25. Fase H.3.B — asignación por coalescencia nula
+
+El lexer reconoce NULLISH_ASSIGN (??=) antes de NULLISH (??). El
+parser lo integra en AssignOp y aplica la asociatividad derecha de
+las asignaciones. Los destinos válidos son los mismos que para =
+y los operadores compuestos; se excluye OptionalChain como lvalue.
+
+El checker separa el contrato de escritura (tipo declarado del
+binding/campo/slot) del tipo de lectura, eventualmente refinado para
+un identificador. Comprueba el RHS con el contexto declarado y exige
+compatibilidad incluso en caminos que se omiten en runtime. El
+resultado elimina null explícito de la lectura y añade el tipo de la
+alternativa solo si la ausencia es posible. Los parámetros genéricos
+sin restricción se conservan; una alternativa vacía adopta el tipo
+de array conocido del contrato. No se altera la regla de escritura
+de tuplas heterogéneas a través de un índice dinámico.
+
+Un ExprStmt directo sobre un identificador puede instalar el hecho
+del resultado dentro de su ámbito de control. Los demás usos de la
+expresión no instalan nuevos hechos de bindings. Las asignaciones,
+llamadas y suspensiones eliminan refinamientos mutables como antes.
+En destinos de propiedad o índice se invalidan conservadoramente
+también antes del RHS y tras la escritura, porque getters/setters
+externos pueden ejecutar código arbitrario.
+
+El emitter usa ??= nativo sobre las referencias lvalue existentes:
+variable, miembro ordinario, optionalSlot y slot de array/tupla.
+La lectura, escritura y RHS mantienen su orden; la referencia
+captura receptor e índice una vez. Los campos opcionales ausentes
+se definen como propios sin invocar setters heredados. Los slots
+conservan las garantías de rango, elemento propio presente y valor
+distinto de undefined, y revalidan el destino tras el RHS. No se
+convierte una lectura inválida de array en una inicialización.
+
+El formateador y TextMate reconocen ??= como un solo operador. Las
+regresiones cubren tipos, efectos condicionales, const/imports,
+cadenas de asignación, arrays/tuplas, getters, setters, await,
+diagnósticos y hover del VSIX instalado de forma aislada.
+La candidata permanece en 1.2.0.

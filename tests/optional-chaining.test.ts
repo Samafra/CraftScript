@@ -35,7 +35,7 @@ it('H.2.A: token, límites sintácticos, genéricos, formato y asignaciones proh
   const formatted = formatCraftScript(source);
   assert.match(formatted, /id\?\.<number>\(3\)/);
   assert.equal(formatCraftScript(formatted), formatted);
-  for (const bad of ['a?.b=1;', 'a?.[0]++;', '++a?.b;', 'a?.b.c+=1;', 'a ? . b;', 'a?.;', 'a??b;', 'fn f(x?:number):void{}']) {
+  for (const bad of ['a?.b=1;', 'a?.[0]++;', '++a?.b;', 'a?.b.c+=1;', 'a ? . b;', 'a?.;', 'a??b;', 'fn f(x?:number,y:number):void{}']) {
     assert.throws(() => parse(bad), (err: unknown) => err instanceof CraftError && err.phase === 'Parser', bad);
   }
 });

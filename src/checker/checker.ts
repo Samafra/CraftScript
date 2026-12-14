@@ -1,5 +1,7 @@
 import {
   ArrowFnExpr,
+  Param,
+  ArrowParam,
   AssignOp,
   BlockStmt,
   CallExpr,
@@ -37,6 +39,9 @@ import {
   CraftType,
   EMPTY_ARRAY_TYPE,
   FunctionType,
+  requiredArgumentCount,
+  acceptsArgumentCount,
+  parameterType,
   instantiateStruct,
   isAssignable,
   makeUnion,
@@ -230,6 +235,8 @@ class Scope {
 export class TypeChecker {
   public readonly nodeTypes = new Map<Expression, CraftType>();
   public readonly fieldTypes = new Map<StructField, CraftType>();
+  public readonly parameterTypes = new Map<Param | ArrowParam, CraftType>();
+  public readonly functionTypes = new Map<FnDeclStmt | DeclareFnStmt, FunctionType>();
   public readonly declarationTypes = new Map<VarDeclStmt | DestructureDeclStmt | ForInStmt, CraftType>();
   public readonly aliasOccurrences: AliasOccurrence[] = [];
   private aliasDeclarations = new Map<TypeAliasInfo, { stmt: TypeAliasStmt; scope: Scope; symbol: SymbolInfo }>();
@@ -261,6 +268,8 @@ export class TypeChecker {
     this.exhaustiveMatches = new WeakSet();
     this.nodeTypes.clear();
     this.fieldTypes.clear();
+    this.parameterTypes.clear();
+    this.functionTypes.clear();
     this.declarationTypes.clear();
     this.exports = new Map<string, ExportedSymbol>();
     this.declaredModules = new Map<string, Map<string, ExportedSymbol>>();
@@ -392,7 +401,7 @@ export class TypeChecker {
           return pt;
         });
         const returnType = this.resolveType(node.returnType);
-        return { kind: 'function', params, returnType };
+        return { kind: 'function', params, requiredParams: node.requiredParams, returnType };
       }
       case 'StructType': {
         if (node.name === 'Promise') {
@@ -803,6 +812,7 @@ export class TypeChecker {
             );
           }
           paramTypes.push(pt);
+          this.parameterTypes.set(param, param.optional ? makeUnion([pt, NULL_TYPE]) : pt);
         }
 
         const isAsync = method.kind === 'FnDecl' && Boolean(method.isAsync);
@@ -823,12 +833,15 @@ export class TypeChecker {
           returnType = method.returnType ? this.resolveType(method.returnType) : VOID_TYPE;
         }
 
-        structType.methods.set(method.name, {
+        const signature: FunctionType = {
           kind: 'function',
           isAsync,
           params: paramTypes,
+          requiredParams: method.params.filter(p => !p.optional).length,
           returnType,
-        });
+        };
+        structType.methods.set(method.name, signature);
+        this.functionTypes.set(method, signature);
       }
       structType.membersResolved = true;
     } finally {
@@ -878,7 +891,7 @@ export class TypeChecker {
 
       method.params.forEach((p, idx) => {
         this.currentScope.define(p.name, {
-          type: sig.params[idx],
+          type: parameterType(sig, idx),
           isConst: false,
           isType: false,
           line: p.line,
@@ -1030,6 +1043,7 @@ export class TypeChecker {
           );
         }
         paramTypes.push(paramType);
+        this.parameterTypes.set(param, param.optional ? makeUnion([paramType, NULL_TYPE]) : paramType);
       }
 
       if (isAsync) {
@@ -1051,13 +1065,16 @@ export class TypeChecker {
       this.currentScope = prevScope;
     }
 
-    return {
+    const signature: FunctionType = {
       kind: 'function',
       isAsync,
       typeParams,
       params: paramTypes,
+      requiredParams: stmt.params.filter(p => !p.optional).length,
       returnType,
     };
+    this.functionTypes.set(stmt, signature);
+    return signature;
   }
 
   private registerFunctionSignature(stmt: FnDeclStmt | DeclareFnStmt): void {
@@ -1369,7 +1386,7 @@ export class TypeChecker {
 
         stmt.params.forEach((param, idx) => {
           const paramType =
-            fnSymbol.type.kind === 'function' ? fnSymbol.type.params[idx] : VOID_TYPE;
+            fnSymbol.type.kind === 'function' ? parameterType(fnSymbol.type, idx) : VOID_TYPE;
           this.currentScope.define(param.name, {
             type: paramType,
             isConst: false,
@@ -2282,6 +2299,7 @@ export class TypeChecker {
       }
 
       resolvedParams.push(paramType);
+      this.parameterTypes.set(param, param.optional ? makeUnion([paramType, NULL_TYPE]) : paramType);
     });
 
     const isAsync = Boolean(expr.isAsync);
@@ -2310,7 +2328,7 @@ export class TypeChecker {
 
     expr.params.forEach((param, idx) => {
       this.currentScope.define(param.name, {
-        type: resolvedParams[idx],
+        type: this.parameterTypes.get(param)!,
         isConst: false,
         isType: false,
         line: param.line,
@@ -2415,6 +2433,7 @@ export class TypeChecker {
       kind: 'function',
       isAsync,
       params: resolvedParams,
+      requiredParams: expr.params.filter(p => !p.optional).length,
       returnType: isAsync ? { kind: 'promise', valueType: finalReturnType } : finalReturnType,
     };
   }
@@ -3140,6 +3159,15 @@ export class TypeChecker {
     return type;
   }
 
+  private assertFunctionArity(type: FunctionType, count: number, line: number, column: number): void {
+    if (acceptsArgumentCount(type, count)) return;
+    const min = requiredArgumentCount(type);
+    const max = type.params.length;
+    const expected = min === max ? String(max) : `entre ${min} y ${max}`;
+    throw new CraftError('TypeChecker',
+      `Se esperaban ${expected} argumento(s), pero se recibieron ${count}`, line, column);
+  }
+
   private checkFunctionCall(expr: CallExpr, calleeType: CraftType): CraftType {
     if (calleeType.kind !== 'function') {
       throw new CraftError(
@@ -3150,14 +3178,7 @@ export class TypeChecker {
       );
     }
 
-    if (expr.args.length !== calleeType.params.length) {
-      throw new CraftError(
-        'TypeChecker',
-        `Se esperaban ${calleeType.params.length} argumento(s), pero se recibieron ${expr.args.length}`,
-        expr.line,
-        expr.column
-      );
-    }
+    this.assertFunctionArity(calleeType, expr.args.length, expr.line, expr.column);
 
     if (calleeType.typeParams && calleeType.typeParams.length > 0) {
       const subst = new Map<TypeVarType, CraftType>();
@@ -3185,7 +3206,7 @@ export class TypeChecker {
         });
 
         expr.args.forEach((arg, idx) => {
-          const expectedParam = this.validateResolvedType(substituteType(calleeType.params[idx], subst));
+          const expectedParam = this.validateResolvedType(substituteType(parameterType(calleeType, idx), subst));
           const argType = this.checkExpression(arg, expectedParam);
           if (!isAssignable(expectedParam, argType)) {
             throw new CraftError(
@@ -3205,7 +3226,7 @@ export class TypeChecker {
             arg.kind === 'ArrowFn' && arg.params.some((p) => !p.typeAnnotation);
           if (isUnannotatedArrow) return;
 
-          const paramPattern = calleeType.params[idx];
+          const paramPattern = parameterType(calleeType, idx);
           const actual = this.checkExpression(
             arg,
             this.inferenceContext(paramPattern)
@@ -3217,10 +3238,10 @@ export class TypeChecker {
         // Pasada 2: inferir desde callbacks con lo ya deducido
         expr.args.forEach((arg, idx) => {
           if (argTypes[idx] !== undefined) return;
-          const partialParam = this.validateResolvedType(substituteType(calleeType.params[idx], subst));
+          const partialParam = this.validateResolvedType(substituteType(parameterType(calleeType, idx), subst));
           const actual = this.checkExpression(arg, partialParam);
           argTypes[idx] = actual;
-          unifyTypes(calleeType.params[idx], actual, subst);
+          unifyTypes(parameterType(calleeType, idx), actual, subst);
         });
 
         for (const tp of calleeType.typeParams) {
@@ -3240,7 +3261,7 @@ export class TypeChecker {
         }
 
         expr.args.forEach((arg, idx) => {
-          const expectedParam = this.validateResolvedType(substituteType(calleeType.params[idx], subst));
+          const expectedParam = this.validateResolvedType(substituteType(parameterType(calleeType, idx), subst));
           const actual = argTypes[idx]!;
           if (!isAssignable(expectedParam, actual)) {
             throw new CraftError(
@@ -3268,7 +3289,7 @@ export class TypeChecker {
     }
 
     expr.args.forEach((arg, idx) => {
-      const expectedParam = calleeType.params[idx];
+      const expectedParam = parameterType(calleeType, idx);
       const argType = this.checkExpression(arg, expectedParam);
       if (!isAssignable(expectedParam, argType)) {
         throw new CraftError(
@@ -3460,16 +3481,9 @@ export class TypeChecker {
       }
       const fnType = objType.methods.get(method) ?? objType.fields.get(method);
       if (fnType && fnType.kind === 'function') {
-        if (args.length !== fnType.params.length) {
-          throw new CraftError(
-            'TypeChecker',
-            `Se esperaban ${fnType.params.length} argumento(s), pero se recibieron ${args.length}`,
-            callLine,
-            callColumn
-          );
-        }
+        this.assertFunctionArity(fnType, args.length, callLine, callColumn);
         args.forEach((arg, idx) => {
-          const expectedParam = fnType.params[idx];
+          const expectedParam = parameterType(fnType, idx);
           const argType = this.checkExpression(arg, expectedParam);
           if (!isAssignable(expectedParam, argType)) {
             throw new CraftError(
@@ -3547,18 +3561,18 @@ export class TypeChecker {
             cbArg.column
           );
         }
-        if (cbType.params.length !== 1) {
+        if (!acceptsArgumentCount(cbType, 1)) {
           throw new CraftError(
             'TypeChecker',
-            `El callback de '${method}' debe recibir exactamente 1 parámetro`,
+            `El callback de '${method}' debe admitir una llamada con 1 argumento`,
             cbArg.line,
             cbArg.column
           );
         }
-        if (!isAssignable(cbType.params[0], elemType)) {
+        if (!isAssignable(parameterType(cbType, 0), elemType)) {
           throw new CraftError(
             'TypeChecker',
-            `El parámetro del callback de '${method}' debe aceptar '${typeToString(elemType)}', se encontró '${typeToString(cbType.params[0])}'`,
+            `El parámetro del callback de '${method}' debe aceptar '${typeToString(elemType)}', se encontró '${typeToString(parameterType(cbType, 0))}'`,
             cbArg.line,
             cbArg.column
           );

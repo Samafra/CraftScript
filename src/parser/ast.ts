@@ -17,6 +17,8 @@ export type TypeNode =
 export interface FunctionTypeNode extends Position {
   kind: 'FunctionType';
   params: TypeNode[];
+  // El sufijo opcional no forma parte del tipo del argumento.
+  requiredParams?: number;
   returnType: TypeNode;
 }
 
@@ -233,6 +235,7 @@ export interface DestructureDeclStmt extends Position {
 
 export interface Param extends Position {
   name: string;
+  optional?: boolean;
   typeAnnotation: TypeNode;
 }
 
@@ -360,6 +363,7 @@ export interface MatchExpr extends Position {
 
 export interface ArrowParam extends Position {
   name: string;
+  optional?: boolean;
   typeAnnotation?: TypeNode;
 }
 

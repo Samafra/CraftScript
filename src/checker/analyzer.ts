@@ -5,6 +5,10 @@ import { AliasOccurrence, JS_RESERVED_BINDINGS } from './checker.js';
 import { dirname, resolve } from 'node:path';
 import {
   Expression,
+  Param,
+  ArrowParam,
+  FnDeclStmt,
+  DeclareFnStmt,
   DestructureDeclStmt,
   DeclareStructStmt,
   ForInStmt,
@@ -21,6 +25,8 @@ import {
   isOptionalField,
   removeNull,
   CraftType,
+  FunctionType,
+  NULL_TYPE,
   makeUnion,
   tupleAlternatives,
   tupleBindingType,
@@ -84,6 +90,8 @@ interface AnalyzedModule {
   ast: Program;
   nodeTypes?: Map<Expression, CraftType>;
   fieldTypes?: Map<StructField, CraftType>;
+  parameterTypes?: Map<Param | ArrowParam, CraftType>;
+  functionTypes?: Map<FnDeclStmt | DeclareFnStmt, FunctionType>;
   declarationTypes?: Map<VarDeclStmt | DestructureDeclStmt | ForInStmt, CraftType>;
   aliasOccurrences?: AliasOccurrence[];
 }
@@ -338,6 +346,22 @@ export class SemanticAnalyzer {
       return undefined;
     };
 
+    const signatureOf = (fn: FnDeclStmt | DeclareFnStmt): CraftType =>
+      mod.functionTypes?.get(fn) ?? { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } };
+
+    const addParameter = (p: Param | ArrowParam, binding = true): void => {
+      const type = mod.parameterTypes?.get(p) ?? (p.optional ? makeUnion([STRING_TYPE, NULL_TYPE]) : STRING_TYPE);
+      const entry: ScopeEntry = {
+        filePath, line: p.line, column: p.column, kind: 'parameter', type, renameSafe: binding,
+      };
+      if (binding) currentScope().set(p.name, entry);
+      symbols.push({
+        name: p.name, kind: 'parameter', type, renameSafe: binding,
+        line: p.line, column: p.column, length: p.name.length,
+        defFilePath: filePath, defLine: p.line, defColumn: p.column,
+      });
+    };
+
     // Pre-registrar elementos globales del archivo actual
     for (const stmt of mod.ast.body) {
       if (stmt.kind === 'FnDecl') {
@@ -347,7 +371,7 @@ export class SemanticAnalyzer {
           column: stmt.column + 3,
           kind: 'function',
           renameSafe: true,
-          type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
+          type: signatureOf(stmt),
         });
       } else if (stmt.kind === 'StructDecl') {
         currentScope().set(stmt.name, {
@@ -366,7 +390,7 @@ export class SemanticAnalyzer {
           column: d.column + (d.kind === 'StructDecl' ? 7 : 3),
           kind: d.kind === 'StructDecl' ? 'struct' : 'function',
           renameSafe: d.kind === 'FnDecl',
-          type: { kind: 'primitive', name: 'string' },
+          type: d.kind === 'FnDecl' ? signatureOf(d) : STRING_TYPE,
         });
       } else if (stmt.kind === 'DeclareVar') {
         currentScope().set(stmt.name, {
@@ -382,7 +406,7 @@ export class SemanticAnalyzer {
           line: stmt.line,
           column: stmt.column + 3,
           kind: 'function',
-          type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
+          type: signatureOf(stmt),
         });
       } else if (stmt.kind === 'DeclareStruct') {
         currentScope().set(stmt.name, {
@@ -519,28 +543,7 @@ export class SemanticAnalyzer {
           break;
         case 'ArrowFn':
           pushScope();
-          expr.params.forEach((p) => {
-            currentScope().set(p.name, {
-              filePath,
-              line: p.line,
-              column: p.column,
-              kind: 'parameter',
-              renameSafe: true,
-              type: { kind: 'primitive', name: 'string' },
-            });
-            symbols.push({
-              name: p.name,
-              kind: 'parameter',
-              renameSafe: true,
-              type: { kind: 'primitive', name: 'string' },
-              line: p.line,
-              column: p.column,
-              length: p.name.length,
-              defFilePath: filePath,
-              defLine: p.line,
-              defColumn: p.column,
-            });
-          });
+          expr.params.forEach(p => addParameter(p));
           if (expr.body.kind === 'Block') {
             checkStatements(expr.body.statements);
           } else {
@@ -568,7 +571,7 @@ export class SemanticAnalyzer {
         const fn = item.kind === 'Export' ? item.declaration : item;
         if (fn.kind === 'FnDecl') currentScope().set(fn.name, {
           filePath, line: fn.line, column: fn.column + 3, kind: 'function',
-          renameSafe: true, type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
+          renameSafe: true, type: signatureOf(fn),
         });
       }
       for (const stmt of stmts) {
@@ -666,13 +669,13 @@ export class SemanticAnalyzer {
               column: fnCol,
               kind: 'function',
               renameSafe: true,
-              type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
+              type: signatureOf(stmt),
             });
             symbols.push({
               name: stmt.name,
               kind: 'function',
               renameSafe: true,
-              type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
+              type: signatureOf(stmt),
               line: stmt.line,
               column: fnCol,
               length: stmt.name.length,
@@ -681,30 +684,19 @@ export class SemanticAnalyzer {
               defColumn: fnCol,
             });
             pushScope();
-            stmt.params.forEach((p) => {
-              currentScope().set(p.name, {
-                filePath,
-                line: p.line,
-                column: p.column,
-                kind: 'parameter',
-                renameSafe: true,
-                type: { kind: 'primitive', name: 'string' },
-              });
-              symbols.push({
-                name: p.name,
-                kind: 'parameter',
-                renameSafe: true,
-                type: { kind: 'primitive', name: 'string' },
-                line: p.line,
-                column: p.column,
-                length: p.name.length,
-                defFilePath: filePath,
-                defLine: p.line,
-                defColumn: p.column,
-              });
-            });
+            stmt.params.forEach(p => addParameter(p));
             checkStatements(stmt.body.statements);
             popScope();
+            break;
+          }
+          case 'DeclareFn': {
+            const position = stmt.namePosition ?? { line: stmt.line, column: stmt.column + 3 };
+            symbols.push({
+              name: stmt.name, kind: 'function', type: signatureOf(stmt),
+              line: position.line, column: position.column, length: stmt.name.length,
+              defFilePath: filePath, defLine: position.line, defColumn: position.column,
+            });
+            stmt.params.forEach(p => addParameter(p, false));
             break;
           }
           case 'StructDecl':
@@ -737,7 +729,7 @@ export class SemanticAnalyzer {
               symbols.push({
                 name: m.name,
                 kind: 'method',
-                type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
+                type: signatureOf(m),
                 line: mPos.line,
                 column: mPos.column,
                 length: m.name.length,
@@ -746,28 +738,7 @@ export class SemanticAnalyzer {
                 defColumn: mPos.column,
               });
               pushScope();
-              m.params.forEach((p) => {
-                currentScope().set(p.name, {
-                  filePath,
-                  line: p.line,
-                  column: p.column,
-                  kind: 'parameter',
-                  renameSafe: true,
-                  type: { kind: 'primitive', name: 'string' },
-                });
-                symbols.push({
-                  name: p.name,
-                  kind: 'parameter',
-                  renameSafe: true,
-                  type: { kind: 'primitive', name: 'string' },
-                  line: p.line,
-                  column: p.column,
-                  length: p.name.length,
-                  defFilePath: filePath,
-                  defLine: p.line,
-                  defColumn: p.column,
-                });
-              });
+              m.params.forEach(p => addParameter(p));
               checkStatements(m.body.statements);
               popScope();
             }
@@ -805,7 +776,7 @@ export class SemanticAnalyzer {
               symbols.push({
                 name: m.name,
                 kind: 'method',
-                type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
+                type: signatureOf(m),
                 line: m.namePosition?.line ?? m.line,
                 column: m.namePosition?.column ?? m.column + 3,
                 length: m.name.length,
@@ -813,6 +784,7 @@ export class SemanticAnalyzer {
                 defLine: m.namePosition?.line ?? m.line,
                 defColumn: m.namePosition?.column ?? m.column + 3,
               });
+              m.params.forEach(p => addParameter(p, false));
             }
             break;
           case 'If':
@@ -1044,6 +1016,10 @@ export class SemanticAnalyzer {
     if (!mod) return null;
 
     for (const stmt of mod.ast.body) {
+      const decl = stmt.kind === 'Export' ? stmt.declaration : stmt;
+      if ((decl.kind === 'FnDecl' || decl.kind === 'DeclareFn') && decl.name === name) {
+        return mod.functionTypes?.get(decl) ?? null;
+      }
       if (stmt.kind === 'VarDecl' && stmt.name === name) {
         return mod.declarationTypes?.get(stmt) ?? mod.nodeTypes?.get(stmt.initializer) ?? null;
       }
@@ -1155,7 +1131,7 @@ export class SemanticAnalyzer {
         symbols.push({
           name: stmt.name,
           kind: 'function',
-          type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
+          type: mod.functionTypes?.get(stmt) ?? { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
           line: stmt.line,
           column: stmt.column,
           length: stmt.name.length,

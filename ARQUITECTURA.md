@@ -114,7 +114,7 @@ FnDecl         := "async"? "fn" IDENTIFIER ("<" TypeParams ">")? "(" ParamList? 
 TypeParams     := IDENTIFIER ("," IDENTIFIER)* ;
 TypeArgs       := Type ("," Type)* ;
 ParamList      := Param ("," Param)* ;
-Param          := IDENTIFIER ":" Type ;
+Param          := IDENTIFIER "?"? ":" Type ;
 InterfaceDecl  := "interface" IDENTIFIER ("<" TypeParams ">")? "{" (StructField | DeclareFn)* "}" ;
 
 IfStmt         := "if" "(" Expression ")" Block ("else" (Block | IfStmt))? ;
@@ -142,7 +142,8 @@ Type           := IntersectionType ("|" IntersectionType)* ;
 IntersectionType := SingleType ("&" SingleType)* ;
 SingleType     := ("number" | "string" | "boolean" | "void" | "null" | "-"? NUMBER | STRING | "true" | "false" | IDENTIFIER ("<" TypeArgs ">")? | TupleType | FunctionType | "(" Type ")") ("[" "]")* ;
 TupleType      := "[" (Type ("," Type)* ","?)? "]" ;
-FunctionType   := "(" (Type ("," Type)*)? ")" "=>" Type ;
+FunctionType   := "(" (FunctionParam ("," FunctionParam)*)? ")" "=>" Type ;
+FunctionParam  := Type "?"? | IDENTIFIER "?"? ":" Type ;
 
 Expression     := Assignment ;
 Assignment     := (IDENTIFIER | Call "[" Expression "]" | Call "." IDENTIFIER) ("=" | "+=" | "-=" | "*=" | "/=") Assignment | LogicOr ;
@@ -155,7 +156,8 @@ Factor         := Unary (("*" | "/") Unary)* ;
 Unary          := ("!" | "-" | "++" | "--" | "await") Unary | Call ;
 Call           := Primary ("<" TypeArgs ">")? ("(" ArgList? ")" | "[" Expression "]" | "." IDENTIFIER)* ("++" | "--")? ;
 Primary        := NUMBER | STRING | TEMPLATE | "true" | "false" | "null" | "this" | IDENTIFIER | StructLiteral | ArrowFn | MatchExpr | ArrayLiteral | "(" Expression ")" ;
-ArrowFn        := "(" (IDENTIFIER (":" Type)? ("," IDENTIFIER (":" Type)?)*)? ")" (":" Type)? "=>" (Block | Expression) ;
+ArrowFn        := "(" (ArrowParam ("," ArrowParam)*)? ")" (":" Type)? "=>" (Block | Expression) ;
+ArrowParam     := IDENTIFIER "?"? (":" Type)? ;
 StructLiteral   := IDENTIFIER ("<" TypeArgs ">")? "{" (("..." Expression | IDENTIFIER ":" Expression) ("," ("..." Expression | IDENTIFIER ":" Expression))* ","?)? "}" ;
 ArrayLiteral    := "[" (("..."? Expression) ("," ("..."? Expression))*)? ","? "]" ;
 DestructureDecl := ("let" | "const") ("{" DestructProp ("," DestructProp)* ","? "}" | "[" DestructElem ("," DestructElem)* ","? "]") (":" Type)? "=" Expression ";" ;
@@ -582,3 +584,35 @@ de campos propios. El cortocircuito produce null, no undefined. El LSP
 atraviesa la envoltura y permite completar un receptor nullable al escribir
 `?.`; el resaltado trata ambos caracteres como un operador.
 No se añaden parámetros opcionales ni coalescencia nula en H.2.A.
+
+
+## 19. Fase H.2.B — parámetros opcionales
+
+El parser comprueba que las posiciones opcionales forman un sufijo de la
+lista, tanto en declaraciones como en tipos función y flechas. El AST
+mantiene el flag opcional de cada parámetro (en los tipos función, el
+número requerido). FunctionType conserva los tipos declarados y la
+aridad mínima: parameterType calcula la unión con null en cada posición
+opcional. Así se distingue una posición obligatoria de tipo T | null de
+una que admite omisión. La igualdad y sustitución genérica conservan ese
+dato. La asignación de firmas opcionales y de métodos exige cobertura de
+todo el intervalo de aridades del destino, contravarianza de parámetros
+efectivos y covarianza de retorno; las firmas de función sin opcionales
+mantienen la igualdad anterior. Los campos mutables siguen exigiendo
+compatibilidad en ambos sentidos y no hay sobrecargas en intersecciones.
+
+Todas las llamadas a firmas comprobadas, también OptionalChain, usan el
+intervalo de aridad; los callbacks de arrays deben admitir una llamada de
+un argumento. La inferencia genérica examina únicamente argumentos
+presentes y no deduce T de un null que corresponde al marcador de ausencia.
+El emisor usa inicializadores JS de parámetro `= null` solo en funciones
+propias, no rellena argumentos omitidos ni modifica las llamadas a JS
+externo. Esto conserva la distinción de arguments.length y los defaults
+externos, así como las garantías de cortocircuito de H.2.A.
+
+El checker proporciona mapas semánticos de parámetros efectivos y firmas
+declaradas al analizador de VS Code, incluyendo flechas, métodos y
+declaraciones externas. Se validan formato, hover, completado, controles
+de aridad, módulos, genéricos, interoperabilidad y ejecución empaquetada.
+No se añaden inicializadores personalizados ni métodos o posiciones de
+tupla opcionales. La candidata conserva la versión 1.2.0.

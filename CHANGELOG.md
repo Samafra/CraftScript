@@ -13,6 +13,7 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 - Tuplas de longitud fija y tipos por posición, con acceso, desestructuración e iteración.
 - Propiedades opcionales en structs, interfaces y declaraciones externas.
 - Encadenamiento opcional de miembros, llamadas e índices con cortocircuito y resultado null (H.2.A).
+- Parámetros opcionales anulables en funciones, métodos, flechas, firmas y declaraciones externas (H.2.B).
 - Ejemplo integrado de las cinco ampliaciones.
 - Preparación local de la pareja de paquetes CLI y VSIX, instalación aislada,
   verificación de contenido y sumas SHA-256.
@@ -28,7 +29,7 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 ### Límites
 
 - El CLI requiere Node 22 o superior; los módulos externos deben respetar sus declaraciones.
-- No se añaden parámetros opcionales, sobrecargas,
+- No se añaden valores por defecto personalizados, métodos opcionales, sobrecargas,
   posiciones opcionales en tuplas ni publicación automática.
 - Las comparaciones recursivas no demostrables se rechazan conservadoramente.
 - La preparación genera sumas de cada pareja concreta de artefactos; no son

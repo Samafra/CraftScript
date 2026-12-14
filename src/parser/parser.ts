@@ -514,27 +514,39 @@ export class Parser {
     };
   }
 
+  // Los argumentos posicionales omitidos forman necesariamente un sufijo.
+  private checkParameterOrder(optional: boolean, seenOptional: boolean, at: Token): void {
+    if (!optional && seenOptional) {
+      throw new CraftError('Parser', 'Un parámetro obligatorio no puede seguir a uno opcional', at.line, at.column);
+    }
+  }
+
+  private parseNamedParams(): Param[] {
+    const params: Param[] = [];
+    let seenOptional = false;
+    if (!this.check(TokenType.RPAREN)) {
+      do {
+        const name = this.consume(TokenType.IDENTIFIER, 'Se esperaba nombre de parámetro');
+        const optional = this.match(TokenType.QUESTION);
+        this.checkParameterOrder(optional, seenOptional, name);
+        seenOptional ||= optional;
+        this.consume(TokenType.COLON, "Se esperaba ':' después del parámetro");
+        const typeAnnotation = this.parseType();
+        params.push({ name: name.lexeme, ...(optional ? { optional: true } : {}),
+          typeAnnotation, line: name.line, column: name.column });
+      } while (this.match(TokenType.COMMA));
+    }
+    this.consume(TokenType.RPAREN, "Se esperaba ')' después de los parámetros");
+    return params;
+  }
+
   private fnDeclaration(isAsync = false): FnDeclStmt {
     const fnToken = this.previous();
     const nameToken = this.consume(TokenType.IDENTIFIER, 'Se esperaba el nombre de la función');
     const typeParams = this.parseTypeParams();
 
     this.consume(TokenType.LPAREN, "Se esperaba '(' después del nombre de la función");
-    const params: Param[] = [];
-    if (!this.check(TokenType.RPAREN)) {
-      do {
-        const paramName = this.consume(TokenType.IDENTIFIER, 'Se esperaba nombre de parámetro');
-        this.consume(TokenType.COLON, "Se esperaba ':' después del nombre del parámetro");
-        const paramType = this.parseType();
-        params.push({
-          name: paramName.lexeme,
-          typeAnnotation: paramType,
-          line: paramName.line,
-          column: paramName.column,
-        });
-      } while (this.match(TokenType.COMMA));
-    }
-    this.consume(TokenType.RPAREN, "Se esperaba ')' después de los parámetros");
+    const params = this.parseNamedParams();
 
     let returnType: TypeNode | undefined;
     if (this.match(TokenType.COLON)) {
@@ -839,48 +851,50 @@ export class Parser {
     } else if (this.match(TokenType.LPAREN)) {
       const lparen = this.previous();
 
-      if (this.match(TokenType.RPAREN)) {
-        this.consume(TokenType.ARROW, "Se esperaba '=>' después de '()'");
-        const returnType = this.parseType();
-        baseType = {
-          kind: 'FunctionType',
-          params: [],
-          returnType,
-          line: lparen.line,
-          column: lparen.column,
-        };
-      } else {
-        const first = this.parseType();
-        if (this.match(TokenType.COMMA)) {
-          const params: TypeNode[] = [first];
-          do {
-            params.push(this.parseType());
-          } while (this.match(TokenType.COMMA));
-          this.consume(TokenType.RPAREN, "Se esperaba ')' después de los parámetros de función");
-          this.consume(TokenType.ARROW, "Se esperaba '=>' en el tipo función");
-          const returnType = this.parseType();
-          baseType = {
-            kind: 'FunctionType',
-            params,
-            returnType,
-            line: lparen.line,
-            column: lparen.column,
-          };
-        } else {
-          this.consume(TokenType.RPAREN, "Se esperaba ')' después del tipo");
-          if (this.match(TokenType.ARROW)) {
-            const returnType = this.parseType();
-            baseType = {
-              kind: 'FunctionType',
-              params: [first],
-              returnType,
-              line: lparen.line,
-              column: lparen.column,
-            };
-          } else {
-            baseType = first;
+      const params: TypeNode[] = [];
+      let requiredParams = 0;
+      let hasLabels = false;
+      let seenOptional = false;
+      const labels = new Set<string>();
+      if (!this.check(TokenType.RPAREN)) {
+        do {
+          const start = this.peek();
+          // Una etiqueta siempre va seguida de ':' o '?:'. El resto se
+          // interpreta según la gramática anterior de tipos sin nombre.
+          const named = this.check(TokenType.IDENTIFIER) &&
+            (this.tokens[this.current + 1]?.type === TokenType.COLON ||
+              (this.tokens[this.current + 1]?.type === TokenType.QUESTION &&
+                this.tokens[this.current + 2]?.type === TokenType.COLON));
+          let optional = false;
+          if (named) {
+            hasLabels = true;
+            const label = this.advance();
+            if (labels.has(label.lexeme)) {
+              throw new CraftError('Parser', `Parámetro duplicado '${label.lexeme}'`, label.line, label.column);
+            }
+            labels.add(label.lexeme);
+            optional = this.match(TokenType.QUESTION);
+            this.consume(TokenType.COLON, "Se esperaba ':' después de la etiqueta");
           }
-        }
+          params.push(this.parseType());
+          if (!named) optional = this.match(TokenType.QUESTION);
+          this.checkParameterOrder(optional, seenOptional, start);
+          seenOptional ||= optional;
+          if (!optional) requiredParams++;
+        } while (this.match(TokenType.COMMA));
+      }
+      this.consume(TokenType.RPAREN, "Se esperaba ')' después del tipo");
+      if (this.match(TokenType.ARROW)) {
+        baseType = {
+          kind: 'FunctionType', params,
+          ...(seenOptional ? { requiredParams } : {}),
+          returnType: this.parseType(), line: lparen.line, column: lparen.column,
+        };
+      } else if (params.length === 1 && !seenOptional && !hasLabels) {
+        baseType = params[0];
+      } else {
+        const next = this.peek();
+        throw new CraftError('Parser', "Se esperaba '=>' en el tipo función", next.line, next.column);
       }
     } else {
       throw new CraftError(
@@ -1477,21 +1491,7 @@ export class Parser {
     const typeParams = this.parseTypeParams();
 
     this.consume(TokenType.LPAREN, "Se esperaba '(' después del nombre de la función");
-    const params: Param[] = [];
-    if (!this.check(TokenType.RPAREN)) {
-      do {
-        const paramName = this.consume(TokenType.IDENTIFIER, 'Se esperaba nombre de parámetro');
-        this.consume(TokenType.COLON, "Se esperaba ':' después del parámetro");
-        const paramType = this.parseType();
-        params.push({
-          name: paramName.lexeme,
-          typeAnnotation: paramType,
-          line: paramName.line,
-          column: paramName.column,
-        });
-      } while (this.match(TokenType.COMMA));
-    }
-    this.consume(TokenType.RPAREN, "Se esperaba ')' después de los parámetros");
+    const params = this.parseNamedParams();
     this.consume(TokenType.COLON, "Se esperaba ':' y el tipo de retorno en 'declare fn'");
     const returnType = this.parseType();
     this.consume(TokenType.SEMICOLON, "Se esperaba ';' al final de 'declare fn'");
@@ -1873,18 +1873,23 @@ export class Parser {
 
   private arrowFunction(startToken: Token, isAsync = false): ArrowFnExpr {
     const params: ArrowParam[] = [];
+    let seenOptional = false;
     if (!this.check(TokenType.RPAREN)) {
       do {
         const paramName = this.consume(
           TokenType.IDENTIFIER,
           'Se esperaba nombre de parámetro'
         );
+        const optional = this.match(TokenType.QUESTION);
+        this.checkParameterOrder(optional, seenOptional, paramName);
+        seenOptional ||= optional;
         let typeAnnotation: TypeNode | undefined;
         if (this.match(TokenType.COLON)) {
           typeAnnotation = this.parseType();
         }
         params.push({
           name: paramName.lexeme,
+          ...(optional ? { optional: true } : {}),
           typeAnnotation,
           line: paramName.line,
           column: paramName.column,

@@ -199,8 +199,44 @@ su propio guard (`obj?.correo?.length`). `?.` no permite propiedades
 inexistentes, argumentos incompatibles o índices fuera de rango y no puede
 ser destino de una asignación o incremento. Un receptor de tipo únicamente
 `null` no tiene miembros comprobables. Se admite `fnGenerica?.<T>(valor)`.
-Los parámetros y métodos opcionales y el operador `??` siguen fuera de esta
-fase. Ver `examples/encadenamiento_opcional.csc`.
+Ver `examples/encadenamiento_opcional.csc`.
+
+### Parámetros opcionales (H.2.B)
+
+```csc
+fn saludar(nombre?: string): string {
+  if (nombre == null) { return "Hola"; }
+  return "Hola " + nombre;
+}
+print(saludar());
+print(saludar("Francisco"));
+
+type Transformar = (number?) => number | null;
+let transformar: Transformar = (valor?) => valor;
+print(transformar());
+print(transformar(42));
+```
+
+Se admiten parámetros opcionales al final de las funciones, métodos,
+funciones flecha (incluidas async), firmas de interfaces y declaraciones
+externas. Dentro del cuerpo, `nombre?: T` tiene tipo efectivo `T | null`:
+la omisión y un argumento explícito `null` son válidos, pero `nombre: T | null`
+sigue siendo obligatorio. Los valores falsy se conservan. Se comprueba
+la aridad mínima y máxima en todas las llamadas, también con `?.`.
+
+En tipos función se admite `(number, string?) => R` o la forma con etiquetas
+`(id: number, nombre?: string) => R`. Las etiquetas no son bindings. Los
+callbacks compatibles deben admitir todas las aridades de su contrato;
+los parámetros omitidos no aportan información para inferir genéricos.
+Si no se deduce T de otros argumentos, escribe el argumento genérico
+explícito, por ejemplo `buscar<number>()`. Los opcionales no se rellenan
+en las llamadas a JS externo: el código externo recibe los argumentos
+suministrados y conserva sus valores por defecto. Un null explícito
+se transmite como null y debe ser admitido por el contrato declarado.
+
+No se añaden inicializadores de parámetros definidos por el usuario,
+métodos opcionales, posiciones opcionales en tuplas ni el operador `??`.
+Ver `examples/parametros_opcionales.csc`.
 
 ### Composición de tipos avanzados
 

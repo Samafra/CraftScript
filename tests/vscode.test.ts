@@ -44,6 +44,9 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
     const chainUri = pathToFileURL(resolve('examples/encadenamiento_opcional.csc')).href;
     const editingChainUri = pathToFileURL(join(temp, 'editing-chain.csc')).href;
     const editingChainText = 'struct User { name?:string; } let user:User|null=null;\nprint(user?.);';
+    const paramsPath = resolve('examples/parametros_opcionales.csc');
+    const paramsUri = pathToFileURL(paramsPath).href;
+    const badParamsUri = pathToFileURL(join(temp, 'bad-params.csc')).href;
     const editingUri = pathToFileURL(join(temp, 'editing.csc')).href;
     const editingText = 'let t: [number, string] = [1, "a"];\nprint(t.);';
     const messages = [
@@ -83,6 +86,12 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
       } },
       { jsonrpc: '2.0', id: 4, method: 'textDocument/completion', params: {
         textDocument: { uri: editingChainUri }, position: { line: 1, character: 12 },
+      } },
+      { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
+        textDocument: { uri: paramsUri, languageId: 'craftscript', version: 1, text: readFileSync(paramsPath, 'utf8') },
+      } },
+      { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
+        textDocument: { uri: badParamsUri, languageId: 'craftscript', version: 1, text: 'fn f(x:number,y?:number):void{} f();' },
       } },
       { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
         textDocument: { uri: editingUri, languageId: 'craftscript', version: 1, text: editingText },
@@ -125,6 +134,11 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
     assert.equal(responses.find(message => message.id === 3)?.result?.find(item => item.label === 'name')?.detail, 'string | null (opcional)');
     assert.deepEqual(diagnostics.find(message => message.params?.uri === chainUri)?.params?.diagnostics, []);
     assert.equal(responses.find(message => message.id === 4)?.result?.find(item => item.label === 'name')?.detail, 'string | null (opcional)');
+    assert.deepEqual(diagnostics.find(message => message.params?.uri === paramsUri)?.params?.diagnostics, []);
+    const badParams = diagnostics.find(message => message.params?.uri === badParamsUri)?.params?.diagnostics;
+    assert.equal(badParams?.length, 1);
+    assert.match(badParams![0].source, /TypeChecker/);
+    assert.match(badParams![0].message, /entre 1 y 2/);
     const completion = responses.find(message => message.id === 2)?.result;
     assert.equal(completion?.find(item => item.label === 'length')?.detail, '2');
     assert.ok(completion!.some(item => item.label === 'map'));

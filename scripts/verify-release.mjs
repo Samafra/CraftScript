@@ -178,19 +178,23 @@ export interface Payload<T>{ row?:[State,T]; }
 export interface Id { id:number; }
 export type View<T> = Id & Payload<T>;
 export struct Model<T>{ id:number; row?:[State,T]; }
-export fn make():View<number> { return Model<number>{id:1,row:["ok",42]}; }\n`);
+export fn make(value?:number):View<number> {
+  if(value!=null){return Model<number>{id:1,row:["ok",value]};}
+  return Model<number>{id:1,row:["ok",42]};
+}\n`);
   writeFileSync(main, `import { make, View } from "./model";
 let model=make();
 print(model?.row?.[1]);
 let empty:View<number>|null=null;
-print(empty?.row?.[1]);\n`);
+print(empty?.row?.[1]);
+print(make(7)?.row?.[1]);\n`);
   writeFileSync(bad, 'struct A { n:number; value?:string; } let a=A{};\n');
   successful(run('check', main), 'check instalado');
-  assert.equal(successful(run('run', main), 'run instalado').trim(), '42\nnull');
+  assert.equal(successful(run('run', main), 'run instalado').trim(), '42\nnull\n7');
   const output = join(workspace, 'compiled');
   successful(run('build', main, '-o', output), 'build instalado');
   assert.ok(readFileSync(join(output, 'main.js'), 'utf8').startsWith(`// Generado automáticamente por CraftScript v${manifest.version}`));
-  assert.equal(successful(node([join(output, 'main.js')], workspace), 'JS ESM generado').trim(), '42\nnull');
+  assert.equal(successful(node([join(output, 'main.js')], workspace), 'JS ESM generado').trim(), '42\nnull\n7');
   assert.equal(run('fmt', main, '--check').status, 1);
   successful(run('fmt', main), 'fmt instalado');
   successful(run('fmt', main, '--check'), 'fmt --check instalado');

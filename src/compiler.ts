@@ -1,11 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, resolve, sep } from 'node:path';
-import { CraftType } from './checker/types.js';
+import { CraftType, FunctionType } from './checker/types.js';
 import { AliasOccurrence, ExportedSymbol, TypeChecker } from './checker/checker.js';
 import { Emitter } from './codegen/emitter.js';
 import { RawSourceMap } from './codegen/sourcemap.js';
 import { Lexer } from './lexer/lexer.js';
-import { Expression, Program, VarDeclStmt, DestructureDeclStmt, ForInStmt, StructField } from './parser/ast.js';
+import { Expression, Program, VarDeclStmt, DestructureDeclStmt, ForInStmt, StructField, Param, ArrowParam, FnDeclStmt, DeclareFnStmt } from './parser/ast.js';
 import { Parser } from './parser/parser.js';
 import { CraftError } from './utils/errors.js';
 
@@ -17,6 +17,8 @@ export interface CompiledModule {
   exports: Map<string, ExportedSymbol>;
   nodeTypes: Map<Expression, CraftType>;
   fieldTypes: Map<StructField, CraftType>;
+  parameterTypes: Map<Param | ArrowParam, CraftType>;
+  functionTypes: Map<FnDeclStmt | DeclareFnStmt, FunctionType>;
   declarationTypes: Map<VarDeclStmt | DestructureDeclStmt | ForInStmt, CraftType>;
   aliasOccurrences: AliasOccurrence[];
 }
@@ -127,6 +129,8 @@ export function compileProject(
         nodeTypes: checker.nodeTypes,
         declarationTypes: checker.declarationTypes,
         fieldTypes: checker.fieldTypes,
+        parameterTypes: checker.parameterTypes,
+        functionTypes: checker.functionTypes,
         aliasOccurrences: checker.aliasOccurrences,
       };
       modules.set(absPath, compiled);

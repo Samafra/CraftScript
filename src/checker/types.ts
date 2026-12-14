@@ -11,6 +11,8 @@ export interface FunctionType {
   isAsync?: boolean;
   typeParams?: TypeVarType[];
   params: CraftType[];
+  // Los tipos son los declarados; solo las posiciones del sufijo admiten omisión.
+  requiredParams?: number;
   returnType: CraftType;
 }
 
@@ -358,6 +360,21 @@ export function removeNull(type: CraftType): CraftType {
   return makeUnion(remaining);
 }
 
+export function requiredArgumentCount(type: FunctionType): number {
+  return type.requiredParams ?? type.params.length;
+}
+
+export function acceptsArgumentCount(type: FunctionType, count: number): boolean {
+  return count >= requiredArgumentCount(type) && count <= type.params.length;
+}
+
+// Tanto el binding local como un argumento explícito aceptan null si el
+// parámetro es opcional; T | null obligatorio NO permite omitirlo.
+export function parameterType(type: FunctionType, index: number): CraftType {
+  const declared = type.params[index];
+  return index < requiredArgumentCount(type) ? declared : makeUnion([declared, NULL_TYPE]);
+}
+
 export function typeToString(type: CraftType): string {
   switch (type.kind) {
     case 'primitive':
@@ -391,7 +408,11 @@ export function typeToString(type: CraftType): string {
         type.typeParams && type.typeParams.length > 0
           ? `<${type.typeParams.map((t) => t.name).join(', ')}>`
           : '';
-      const params = type.params.map(typeToString).join(', ');
+      const params = type.params.map((p, i) => {
+        const rendered = typeToString(p);
+        if (i < requiredArgumentCount(type)) return rendered;
+        return ['union', 'intersection', 'function'].includes(p.kind) ? `(${rendered})?` : `${rendered}?`;
+      }).join(', ');
       return `${tp}(${params}) => ${typeToString(type.returnType)}`;
     }
   }
@@ -432,8 +453,9 @@ export function areTypesEqual(a: CraftType, b: CraftType): boolean {
         b.kind === 'function' &&
         (a.typeParams?.length ?? 0) === (b.typeParams?.length ?? 0) &&
         a.params.length === b.params.length &&
+        requiredArgumentCount(a) === requiredArgumentCount(b) &&
         areTypesEqual(a.returnType, b.returnType) &&
-        a.params.every((p, i) => areTypesEqual(p, b.params[i]))
+        a.params.every((_, i) => areTypesEqual(parameterType(a, i), parameterType(b, i)))
       );
   }
 }
@@ -451,6 +473,14 @@ function sameRecordFamily(a: CraftType, b: CraftType): boolean {
       a.types.every(part => b.types.some(other => sameRecordFamily(part, other)));
   }
   return false;
+}
+
+// Toda llamada permitida por el destino debe ser admitida por el origen.
+function acceptsSignature(target: FunctionType, source: FunctionType, activePairs: Array<[CraftType, CraftType]>): boolean {
+  return requiredArgumentCount(source) <= requiredArgumentCount(target) &&
+    source.params.length >= target.params.length &&
+    target.params.every((_, i) => isAssignable(parameterType(source, i), parameterType(target, i), activePairs)) &&
+    isAssignable(target.returnType, source.returnType, activePairs);
 }
 
 export function isAssignable(
@@ -495,6 +525,15 @@ export function isAssignable(
     return true;
   }
 
+  // Para firmas solo obligatorias se conserva la igualdad anterior. La
+  // adaptación nueva admite un rango de aridades seguro, sin convertir
+  // funciones genéricas en firmas monomórficas de forma implícita.
+  if (target.kind === 'function' && source.kind === 'function' &&
+      !target.typeParams?.length && !source.typeParams?.length &&
+      (requiredArgumentCount(target) < target.params.length || requiredArgumentCount(source) < source.params.length)) {
+    return acceptsSignature(target, source, activePairs);
+  }
+
   // Subtipado estructural para interfaces (acepta structs o interfaces compatibles)
   if (target.kind === 'interface' && isRecordType(source)) {
     if (activePairs.some(([t, s]) => t === target && s === source)) {
@@ -523,15 +562,7 @@ export function isAssignable(
 
     for (const [methodName, targetMethod] of target.methods) {
       const sourceMethod = source.methods.get(methodName);
-      if (!sourceMethod || sourceMethod.params.length !== targetMethod.params.length) {
-        return false;
-      }
-      for (let i = 0; i < targetMethod.params.length; i++) {
-        if (!isAssignable(sourceMethod.params[i], targetMethod.params[i], nextPairs)) {
-          return false;
-        }
-      }
-      if (!isAssignable(targetMethod.returnType, sourceMethod.returnType, nextPairs)) {
+      if (!sourceMethod || !acceptsSignature(targetMethod, sourceMethod, nextPairs)) {
         return false;
       }
     }
@@ -631,6 +662,7 @@ export function substituteType(type: CraftType, subst: Map<TypeVarType, CraftTyp
         isAsync: type.isAsync,
         typeParams: type.typeParams,
         params: type.params.map((p) => substituteType(p, subst, position)),
+        ...(type.requiredParams === undefined ? {} : { requiredParams: type.requiredParams }),
         returnType: substituteType(type.returnType, subst, position),
       };
     case 'struct':
@@ -725,7 +757,7 @@ export function unifyTypes(
   }
 
   if (pattern.kind === 'function' && actual.kind === 'function') {
-    if (pattern.params.length === actual.params.length) {
+    if (requiredArgumentCount(actual) <= requiredArgumentCount(pattern) && actual.params.length >= pattern.params.length) {
       pattern.params.forEach((pp, idx) => unifyTypes(pp, actual.params[idx], inferred));
       unifyTypes(pattern.returnType, actual.returnType, inferred);
     }

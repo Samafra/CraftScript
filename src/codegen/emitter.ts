@@ -400,6 +400,7 @@ export class Emitter {
     stmt.params.forEach((p, idx) => {
       if (idx > 0) this.write(', ');
       this.write(p.name, p);
+      if (p.optional) this.write(' = null');
     });
     this.write(') ');
     this.emitBlock(stmt.body, true);
@@ -436,6 +437,7 @@ export class Emitter {
       method.params.forEach((p, idx) => {
         if (idx > 0) this.write(', ');
         this.write(p.name, p);
+        if (p.optional) this.write(' = null');
       });
       this.write(') ');
       this.emitBlock(method.body, true);
@@ -547,6 +549,7 @@ export class Emitter {
         expr.params.forEach((p, idx) => {
           if (idx > 0) this.write(', ');
           this.write(p.name, p);
+          if (p.optional) this.write(' = null');
         });
         this.write(') => ');
         if (expr.body.kind === 'Block') {

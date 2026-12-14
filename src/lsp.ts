@@ -126,12 +126,13 @@ function getAnalyzer(fsPath: string, text: string, completion?: { line: number; 
       const lines = text.split('\n');
       const line = lines[completion.line] ?? '';
       const prefix = line.slice(0, completion.character);
-      if (/[a-zA-Z_][a-zA-Z0-9_]*\.\s*$/.test(prefix)) {
+      if (/[a-zA-Z_][a-zA-Z0-9_]*\??\.\s*$/.test(prefix)) {
         const dot = prefix.lastIndexOf('.');
+        const start = prefix[dot - 1] === '?' ? dot - 1 : dot;
         const replacements = line.slice(completion.character).trim() ? [' '] : [' ', ';'];
         for (const replacement of replacements) {
           const repaired = [...lines];
-          repaired[completion.line] = line.slice(0, dot) + replacement + line.slice(dot + 1);
+          repaired[completion.line] = line.slice(0, start) + replacement + line.slice(dot + 1);
           const overrides = new Map(openDocuments);
           overrides.set(fsPath, repaired.join('\n'));
           try {

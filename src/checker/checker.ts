@@ -2,6 +2,8 @@ import {
   ArrowFnExpr,
   AssignOp,
   BlockStmt,
+  CallExpr,
+  OptionalChainExpr,
   DeclareFnStmt,
   DeclareModuleStmt,
   DeclareStructStmt,
@@ -31,6 +33,7 @@ import {
   areTypesEqual,
   BOOLEAN_TYPE,
   containsNull,
+  removeNull,
   CraftType,
   EMPTY_ARRAY_TYPE,
   FunctionType,
@@ -1515,7 +1518,7 @@ export class TypeChecker {
           const valueType = this.checkExpression(stmt.value, expectedReturn);
           if (
             !isAssignable(expectedReturn, valueType) &&
-            !(this.currentIsAsync && isAssignable(this.currentReturnType, valueType))
+            !(this.currentIsAsync && isAssignable(expectedReturn, this.awaitedType(valueType)))
           ) {
             throw new CraftError(
               'TypeChecker',
@@ -2161,8 +2164,7 @@ export class TypeChecker {
   // posibles. Una lectura dinámica devuelve su unión; escribir a través de
   // ella solo es seguro cuando todas las posiciones tienen exactamente el
   // mismo tipo mutable. Los límites dinámicos conservan el runtime existente.
-  private checkIndex(expr: Extract<Expression, { kind: 'Index' }>, write = false): CraftType {
-    const objType = this.checkExpression(expr.object);
+  private checkIndex(expr: Extract<Expression, { kind: 'Index' }>, write = false, objType = this.checkExpression(expr.object)): CraftType {
     if (containsNull(objType)) {
       throw new CraftError('TypeChecker',
         `El arreglo o tupla de tipo '${typeToString(objType)}' puede ser 'null'. Compruébalo antes de indexarlo`,
@@ -2294,7 +2296,7 @@ export class TypeChecker {
       : contextualReturn);
     // JS adopta las promesas devueltas por funciones asíncronas.
     const awaited = (type: CraftType): CraftType =>
-      isAsync && type.kind === 'promise' ? awaited(type.valueType) : type;
+      isAsync ? this.awaitedType(type) : type;
 
     const previousScope = this.currentScope;
     const previousReturnType = this.currentReturnType;
@@ -2990,148 +2992,11 @@ export class TypeChecker {
           return this.checkMethodCall(expr.callee, expr.args, expr.line, expr.column);
         }
 
-        const calleeType = this.checkExpression(expr.callee);
-        if (calleeType.kind !== 'function') {
-          throw new CraftError(
-            'TypeChecker',
-            `El valor de tipo '${typeToString(calleeType)}' no es invocable como función`,
-            expr.callee.line,
-            expr.callee.column
-          );
-        }
-
-        if (expr.args.length !== calleeType.params.length) {
-          throw new CraftError(
-            'TypeChecker',
-            `Se esperaban ${calleeType.params.length} argumento(s), pero se recibieron ${expr.args.length}`,
-            expr.line,
-            expr.column
-          );
-        }
-
-        if (calleeType.typeParams && calleeType.typeParams.length > 0) {
-          const subst = new Map<TypeVarType, CraftType>();
-
-          if (expr.typeArgs && expr.typeArgs.length > 0) {
-            if (expr.typeArgs.length !== calleeType.typeParams.length) {
-              throw new CraftError(
-                'TypeChecker',
-                `Se esperaban ${calleeType.typeParams.length} argumento(s) de tipo, se recibieron ${expr.typeArgs.length}`,
-                expr.line,
-                expr.column
-              );
-            }
-            expr.typeArgs.forEach((argNode, idx) => {
-              const resolved = this.resolveType(argNode);
-              if (areTypesEqual(resolved, VOID_TYPE)) {
-                throw new CraftError(
-                  'TypeChecker',
-                  "No se puede usar 'void' como argumento de tipo genérico",
-                  argNode.line,
-                  argNode.column
-                );
-              }
-              subst.set(calleeType.typeParams![idx], resolved);
-            });
-
-            expr.args.forEach((arg, idx) => {
-              const expectedParam = this.validateResolvedType(substituteType(calleeType.params[idx], subst));
-              const argType = this.checkExpression(arg, expectedParam);
-              if (!isAssignable(expectedParam, argType)) {
-                throw new CraftError(
-                  'TypeChecker',
-                  `Argumento ${idx + 1} incompatible: se esperaba '${typeToString(expectedParam)}', se recibió '${typeToString(argType)}'`,
-                  arg.line,
-                  arg.column
-                );
-              }
-            });
-          } else {
-            const argTypes: Array<CraftType | undefined> = new Array(expr.args.length).fill(undefined);
-
-            // Pasada 1: inferir desde argumentos normales
-            expr.args.forEach((arg, idx) => {
-              const isUnannotatedArrow =
-                arg.kind === 'ArrowFn' && arg.params.some((p) => !p.typeAnnotation);
-              if (isUnannotatedArrow) return;
-
-              const paramPattern = calleeType.params[idx];
-              const actual = this.checkExpression(
-                arg,
-                this.inferenceContext(paramPattern)
-              );
-              argTypes[idx] = actual;
-              unifyTypes(paramPattern, actual, subst);
-            });
-
-            // Pasada 2: inferir desde callbacks con lo ya deducido
-            expr.args.forEach((arg, idx) => {
-              if (argTypes[idx] !== undefined) return;
-              const partialParam = this.validateResolvedType(substituteType(calleeType.params[idx], subst));
-              const actual = this.checkExpression(arg, partialParam);
-              argTypes[idx] = actual;
-              unifyTypes(calleeType.params[idx], actual, subst);
-            });
-
-            for (const tp of calleeType.typeParams) {
-              if (!subst.has(tp)) {
-                throw new CraftError(
-                  'TypeChecker',
-                  `No se pudo inferir el parámetro de tipo '${tp.name}'; especifícalo con <...>`,
-                  expr.line,
-                  expr.column
-                );
-              }
-              if (areTypesEqual(subst.get(tp)!, VOID_TYPE)) {
-                throw new CraftError('TypeChecker',
-                  "No se puede inferir 'void' como argumento de tipo genérico",
-                  expr.line, expr.column);
-              }
-            }
-
-            expr.args.forEach((arg, idx) => {
-              const expectedParam = this.validateResolvedType(substituteType(calleeType.params[idx], subst));
-              const actual = argTypes[idx]!;
-              if (!isAssignable(expectedParam, actual)) {
-                throw new CraftError(
-                  'TypeChecker',
-                  `Argumento ${idx + 1} incompatible: se esperaba '${typeToString(expectedParam)}', se recibió '${typeToString(actual)}'`,
-                  arg.line,
-                  arg.column
-                );
-              }
-            });
-          }
-
-          return substituteType(calleeType.returnType, subst, {
-            line: expr.line, column: expr.column, filePath: this.filePath || undefined,
-          });
-        }
-
-        if (expr.typeArgs && expr.typeArgs.length > 0) {
-          throw new CraftError(
-            'TypeChecker',
-            'Esta función no es genérica',
-            expr.line,
-            expr.column
-          );
-        }
-
-        expr.args.forEach((arg, idx) => {
-          const expectedParam = calleeType.params[idx];
-          const argType = this.checkExpression(arg, expectedParam);
-          if (!isAssignable(expectedParam, argType)) {
-            throw new CraftError(
-              'TypeChecker',
-              `Argumento ${idx + 1} incompatible: se esperaba '${typeToString(expectedParam)}', se recibió '${typeToString(argType)}'`,
-              arg.line,
-              arg.column
-            );
-          }
-        });
-
-        return calleeType.returnType;
+        return this.checkFunctionCall(expr, this.checkExpression(expr.callee));
       }
+
+      case 'OptionalChain':
+        return this.checkOptionalChain(expr);
 
       case 'MatchExpr':
         return this.checkMatchExpr(expr, expectedType);
@@ -3259,12 +3124,218 @@ export class TypeChecker {
           );
         }
         const valType = this.checkExpression(expr.expression);
-        if (valType.kind === 'promise') {
-          return valType.valueType;
-        }
-        return valType;
+        return this.awaitedType(valType);
       }
     }
+  }
+
+  private awaitedType(type: CraftType): CraftType {
+    if (type.kind === 'promise') return this.awaitedType(type.valueType);
+    if (type.kind === 'union') {
+      const types = type.types.map(t => this.awaitedType(t));
+      // Un camino void no produce un valor utilizable.
+      if (types.some(t => areTypesEqual(t, VOID_TYPE))) return VOID_TYPE;
+      return makeUnion(types);
+    }
+    return type;
+  }
+
+  private checkFunctionCall(expr: CallExpr, calleeType: CraftType): CraftType {
+    if (calleeType.kind !== 'function') {
+      throw new CraftError(
+        'TypeChecker',
+        `El valor de tipo '${typeToString(calleeType)}' no es invocable como función`,
+        expr.callee.line,
+        expr.callee.column
+      );
+    }
+
+    if (expr.args.length !== calleeType.params.length) {
+      throw new CraftError(
+        'TypeChecker',
+        `Se esperaban ${calleeType.params.length} argumento(s), pero se recibieron ${expr.args.length}`,
+        expr.line,
+        expr.column
+      );
+    }
+
+    if (calleeType.typeParams && calleeType.typeParams.length > 0) {
+      const subst = new Map<TypeVarType, CraftType>();
+
+      if (expr.typeArgs && expr.typeArgs.length > 0) {
+        if (expr.typeArgs.length !== calleeType.typeParams.length) {
+          throw new CraftError(
+            'TypeChecker',
+            `Se esperaban ${calleeType.typeParams.length} argumento(s) de tipo, se recibieron ${expr.typeArgs.length}`,
+            expr.line,
+            expr.column
+          );
+        }
+        expr.typeArgs.forEach((argNode, idx) => {
+          const resolved = this.resolveType(argNode);
+          if (areTypesEqual(resolved, VOID_TYPE)) {
+            throw new CraftError(
+              'TypeChecker',
+              "No se puede usar 'void' como argumento de tipo genérico",
+              argNode.line,
+              argNode.column
+            );
+          }
+          subst.set(calleeType.typeParams![idx], resolved);
+        });
+
+        expr.args.forEach((arg, idx) => {
+          const expectedParam = this.validateResolvedType(substituteType(calleeType.params[idx], subst));
+          const argType = this.checkExpression(arg, expectedParam);
+          if (!isAssignable(expectedParam, argType)) {
+            throw new CraftError(
+              'TypeChecker',
+              `Argumento ${idx + 1} incompatible: se esperaba '${typeToString(expectedParam)}', se recibió '${typeToString(argType)}'`,
+              arg.line,
+              arg.column
+            );
+          }
+        });
+      } else {
+        const argTypes: Array<CraftType | undefined> = new Array(expr.args.length).fill(undefined);
+
+        // Pasada 1: inferir desde argumentos normales
+        expr.args.forEach((arg, idx) => {
+          const isUnannotatedArrow =
+            arg.kind === 'ArrowFn' && arg.params.some((p) => !p.typeAnnotation);
+          if (isUnannotatedArrow) return;
+
+          const paramPattern = calleeType.params[idx];
+          const actual = this.checkExpression(
+            arg,
+            this.inferenceContext(paramPattern)
+          );
+          argTypes[idx] = actual;
+          unifyTypes(paramPattern, actual, subst);
+        });
+
+        // Pasada 2: inferir desde callbacks con lo ya deducido
+        expr.args.forEach((arg, idx) => {
+          if (argTypes[idx] !== undefined) return;
+          const partialParam = this.validateResolvedType(substituteType(calleeType.params[idx], subst));
+          const actual = this.checkExpression(arg, partialParam);
+          argTypes[idx] = actual;
+          unifyTypes(calleeType.params[idx], actual, subst);
+        });
+
+        for (const tp of calleeType.typeParams) {
+          if (!subst.has(tp)) {
+            throw new CraftError(
+              'TypeChecker',
+              `No se pudo inferir el parámetro de tipo '${tp.name}'; especifícalo con <...>`,
+              expr.line,
+              expr.column
+            );
+          }
+          if (areTypesEqual(subst.get(tp)!, VOID_TYPE)) {
+            throw new CraftError('TypeChecker',
+              "No se puede inferir 'void' como argumento de tipo genérico",
+              expr.line, expr.column);
+          }
+        }
+
+        expr.args.forEach((arg, idx) => {
+          const expectedParam = this.validateResolvedType(substituteType(calleeType.params[idx], subst));
+          const actual = argTypes[idx]!;
+          if (!isAssignable(expectedParam, actual)) {
+            throw new CraftError(
+              'TypeChecker',
+              `Argumento ${idx + 1} incompatible: se esperaba '${typeToString(expectedParam)}', se recibió '${typeToString(actual)}'`,
+              arg.line,
+              arg.column
+            );
+          }
+        });
+      }
+
+      return substituteType(calleeType.returnType, subst, {
+        line: expr.line, column: expr.column, filePath: this.filePath || undefined,
+      });
+    }
+
+    if (expr.typeArgs && expr.typeArgs.length > 0) {
+      throw new CraftError(
+        'TypeChecker',
+        'Esta función no es genérica',
+        expr.line,
+        expr.column
+      );
+    }
+
+    expr.args.forEach((arg, idx) => {
+      const expectedParam = calleeType.params[idx];
+      const argType = this.checkExpression(arg, expectedParam);
+      if (!isAssignable(expectedParam, argType)) {
+        throw new CraftError(
+          'TypeChecker',
+          `Argumento ${idx + 1} incompatible: se esperaba '${typeToString(expectedParam)}', se recibió '${typeToString(argType)}'`,
+          arg.line,
+          arg.column
+        );
+      }
+    });
+
+    return calleeType.returnType;
+  }
+
+  // Los tipos intermedios describen solo el camino que continúa. La ausencia
+  // causada por un guard se añade al final, no a cada acceso de la cadena.
+  private checkOptionalChain(expr: OptionalChainExpr): CraftType {
+    let maySkip = false;
+    const guard = (type: CraftType, optional: boolean | undefined, at: Position): CraftType => {
+      if (!optional || !containsNull(type)) return type;
+      maySkip = true;
+      const reachable = removeNull(type);
+      if (containsNull(reachable)) {
+        throw new CraftError('TypeChecker', "El operador '?.' requiere un receptor con un tipo distinto de 'null'", at.line, at.column);
+      }
+      return reachable;
+    };
+    const visit = (node: Expression): CraftType => {
+      let result: CraftType;
+      switch (node.kind) {
+        case 'Member':
+          result = this.checkMemberProperty(node, guard(visit(node.object), node.optional, node));
+          break;
+        case 'Index':
+          result = this.checkIndex(node, false, guard(visit(node.object), node.optional, node));
+          break;
+        case 'Call': {
+          if (node.callee.kind === 'Member') {
+            const member = node.callee;
+            const receiver = guard(visit(member.object), member.optional, member);
+            if (node.typeArgs?.length) {
+              throw new CraftError('TypeChecker', 'Los métodos aún no soportan argumentos genéricos explícitos', node.line, node.column);
+            }
+            if (node.optional && isRecordType(receiver) && receiver.fields.has(member.property)) {
+              const callable = this.checkMemberProperty(member, receiver);
+              this.nodeTypes.set(member, callable);
+              result = this.checkFunctionCall(node, guard(callable, true, node));
+            } else {
+              // Los métodos declarados y nativos no son nullable.
+              result = this.checkMethodCall(member, node.args, node.line, node.column, receiver);
+            }
+          } else {
+            result = this.checkFunctionCall(node, guard(visit(node.callee), node.optional, node));
+          }
+          // Una llamada condicional puede mutar bindings en el camino activo.
+          this.currentScope.invalidateMutableNarrowing();
+          break;
+        }
+        default:
+          return this.checkExpression(node);
+      }
+      result = this.validateResolvedType(result);
+      this.nodeTypes.set(node, result);
+      return result;
+    };
+    const result = visit(expr.expression);
+    return maySkip && !areTypesEqual(result, VOID_TYPE) ? makeUnion([result, NULL_TYPE]) : result;
   }
 
   private validateAssignmentOp(
@@ -3311,8 +3382,7 @@ export class TypeChecker {
     }
   }
   
-  private checkMemberProperty(expr: MemberExpr): CraftType {
-    const objType = this.checkExpression(expr.object);
+  private checkMemberProperty(expr: MemberExpr, objType = this.checkExpression(expr.object)): CraftType {
 
     if (containsNull(objType)) {
       throw new CraftError(
@@ -3367,9 +3437,9 @@ export class TypeChecker {
     member: MemberExpr,
     args: Expression[],
     callLine: number,
-    callColumn: number
+    callColumn: number,
+    objType = this.checkExpression(member.object)
   ): CraftType {
-    const objType = this.checkExpression(member.object);
     const method = member.property;
 
     if (containsNull(objType)) {

@@ -41,6 +41,9 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
     const badOptionalUri = pathToFileURL(join(temp, 'bad-optional.csc')).href;
     const editingOptionalUri = pathToFileURL(join(temp, 'editing-optional.csc')).href;
     const editingOptionalText = 'struct User { name?:string; } let user=User{};\nprint(user.);';
+    const chainUri = pathToFileURL(resolve('examples/encadenamiento_opcional.csc')).href;
+    const editingChainUri = pathToFileURL(join(temp, 'editing-chain.csc')).href;
+    const editingChainText = 'struct User { name?:string; } let user:User|null=null;\nprint(user?.);';
     const editingUri = pathToFileURL(join(temp, 'editing.csc')).href;
     const editingText = 'let t: [number, string] = [1, "a"];\nprint(t.);';
     const messages = [
@@ -71,6 +74,15 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
       } },
       { jsonrpc: '2.0', id: 3, method: 'textDocument/completion', params: {
         textDocument: { uri: editingOptionalUri }, position: { line: 1, character: 11 },
+      } },
+      { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
+        textDocument: { uri: chainUri, languageId: 'craftscript', version: 1, text: readFileSync(resolve('examples/encadenamiento_opcional.csc'), 'utf8') },
+      } },
+      { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
+        textDocument: { uri: editingChainUri, languageId: 'craftscript', version: 1, text: editingChainText },
+      } },
+      { jsonrpc: '2.0', id: 4, method: 'textDocument/completion', params: {
+        textDocument: { uri: editingChainUri }, position: { line: 1, character: 12 },
       } },
       { jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
         textDocument: { uri: editingUri, languageId: 'craftscript', version: 1, text: editingText },
@@ -111,6 +123,8 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
     assert.match(badOptional![0].source, /TypeChecker/);
     assert.match(badOptional![0].message, /campo obligatorio 'id'/);
     assert.equal(responses.find(message => message.id === 3)?.result?.find(item => item.label === 'name')?.detail, 'string | null (opcional)');
+    assert.deepEqual(diagnostics.find(message => message.params?.uri === chainUri)?.params?.diagnostics, []);
+    assert.equal(responses.find(message => message.id === 4)?.result?.find(item => item.label === 'name')?.detail, 'string | null (opcional)');
     const completion = responses.find(message => message.id === 2)?.result;
     assert.equal(completion?.find(item => item.label === 'length')?.detail, '2');
     assert.ok(completion!.some(item => item.label === 'map'));

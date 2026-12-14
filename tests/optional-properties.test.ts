@@ -52,7 +52,7 @@ it('G.5: sintaxis, formato y distinción entre opcional y obligatorio anulable',
   assert.equal(formatCraftScript(formatted), formatted);
   assert.doesNotThrow(() => check(formatted));
   for (const bad of ['struct A { a??: number; }', 'fn f(a?: number): void {}',
-    'interface A { fn f?(): void; }', 'let x=1; print(x?.name);', 'let x=1; print(x ? 2 : 3);']) {
+    'interface A { fn f?(): void; }', 'let x=1; print(x ? 2 : 3);']) {
     assert.throws(() => parse(bad), (err: unknown) => err instanceof CraftError && err.phase === 'Parser', bad);
   }
   invalid('struct A { x?:void; }', /void/);

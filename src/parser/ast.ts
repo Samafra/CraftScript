@@ -305,6 +305,7 @@ export type Expression =
   | BinaryExpr
   | UnaryExpr
   | AwaitExpr
+  | OptionalChainExpr
   | CallExpr
   | IndexExpr
   | MemberExpr
@@ -445,8 +446,15 @@ export interface UnaryExpr extends Position {
   operand: Expression;
 }
 
+// La envoltura delimita el cortocircuito hasta el próximo paréntesis.
+export interface OptionalChainExpr extends Position {
+  kind: 'OptionalChain';
+  expression: Expression;
+}
+
 export interface CallExpr extends Position {
   kind: 'Call';
+  optional?: boolean;
   callee: Expression;
   typeArgs?: TypeNode[];
   args: Expression[];
@@ -454,12 +462,14 @@ export interface CallExpr extends Position {
 
 export interface IndexExpr extends Position {
   kind: 'Index';
+  optional?: boolean;
   object: Expression;
   index: Expression;
 }
 
 export interface MemberExpr extends Position {
   kind: 'Member';
+  optional?: boolean;
   object: Expression;
   property: string;
 }

@@ -558,3 +558,27 @@ aislado (no como versión soportada del CLI). Se verificaron 107 tests y
 `npm audit` informó cero vulnerabilidades conocidas el 14 de diciembre
 de 2026. La instalación de la candidata en el editor real y la
 validación en Windows siguen pendientes.
+
+
+## 18. Fase H.2.A — encadenamiento opcional
+
+El lexer reconoce `?.` como un token independiente de `?`. El AST mantiene
+un nodo OptionalChain que delimita una secuencia postfix continua y marca
+cada operación protegida. Los paréntesis cierran ese ámbito. El checker
+reutiliza las comprobaciones normales de miembros, llamadas, genéricos e
+índices: comprueba el camino activo sin el null eliminado por un guard,
+y añade null una sola vez al resultado completo cuando puede cortarse.
+No confunde una ausencia causada por el guard con un campo que declara
+su propia nulabilidad. Void permanece void; await distribuye el
+desenvolvimiento de promesas sobre las alternativas de una unión.
+Los efectos de llamadas condicionales invalidan refinamientos mutables.
+
+El emisor usa temporales higiénicos locales a cada función y expresiones
+condicionales, no una IIFE: el receptor y la función se leen una vez,
+los argumentos e índices solo se evalúan en el camino activo, se conserva
+this y await no cambia de contexto. Se mantienen los helpers de arrays y
+campos opcionales, incluyendo las comprobaciones de rango y normalización
+de campos propios. El cortocircuito produce null, no undefined. El LSP
+atraviesa la envoltura y permite completar un receptor nullable al escribir
+`?.`; el resaltado trata ambos caracteres como un operador.
+No se añaden parámetros opcionales ni coalescencia nula en H.2.A.

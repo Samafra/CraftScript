@@ -7,6 +7,7 @@ import {
   IfStmt,
   ImportStmt,
   MatchExpr,
+  OptionalChainExpr,
   MatchPattern,
   MatchStmt,
   Position,
@@ -17,7 +18,7 @@ import {
 import { RawSourceMap, SourceMapGenerator } from './sourcemap.js';
 import { CraftError } from '../utils/errors.js';
 import { pathToFileURL } from 'node:url';
-import { type CraftType, tupleAlternatives, isRecordType, isOptionalField } from '../checker/types.js';
+import { type CraftType, tupleAlternatives, isRecordType, isOptionalField, removeNull } from '../checker/types.js';
 import { VERSION } from '../version.js';
 
 export interface EmitOptions {
@@ -38,6 +39,7 @@ export class Emitter {
   private genCol = 0;
   private tempCounter = 0;
   private matchTemps = new WeakMap<MatchExpr, string>();
+  private chainTemps = new WeakMap<OptionalChainExpr, [string, string]>();
   private mapGen: SourceMapGenerator | null = null;
 
   constructor(
@@ -60,6 +62,7 @@ export class Emitter {
     this.genCol = 0;
     this.tempCounter = 0;
     this.matchTemps = new WeakMap<MatchExpr, string>();
+    this.chainTemps = new WeakMap<OptionalChainExpr, [string, string]>();
     this.mapGen = new SourceMapGenerator();
 
     // Un import externo y uno CraftScript no pueden terminar con el mismo
@@ -87,7 +90,7 @@ export class Emitter {
     // Los structs son declaraciones de módulo, conocidas por el checker desde
     // el inicio. Sus clases no tienen inicializadores estáticos con efectos.
     // Inicializarlas antes de las sentencias permite referencias adelantadas.
-    this.emitTempDeclarations(this.collectMatchTemps(program));
+    this.emitTempDeclarations(this.collectExpressionTemps(program));
     const isStruct = (stmt: Statement): boolean => stmt.kind === 'StructDecl' ||
       (stmt.kind === 'Export' && stmt.declaration.kind === 'StructDecl');
     for (const stmt of [...program.body.filter(isStruct), ...program.body.filter(stmt => !isStruct(stmt))]) {
@@ -461,7 +464,7 @@ export class Emitter {
 
   private emitBlock(block: BlockStmt, functionScope = false): void {
     const active = block.statements.filter((s) => !this.isElidedStatement(s));
-    const temps = functionScope ? this.collectMatchTemps(block) : [];
+    const temps = functionScope ? this.collectExpressionTemps(block) : [];
     if (active.length === 0 && temps.length === 0) {
       this.write('{}');
       return;
@@ -549,7 +552,7 @@ export class Emitter {
         if (expr.body.kind === 'Block') {
           this.emitBlock(expr.body, true);
         } else {
-          const temps = this.collectMatchTemps(expr.body);
+          const temps = this.collectExpressionTemps(expr.body);
           if (temps.length > 0) {
             // Una flecha de expresión necesita sus propias variables por
             // invocación, incluso si se llama de forma concurrente.
@@ -569,6 +572,10 @@ export class Emitter {
         }
         break;
       }
+
+      case 'OptionalChain':
+        this.emitOptionalChain(expr);
+        break;
 
       case 'Index':
         this.emitIndex(expr, false);
@@ -625,7 +632,19 @@ export class Emitter {
         break;
       }
 
-      case 'Call':
+      case 'Call': {
+        const groupedReceiver = this.groupedChainReceiver(expr.callee);
+        if (groupedReceiver) {
+          this.write('globalThis.Reflect.apply(', expr);
+          this.emitExpression(expr.callee);
+          this.write(`, ${groupedReceiver}, [`);
+          expr.args.forEach((arg, index) => {
+            if (index) this.write(', ');
+            this.emitExpression(arg);
+          });
+          this.write('])');
+          break;
+        }
         if (expr.callee.kind === 'Member' && this.isArrayMethod(expr)) {
           const method = expr.callee.property;
           if (method === 'pop') {
@@ -651,6 +670,7 @@ export class Emitter {
         });
         this.write(')');
         break;
+      }
 
       case 'MatchExpr':
         this.emitMatchExpr(expr);
@@ -691,9 +711,98 @@ export class Emitter {
   }
 
 
+  // Una cadena agrupada puede producir una referencia a un campo función.
+  // El paréntesis termina el cortocircuito, pero conserva el receptor.
+  private groupedChainReceiver(expr: Expression): string | undefined {
+    if (expr.kind !== 'Grouping') return undefined;
+    let inner = expr.expression;
+    while (inner.kind === 'Grouping') inner = inner.expression;
+    if (inner.kind === 'OptionalChain' &&
+        (inner.expression.kind === 'Member' || inner.expression.kind === 'Index')) {
+      return this.chainTemps.get(inner)![1];
+    }
+    return undefined;
+  }
+
+  // Un temporal por valor y otro por receptor preservan el orden, la
+  // identidad de this y la evaluación única sin envolver await en una IIFE.
+  private emitOptionalChain(expr: OptionalChainExpr): void {
+    type Segment = Extract<Expression, { kind: 'Member' | 'Index' | 'Call' }>;
+    const [value, receiver] = this.chainTemps.get(expr)!;
+    const steps: Segment[] = [];
+    let base = expr.expression;
+    while (base.kind === 'Member' || base.kind === 'Index' || base.kind === 'Call') {
+      steps.unshift(base);
+      base = base.kind === 'Call' ? base.callee : base.object;
+    }
+    // Los paréntesis detienen el cortocircuito. Una referencia a miembro
+    // entre paréntesis conserva su receptor cuando se invoca.
+    let groupedReceiver: string | undefined;
+    if (steps[0]?.kind === 'Call' && base.kind === 'Grouping') {
+      let inner: Expression = base.expression;
+      while (inner.kind === 'Grouping') inner = inner.expression;
+      if (inner.kind === 'Member' || inner.kind === 'Index') {
+        steps.unshift(inner);
+        base = inner.object;
+      } else {
+        groupedReceiver = this.groupedChainReceiver(base);
+      }
+    }
+    this.write(`(${value} = (`, expr);
+    this.emitExpression(base);
+    this.write('), ');
+    if (groupedReceiver) this.write(`${receiver} = ${groupedReceiver}, `);
+    const emitStep = (i: number): void => {
+      const step = steps[i];
+      if (!step) {
+        this.write(value);
+        return;
+      }
+      this.write('(');
+      if (step.optional) this.write(`${value} == null ? null : (`, step);
+      if (step.kind === 'Member') {
+        this.write(`${receiver} = ${value}, ${value} = `);
+        if (this.isOptionalMember(step)) {
+          this.write(`$craft$optionalGet(${receiver}, ${JSON.stringify(step.property)})`, step);
+        } else {
+          this.write(`${receiver}[${JSON.stringify(step.property)}]`, step);
+        }
+      } else if (step.kind === 'Index') {
+        this.write(`${receiver} = ${value}, ${value} = $craft$get(${receiver}, `, step);
+        this.emitExpression(step.index);
+        this.write(')');
+      } else {
+        const previous = steps[i - 1];
+        const bound = previous?.kind === 'Member' || previous?.kind === 'Index' || (i === 0 && !!groupedReceiver);
+        this.write(`${value} = `, step);
+        if (step.callee.kind === 'Member' && this.isArrayMethod(step) && step.callee.property === 'pop') {
+          this.write(`$craft$pop(${receiver}, ${value})`);
+        } else if (step.callee.kind === 'Member' && this.isArrayMethod(step) && this.isArrayCallback(step.callee.property)) {
+          this.write(`$craft$arrayCall(${receiver}, ${JSON.stringify(step.callee.property)}, `);
+          this.emitExpression(step.args[0]);
+          this.write(`, ${value})`);
+        } else {
+          this.write(`globalThis.Reflect.apply(${value}, ${bound ? receiver : 'void 0'}, [`);
+          step.args.forEach((arg, index) => {
+            if (index) this.write(', ');
+            this.emitExpression(arg);
+          });
+          this.write('])');
+        }
+      }
+      this.write(', ');
+      emitStep(i + 1);
+      if (step.optional) this.write(')');
+      this.write(')');
+    };
+    emitStep(0);
+    this.write(')');
+  }
+
   private isArrayMethod(expr: Extract<Expression, { kind: 'Call' }>): boolean {
     if (expr.callee.kind !== 'Member') return false;
-    const type = this.nodeTypes.get(expr.callee.object);
+    const raw = this.nodeTypes.get(expr.callee.object);
+    const type = raw && expr.callee.optional ? removeNull(raw) : raw;
     return !!type && (type.kind === 'array' || !!tupleAlternatives(type));
   }
 
@@ -729,7 +838,8 @@ export class Emitter {
   }
 
   private isOptionalMember(expr: Extract<Expression, { kind: 'Member' }>): boolean {
-    const type = this.nodeTypes.get(expr.object);
+    const raw = this.nodeTypes.get(expr.object);
+    const type = raw && expr.optional ? removeNull(raw) : raw;
     return !!type && isRecordType(type) && isOptionalField(type, expr.property);
   }
 
@@ -829,9 +939,10 @@ function $craft$slot(a, i) {
     set value(v) { $craft$assertIndex(a, i); a[i] = $craft$value(v); }
   };
 }
-function $craft$pop(a) {
+function $craft$pop(a, selected) {
   const value = $craft$get(a, a.length - 1);
-  a.pop();
+  if (arguments.length > 1) globalThis.Reflect.apply(selected, a, []);
+  else a.pop();
   return value;
 }
 function $craft$destructure(a, count, rest) {
@@ -843,8 +954,8 @@ function $craft$destructure(a, count, rest) {
 function* $craft$iterate(a) {
   for (let i = 0; i < a.length; i++) yield $craft$get(a, i);
 }
-function $craft$arrayCall(a, method, callback) {
-  const result = a[method](value => callback($craft$value(value)));
+function $craft$arrayCall(a, method, callback, selected = a[method]) {
+  const result = globalThis.Reflect.apply(selected, a, [value => callback($craft$value(value))]);
   // map puede crear huecos si un callback elimina elementos pendientes.
   // Nunca se devuelve un T[] disperso creado por esa operación.
   if (method === 'map') {
@@ -923,13 +1034,18 @@ function $craft$arrayCall(a, method, callback) {
     return `$craft$match${this.tempCounter++}`;
   }
 
-  private collectMatchTemps(root: unknown): string[] {
+  private collectExpressionTemps(root: unknown): string[] {
     const names: string[] = [];
     const visit = (node: unknown): void => {
       if (!node || typeof node !== 'object') return;
       const obj = node as Record<string, unknown>;
       // Las funciones anidadas y métodos tienen un ámbito independiente.
       if (obj.kind === 'FnDecl' || obj.kind === 'ArrowFn' || obj.kind === 'StructDecl') return;
+      if (obj.kind === 'OptionalChain') {
+        const pair: [string, string] = [this.nextTemp(), this.nextTemp()];
+        this.chainTemps.set(node as OptionalChainExpr, pair);
+        names.push(...pair);
+      }
       if (obj.kind === 'MatchExpr') {
         const name = this.nextTemp();
         this.matchTemps.set(node as MatchExpr, name);

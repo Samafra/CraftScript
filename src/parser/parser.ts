@@ -1093,9 +1093,13 @@ export class Parser {
 
   private call(): Expression {
     let expr = this.primary();
+    let chainStart: Token | undefined;
 
     while (true) {
-      if (this.check(TokenType.LT) && (expr.kind === 'Identifier' || expr.kind === 'Member')) {
+      const optional = this.match(TokenType.OPTIONAL_DOT);
+      if (optional) chainStart ??= this.previous();
+      if (this.check(TokenType.LT) &&
+          (optional || expr.kind === 'Identifier' || expr.kind === 'Member')) {
         const typeArgs = this.tryParseTypeArgs(TokenType.LPAREN);
         if (typeArgs) {
           this.consume(TokenType.LPAREN, "Se esperaba '('");
@@ -1108,6 +1112,7 @@ export class Parser {
           this.consume(TokenType.RPAREN, "Se esperaba ')' después de los argumentos");
           expr = {
             kind: 'Call',
+            ...(optional ? { optional: true } : {}),
             callee: expr,
             typeArgs,
             args,
@@ -1127,6 +1132,7 @@ export class Parser {
         this.consume(TokenType.RPAREN, "Se esperaba ')' después de los argumentos");
         expr = {
           kind: 'Call',
+          ...(optional ? { optional: true } : {}),
           callee: expr,
           args,
           line: expr.line,
@@ -1137,18 +1143,20 @@ export class Parser {
         this.consume(TokenType.RBRACKET, "Se esperaba ']' después del índice");
         expr = {
           kind: 'Index',
+          ...(optional ? { optional: true } : {}),
           object: expr,
           index,
           line: expr.line,
           column: expr.column,
         };
-      } else if (this.match(TokenType.DOT)) {
+      } else if (optional || this.match(TokenType.DOT)) {
         const propToken = this.consume(
           TokenType.IDENTIFIER,
-          "Se esperaba un nombre de propiedad o método después de '.'"
+          "Se esperaba un nombre de propiedad o método después de '.' o '?.'"
         );
         expr = {
           kind: 'Member',
+          ...(optional ? { optional: true } : {}),
           object: expr,
           property: propToken.lexeme,
           line: propToken.line,
@@ -1157,6 +1165,10 @@ export class Parser {
       } else {
         break;
       }
+    }
+
+    if (chainStart) {
+      expr = { kind: 'OptionalChain', expression: expr, line: chainStart.line, column: chainStart.column };
     }
 
     if (this.match(TokenType.PLUS_PLUS, TokenType.MINUS_MINUS)) {

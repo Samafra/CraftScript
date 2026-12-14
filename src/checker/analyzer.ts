@@ -19,6 +19,7 @@ import {
   isAssignable,
   isRecordType,
   isOptionalField,
+  removeNull,
   CraftType,
   makeUnion,
   tupleAlternatives,
@@ -230,14 +231,14 @@ export class SemanticAnalyzer {
     const currentLine = lines[line1 - 1] ?? '';
     const textBeforeCursor = currentLine.slice(0, col1 - 1);
 
-    const dotMatch = /([a-zA-Z_][a-zA-Z0-9_]*)\.\s*$/.exec(textBeforeCursor);
+    const dotMatch = /([a-zA-Z_][a-zA-Z0-9_]*)(\?\.|\.)\s*$/.exec(textBeforeCursor);
     if (dotMatch) {
       const targetName = dotMatch[1];
       const mod = this.modules.get(filePath) ?? this.findModuleByPath(filePath);
       const occurrence = mod?.nodeTypes ? this.findSymbolAt(filePath, line1, (dotMatch.index ?? 0) + 1) : null;
       const targetType = occurrence?.type ?? this.getTypeOfSymbol(filePath, targetName);
       if (targetType) {
-        return this.getCompletionsForType(targetType);
+        return this.getCompletionsForType(dotMatch[2] === '?.' ? removeNull(targetType) : targetType);
       }
       return [];
     }
@@ -423,7 +424,8 @@ export class SemanticAnalyzer {
         }
         case 'Member': {
           checkExpr(expr.object);
-          const objType = nodeTypes.get(expr.object) ?? (expr.object.kind === 'Identifier' ? this.getTypeOfSymbol(filePath, expr.object.name) : undefined);
+          const rawType = nodeTypes.get(expr.object) ?? (expr.object.kind === 'Identifier' ? this.getTypeOfSymbol(filePath, expr.object.name) : undefined);
+          const objType = rawType && expr.optional ? removeNull(rawType) : rawType;
           let memberType: CraftType = nodeTypes.get(expr) ?? { kind: 'primitive', name: 'string' };
           let memberDef: { filePath: string; line: number; column: number } | null = null;
           let isMethod = false;
@@ -486,6 +488,7 @@ export class SemanticAnalyzer {
           expr.entries.forEach((e) => checkExpr(e.kind === 'spread' ? e.expression : e.value));
           break;
         }
+        case 'OptionalChain':
         case 'Grouping':
           checkExpr(expr.expression);
           break;

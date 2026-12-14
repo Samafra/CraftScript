@@ -80,6 +80,7 @@ export enum TokenType {
   RBRACKET = 'RBRACKET', // ]
   COMMA = 'COMMA',       // ,
   QUESTION = 'QUESTION', // ?
+  OPTIONAL_DOT = 'OPTIONAL_DOT', // ?.
   COLON = 'COLON',       // :
   SEMICOLON = 'SEMICOLON', // ;
   DOT = 'DOT',           // .

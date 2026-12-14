@@ -169,9 +169,38 @@ campos declarados y compatibles del origen; un opcional ausente no
 sobrescribe valores anteriores y no puede completar un campo obligatorio.
 Para operar sobre el valor no nulo, guarda una lectura en una variable y
 compruébala; no se estrechan lecturas repetidas de campos mutables.
-Se admiten alias, genéricos, intersecciones y desestructuración. No se
-introducen el encadenamiento opcional, parámetros opcionales ni métodos
-opcionales. Ver `examples/propiedades_opcionales.csc`.
+Se admiten alias, genéricos, intersecciones y desestructuración. Ver
+`examples/propiedades_opcionales.csc`.
+
+### Encadenamiento opcional (H.2.A)
+
+```csc
+fn buscar(existe: boolean): Usuario | null {
+  if (existe) { return Usuario { id: 1, correo: "ada@example.com" }; }
+  return null;
+}
+let encontrado = buscar(false);
+print(encontrado?.correo?.toUpperCase());
+let fila: [number, string] | null = [42, "ok"];
+print(fila?.[0]);
+let doble: ((number) => number) | null = (n: number) => n * 2;
+print(doble?.(21));
+```
+
+`?.campo`, `?.[indice]` y `?.(argumentos)` protegen respectivamente el
+receptor, el índice o la función. `obj?.metodo()` protege el objeto y
+`obj.callback?.()` protege una función almacenada en un campo. Un receptor
+nullable añade `null` al tipo del resultado; si no es nullable, el tipo
+se conserva. Una llamada que devuelve `void` sigue siendo `void`.
+La cadena se corta al encontrar ausencia, sin evaluar accesos, índices ni
+argumentos posteriores. Los valores falsy se conservan; los paréntesis
+terminan la cadena. Si un miembro puede ser nulo por sí mismo, necesita
+su propio guard (`obj?.correo?.length`). `?.` no permite propiedades
+inexistentes, argumentos incompatibles o índices fuera de rango y no puede
+ser destino de una asignación o incremento. Un receptor de tipo únicamente
+`null` no tiene miembros comprobables. Se admite `fnGenerica?.<T>(valor)`.
+Los parámetros y métodos opcionales y el operador `??` siguen fuera de esta
+fase. Ver `examples/encadenamiento_opcional.csc`.
 
 ### Composición de tipos avanzados
 

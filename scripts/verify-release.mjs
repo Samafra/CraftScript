@@ -179,17 +179,18 @@ export interface Id { id:number; }
 export type View<T> = Id & Payload<T>;
 export struct Model<T>{ id:number; row?:[State,T]; }
 export fn make():View<number> { return Model<number>{id:1,row:["ok",42]}; }\n`);
-  writeFileSync(main, `import { make } from "./model";
+  writeFileSync(main, `import { make, View } from "./model";
 let model=make();
-const row=model.row;
-if(row!=null){print(row[1]);}\n`);
+print(model?.row?.[1]);
+let empty:View<number>|null=null;
+print(empty?.row?.[1]);\n`);
   writeFileSync(bad, 'struct A { n:number; value?:string; } let a=A{};\n');
   successful(run('check', main), 'check instalado');
-  assert.equal(successful(run('run', main), 'run instalado').trim(), '42');
+  assert.equal(successful(run('run', main), 'run instalado').trim(), '42\nnull');
   const output = join(workspace, 'compiled');
   successful(run('build', main, '-o', output), 'build instalado');
   assert.ok(readFileSync(join(output, 'main.js'), 'utf8').startsWith(`// Generado automáticamente por CraftScript v${manifest.version}`));
-  assert.equal(successful(node([join(output, 'main.js')], workspace), 'JS ESM generado').trim(), '42');
+  assert.equal(successful(node([join(output, 'main.js')], workspace), 'JS ESM generado').trim(), '42\nnull');
   assert.equal(run('fmt', main, '--check').status, 1);
   successful(run('fmt', main), 'fmt instalado');
   successful(run('fmt', main, '--check'), 'fmt --check instalado');
@@ -214,11 +215,18 @@ function smokeVsix(extensionRoot, workspace, fixture) {
       { jsonrpc: '2.0', id: 1, method: 'initialize' },
       open(goodUri, readFileSync(fixture.main, 'utf8')),
       open(badUri, readFileSync(fixture.bad, 'utf8')),
+      open(pathToFileURL(join(workspace, 'editing.csc')).href,
+        'struct A { n?:number; } let a:A|null=null;\nprint(a?.);'),
+      { jsonrpc: '2.0', id: 2, method: 'textDocument/completion', params: {
+        textDocument: { uri: pathToFileURL(join(workspace, 'editing.csc')).href },
+        position: { line: 1, character: 9 },
+      } },
     ]),
   }, executable), 'LSP extraído del VSIX'));
   assert.ok(responses.find(r => r.id === 1)?.result?.capabilities?.renameProvider);
   const diagnostics = uri => responses.find(r => r.method === 'textDocument/publishDiagnostics' && r.params.uri === uri)?.params.diagnostics;
   assert.deepEqual(diagnostics(goodUri), []);
+  assert.equal(responses.find(r => r.id === 2)?.result?.find(item => item.label === 'n')?.detail, 'number | null (opcional)');
   assert.match(diagnostics(badUri)?.[0]?.message ?? '', /campo obligatorio 'n'/);
   const formatted = successful(node(['--input-type=module', '-e',
     `import {formatCraftScript} from ${JSON.stringify(pathToFileURL(formatter).href)}; process.stdout.write(formatCraftScript('let x=1;'));`], workspace, {}, executable),

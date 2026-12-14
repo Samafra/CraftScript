@@ -63,6 +63,7 @@ import {
   unifyTypes,
   VOID_TYPE,
   hasTypeVar,
+  mentionsTypeVariables,
   UNKNOWN_TYPE,
   instantiateInterface,
   InterfaceType,
@@ -261,9 +262,13 @@ export class TypeChecker {
   private currentScope = new Scope();
   private currentReturnType: CraftType | null = null;
   private collectedReturns: CraftType[] | null = null;
+  private collectedReturnContext?: CraftType;
   private loopDepth = 0;
   private currentThisType: CraftType | null = null;
   private currentIsAsync = false;
+  // Variables frescas aún desconocidas durante la inferencia contextual de
+  // callbacks. No confundirlas con genéricos del ámbito de la función.
+  private contextualUnknowns: ReadonlySet<TypeVarType> = new Set();
   private exhaustiveMatches = new WeakSet<MatchStmt>();
   private exports = new Map<string, ExportedSymbol>();
   private declaredModules = new Map<string, Map<string, ExportedSymbol>>();
@@ -276,9 +281,11 @@ export class TypeChecker {
     this.currentScope = new Scope();
     this.currentReturnType = null;
     this.collectedReturns = null;
+    this.collectedReturnContext = undefined;
     this.loopDepth = 0;
     this.currentThisType = null;
     this.currentIsAsync = false;
+    this.contextualUnknowns = new Set();
     this.exhaustiveMatches = new WeakSet();
     this.nodeTypes.clear();
     this.fieldTypes.clear();
@@ -1492,7 +1499,7 @@ export class TypeChecker {
           if (!stmt.value) {
             this.collectedReturns.push(VOID_TYPE);
           } else {
-            this.collectedReturns.push(this.checkExpression(stmt.value));
+            this.collectedReturns.push(this.checkExpression(stmt.value, this.collectedReturnContext));
           }
           break;
         }
@@ -2250,6 +2257,154 @@ export class TypeChecker {
     return undefined;
   }
 
+  // Paréntesis no deben impedir que una flecha reciba su contexto.
+  private arrowInside(expr: Expression): ArrowFnExpr | undefined {
+    while (expr.kind === 'Grouping') expr = expr.expression;
+    return expr.kind === 'ArrowFn' ? expr : undefined;
+  }
+
+  private freshFunction(type: FunctionType): FunctionType {
+    const typeParams = (type.typeParams ?? []).map(tp => ({ kind: 'typeVar' as const, name: tp.name }));
+    const renaming = new Map<TypeVarType, CraftType>();
+    type.typeParams?.forEach((tp, idx) => renaming.set(tp, typeParams[idx]));
+    // Una llamada recursiva también necesita variables nuevas, distintas
+    // de las que representan los tipos del cuerpo que se está comprobando.
+    return {
+      ...type, typeParams,
+      params: type.params.map(p => substituteType(p, renaming)),
+      returnType: substituteType(type.returnType, renaming),
+    };
+  }
+
+  private inferCallTypes(pattern: CraftType, actual: CraftType, subst: Map<TypeVarType, CraftType>,
+      variables: ReadonlySet<TypeVarType>, keepKnown = false): void {
+    const proposed = new Map(subst);
+    unifyTypes(pattern, actual, proposed);
+    for (const variable of variables) {
+      if (keepKnown && subst.has(variable)) continue;
+      const candidate = proposed.get(variable);
+      // La deducción solo puede incorporar evidencia del argumento, no
+      // nombres frescos sin resolver ni parámetros de otros llamadores.
+      if (candidate && !mentionsTypeVariables(candidate, variables) &&
+          !mentionsTypeVariables(candidate, this.contextualUnknowns)) {
+        subst.set(variable, candidate);
+      }
+    }
+  }
+
+  // Una función genérica puede usarse como callback de un contrato
+  // concreto sin crear un wrapper runtime. Deducimos sus tipos a partir
+  // de los argumentos que el contrato enviará y, si falta evidencia,
+  // de su resultado esperado. No se generaliza una función no genérica.
+  private specializeCallback(source: FunctionType, target: FunctionType,
+      unknowns: ReadonlySet<TypeVarType>, inferReturn = true): FunctionType | undefined {
+    if (!source.typeParams?.length || target.typeParams?.length ||
+        requiredArgumentCount(source) > requiredArgumentCount(target) ||
+        source.params.length < target.params.length) return undefined;
+    const fresh = this.freshFunction(source);
+    const variables = new Set(fresh.typeParams);
+    const subst = new Map<TypeVarType, CraftType>();
+    target.params.forEach((_, idx) => {
+      const expected = parameterType(target, idx);
+      if (!mentionsTypeVariables(expected, unknowns)) {
+        this.inferCallTypes(parameterType(fresh, idx), expected, subst, variables);
+      }
+    });
+    if (inferReturn && !mentionsTypeVariables(target.returnType, unknowns)) {
+      this.inferCallTypes(fresh.returnType, target.returnType, subst, variables, true);
+    }
+    if ([...variables].some(tp => !subst.has(tp) || areTypesEqual(subst.get(tp)!, VOID_TYPE))) return undefined;
+    return this.validateResolvedType({
+      ...fresh, typeParams: undefined,
+      params: fresh.params.map(p => substituteType(p, subst)),
+      returnType: substituteType(fresh.returnType, subst),
+    }) as FunctionType;
+  }
+
+  private inferArgument(
+    index: number, expression: Expression, pattern: CraftType,
+    checked: Map<number, CraftType>, pending: Map<number, { expression: Expression; pattern: CraftType }>,
+    subst: Map<TypeVarType, CraftType>, variables: ReadonlySet<TypeVarType>,
+  ): void {
+    // Crear una flecha (incluidos los defaults) no ejecuta su cuerpo ni
+    // inicializadores. Una expresión genérica ordinaria sí se comprueba
+    // ahora; se especializará luego sin volver a comprobar sus efectos.
+    if (this.arrowInside(expression) && this.getExpectedFunctionType(pattern)) {
+      pending.set(index, { expression, pattern });
+      return;
+    }
+    const actual = this.checkExpression(expression, this.inferenceContext(pattern));
+    checked.set(index, actual);
+    if (actual.kind === 'function' && actual.typeParams?.length && this.getExpectedFunctionType(pattern)) {
+      pending.set(index, { expression, pattern });
+    } else {
+      this.inferCallTypes(pattern, actual, subst, variables);
+    }
+  }
+
+  private resolveDeferredCallbacks(
+    pending: Map<number, { expression: Expression; pattern: CraftType }>,
+    checked: Map<number, CraftType>,
+    subst: Map<TypeVarType, CraftType>, variables: ReadonlySet<TypeVarType>,
+  ): void {
+    // Resolver callbacks por dependencias: A -> B y B -> C, incluso si el
+    // consumidor de B aparece antes que el productor en los argumentos.
+    while (pending.size) {
+      let progress = false;
+      for (const [idx, { expression, pattern }] of pending) {
+        const partial = this.validateResolvedType(substituteType(pattern, subst));
+        const expected = this.getExpectedFunctionType(partial);
+        const unknowns = new Set([...this.contextualUnknowns, ...[...variables].filter(tp => !subst.has(tp))]);
+        let actual: CraftType;
+        const cached = checked.get(idx);
+        if (cached?.kind === 'function' && cached.typeParams?.length) {
+          if (expected && (requiredArgumentCount(cached) > requiredArgumentCount(expected) ||
+              cached.params.length < expected.params.length)) {
+            throw new CraftError('TypeChecker', 'Aridad incompatible del callback genérico',
+              expression.line, expression.column);
+          }
+          const specialized = expected && this.specializeCallback(cached, expected, unknowns);
+          if (!specialized) continue;
+          actual = specialized;
+        } else {
+          const arrow = this.arrowInside(expression)!;
+          // Anotaciones y valores por defecto pueden aportar los tipos
+          // que todavía no se han deducido de otros argumentos/campos.
+          if (!arrow.params.every((p, i) => p.typeAnnotation || p.defaultValue ||
+              (expected?.params[i] && !mentionsTypeVariables(parameterType(expected, i), unknowns)))) continue;
+          const previous = this.contextualUnknowns;
+          this.contextualUnknowns = unknowns;
+          try {
+            actual = this.checkExpression(expression, partial);
+          } finally {
+            this.contextualUnknowns = previous;
+          }
+        }
+        // Un resultado síncrono no aporta la evidencia que exige
+        // Promise<R>. Dar un error de contrato en lugar de decir solo
+        // que no se pudo deducir R.
+        if (expected?.returnType.kind === 'promise' && actual.kind === 'function' &&
+            actual.returnType.kind !== 'promise' &&
+            !(actual.returnType.kind === 'union' && actual.returnType.types.every(t => t.kind === 'promise'))) {
+          throw new CraftError('TypeChecker',
+            'Retorno incompatible del callback: se esperaba una Promise',
+            expression.line, expression.column);
+        }
+        checked.set(idx, actual);
+        this.nodeTypes.set(expression, actual);
+        this.inferCallTypes(pattern, actual, subst, variables, true);
+        pending.delete(idx);
+        progress = true;
+      }
+      if (!progress) {
+        const { expression } = pending.values().next().value!;
+        throw new CraftError('TypeChecker',
+          'No se pudo inferir el tipo del callback; añade una anotación o argumentos de tipo explícitos <...>',
+          expression.line, expression.column);
+      }
+    }
+  }
+
   // Los inicializadores se comprueban antes del cuerpo, en orden de
   // izquierda a derecha. No pueden suspender la inicialización de parámetros.
   private bindParameters(params: (Param | ArrowParam)[], types: (CraftType | undefined)[]): CraftType[] {
@@ -2327,9 +2482,13 @@ export class TypeChecker {
           );
         }
       } else if (paramSource && idx < paramSource.length) {
-        resolvedParam = param.hasDefault && !forcedParamTypes && expectedFn
+        const contextualParam = param.hasDefault && !forcedParamTypes && expectedFn
           ? parameterType(expectedFn, idx) : paramSource[idx];
-      } else if (!param.defaultValue) {
+        if (!mentionsTypeVariables(contextualParam, this.contextualUnknowns)) {
+          resolvedParam = contextualParam;
+        }
+      }
+      if (!resolvedParam && !param.defaultValue) {
         throw new CraftError(
           'TypeChecker',
           `No se pudo inferir el tipo del parámetro '${param.name}'; añade una anotación (ej: ${param.name}: number)`,
@@ -2346,11 +2505,20 @@ export class TypeChecker {
     if (isAsync && declaredReturn && declaredReturn.kind !== 'promise') {
       throw new CraftError('TypeChecker', "Una función flecha 'async' debe retornar 'Promise<T>'", expr.line, expr.column);
     }
+    // En un callback (T) => U, T puede estar resuelto y U seguir siendo
+    // una incógnita del llamador. El cuerpo aporta la evidencia para U.
     const contextualReturn = !allowAnyReturn ? expectedFn?.returnType : undefined;
     const explicitReturn = isAsync && declaredReturn?.kind === 'promise' ? declaredReturn.valueType : declaredReturn;
-    const targetReturn = explicitReturn ?? (isAsync
+    const contextualValue = isAsync
       ? contextualReturn?.kind === 'promise' ? contextualReturn.valueType : undefined
-      : contextualReturn);
+      : contextualReturn;
+    const targetReturn = explicitReturn ?? (contextualValue &&
+      !mentionsTypeVariables(contextualValue, this.contextualUnknowns) ? contextualValue : undefined);
+    // Aunque el resultado todavía no sea comprobable, su forma puede
+    // contextualizar una flecha devuelta o una tupla literal. La comprobación
+    // definitiva se hace al cerrar la sustitución del llamador.
+    const returnHint = targetReturn ?? ((this.getExpectedFunctionType(contextualValue) ||
+      this.getExpectedTupleType(contextualValue)) ? contextualValue : undefined);
     // JS adopta las promesas devueltas por funciones asíncronas.
     const awaited = (type: CraftType): CraftType =>
       isAsync ? this.awaitedType(type) : type;
@@ -2358,6 +2526,7 @@ export class TypeChecker {
     const previousScope = this.currentScope;
     const previousReturnType = this.currentReturnType;
     const previousCollected = this.collectedReturns;
+    const previousReturnContext = this.collectedReturnContext;
     const previousLoopDepth = this.loopDepth;
     const previousIsAsync = this.currentIsAsync;
 
@@ -2373,7 +2542,7 @@ export class TypeChecker {
       // Las posiciones inferidas desde su default no son anulables por omisión.
       bindings.forEach((type, idx) => { resolvedParams[idx] ??= type; });
       if (expr.body.kind !== 'Block') {
-        const bodyType = awaited(this.checkExpression(expr.body, targetReturn));
+        const bodyType = awaited(this.checkExpression(expr.body, returnHint));
         if (explicitReturn) {
           if (areTypesEqual(explicitReturn, VOID_TYPE) && !areTypesEqual(bodyType, VOID_TYPE)) {
             throw new CraftError(
@@ -2422,6 +2591,7 @@ export class TypeChecker {
         } else {
           this.currentReturnType = null;
           this.collectedReturns = [];
+          this.collectedReturnContext = returnHint;
           this.checkStatements(expr.body.statements);
           const returns = this.collectedReturns.map(awaited);
 
@@ -2458,6 +2628,7 @@ export class TypeChecker {
       this.currentScope = previousScope;
       this.currentReturnType = previousReturnType;
       this.collectedReturns = previousCollected;
+      this.collectedReturnContext = previousReturnContext;
       this.loopDepth = previousLoopDepth;
       this.currentIsAsync = previousIsAsync;
     }
@@ -2473,7 +2644,11 @@ export class TypeChecker {
   }
 
   private checkExpression(expr: Expression, expectedType?: CraftType): CraftType {
-    const type = this.validateResolvedType(this.computeExpression(expr, expectedType));
+    let type = this.validateResolvedType(this.computeExpression(expr, expectedType));
+    const expectedFn = this.getExpectedFunctionType(expectedType);
+    if (type.kind === 'function' && type.typeParams?.length && expectedFn) {
+      type = this.specializeCallback(type, expectedFn, this.contextualUnknowns) ?? type;
+    }
     this.nodeTypes.set(expr, type);
     if ((expr.kind === 'Call' && this.callMayMutateBindings(expr)) || expr.kind === 'Await') {
       this.currentScope.invalidateMutableNarrowing();
@@ -2571,45 +2746,44 @@ export class TypeChecker {
             targetStruct = instantiateStruct(baseStruct, resolvedArgs);
           } else {
             const inferred = new Map<TypeVarType, CraftType>();
+            const fresh = baseStruct.typeParams.map(tp => ({ kind: 'typeVar' as const, name: tp.name }));
+            const variables = new Set(fresh);
+            const renaming = new Map<TypeVarType, CraftType>(baseStruct.typeParams.map((tp, idx) => [tp, fresh[idx]]));
+            const pending = new Map<number, { expression: Expression; pattern: CraftType }>();
+            const fieldPattern = (name: string): CraftType | undefined => {
+              const type = baseStruct.fields.get(name);
+              return type && substituteType(type, renaming);
+            };
 
             expr.entries.forEach((entry, idx) => {
               if (entry.kind === 'spread') {
                 const spreadType = this.checkExpression(entry.expression);
                 preChecked.set(idx, spreadType);
-                if (
-                  spreadType.kind === 'struct' &&
-                  spreadType.genericBase === baseStruct &&
-                  spreadType.typeArgs
-                ) {
-                  baseStruct.typeParams!.forEach((tp, i) => {
-                    unifyTypes(tp, spreadType.typeArgs![i], inferred);
-                  });
+                if (spreadType.kind === 'struct' &&
+                    spreadType.genericBase === baseStruct && spreadType.typeArgs) {
+                  fresh.forEach((tp, i) =>
+                    this.inferCallTypes(tp, spreadType.typeArgs![i], inferred, variables));
                 } else if (isRecordType(spreadType)) {
                   for (const [k, sField] of spreadType.fields) {
-                    const pat = baseStruct.fields.get(k);
-                    if (pat) unifyTypes(pat, sField, inferred);
+                    const pat = fieldPattern(k);
+                    if (pat) this.inferCallTypes(pat, sField, inferred, variables);
                   }
                 }
               } else {
-                const pattern = baseStruct.fields.get(entry.name);
+                const pattern = fieldPattern(entry.name);
                 if (!pattern) {
                   throw new CraftError(
                     'TypeChecker',
                     `El struct '${expr.structName}' no tiene el campo '${entry.name}'`,
-                    entry.line,
-                    entry.column
+                    entry.line, entry.column,
                   );
                 }
-                const actual = this.checkExpression(
-                  entry.value,
-                  this.inferenceContext(pattern)
-                );
-                preChecked.set(idx, actual);
-                unifyTypes(pattern, actual, inferred);
+                this.inferArgument(idx, entry.value, pattern, preChecked, pending, inferred, variables);
               }
             });
+            this.resolveDeferredCallbacks(pending, preChecked, inferred, variables);
 
-            const resolvedArgs = baseStruct.typeParams.map((tp) => {
+            const resolvedArgs = fresh.map((tp) => {
               const t = inferred.get(tp);
               if (!t) {
                 throw new CraftError(
@@ -3215,13 +3389,15 @@ export class TypeChecker {
     this.assertFunctionArity(calleeType, expr.args.length, expr.line, expr.column);
 
     if (calleeType.typeParams && calleeType.typeParams.length > 0) {
+      const signature = this.freshFunction(calleeType);
+      const variables = new Set(signature.typeParams);
       const subst = new Map<TypeVarType, CraftType>();
 
       if (expr.typeArgs && expr.typeArgs.length > 0) {
-        if (expr.typeArgs.length !== calleeType.typeParams.length) {
+        if (expr.typeArgs.length !== signature.typeParams!.length) {
           throw new CraftError(
             'TypeChecker',
-            `Se esperaban ${calleeType.typeParams.length} argumento(s) de tipo, se recibieron ${expr.typeArgs.length}`,
+            `Se esperaban ${signature.typeParams!.length} argumento(s) de tipo, se recibieron ${expr.typeArgs.length}`,
             expr.line,
             expr.column
           );
@@ -3236,11 +3412,11 @@ export class TypeChecker {
               argNode.column
             );
           }
-          subst.set(calleeType.typeParams![idx], resolved);
+          subst.set(signature.typeParams![idx], resolved);
         });
 
         expr.args.forEach((arg, idx) => {
-          const expectedParam = this.validateResolvedType(substituteType(parameterType(calleeType, idx), subst));
+          const expectedParam = this.validateResolvedType(substituteType(parameterType(signature, idx), subst));
           const argType = this.checkExpression(arg, expectedParam);
           if (!isAssignable(expectedParam, argType)) {
             throw new CraftError(
@@ -3252,33 +3428,14 @@ export class TypeChecker {
           }
         });
       } else {
-        const argTypes: Array<CraftType | undefined> = new Array(expr.args.length).fill(undefined);
+        const argTypes = new Map<number, CraftType>();
+        const pending = new Map<number, { expression: Expression; pattern: CraftType }>();
+        // Los argumentos ordinarios se comprueban en orden de fuente.
+        expr.args.forEach((arg, idx) =>
+          this.inferArgument(idx, arg, parameterType(signature, idx), argTypes, pending, subst, variables));
+        this.resolveDeferredCallbacks(pending, argTypes, subst, variables);
 
-        // Pasada 1: inferir desde argumentos normales
-        expr.args.forEach((arg, idx) => {
-          const isUnannotatedArrow =
-            arg.kind === 'ArrowFn' && arg.params.some((p) => !p.typeAnnotation);
-          if (isUnannotatedArrow) return;
-
-          const paramPattern = parameterType(calleeType, idx);
-          const actual = this.checkExpression(
-            arg,
-            this.inferenceContext(paramPattern)
-          );
-          argTypes[idx] = actual;
-          unifyTypes(paramPattern, actual, subst);
-        });
-
-        // Pasada 2: inferir desde callbacks con lo ya deducido
-        expr.args.forEach((arg, idx) => {
-          if (argTypes[idx] !== undefined) return;
-          const partialParam = this.validateResolvedType(substituteType(parameterType(calleeType, idx), subst));
-          const actual = this.checkExpression(arg, partialParam);
-          argTypes[idx] = actual;
-          unifyTypes(parameterType(calleeType, idx), actual, subst);
-        });
-
-        for (const tp of calleeType.typeParams) {
+        for (const tp of signature.typeParams!) {
           if (!subst.has(tp)) {
             throw new CraftError(
               'TypeChecker',
@@ -3295,8 +3452,8 @@ export class TypeChecker {
         }
 
         expr.args.forEach((arg, idx) => {
-          const expectedParam = this.validateResolvedType(substituteType(parameterType(calleeType, idx), subst));
-          const actual = argTypes[idx]!;
+          const expectedParam = this.validateResolvedType(substituteType(parameterType(signature, idx), subst));
+          const actual = argTypes.get(idx)!;
           if (!isAssignable(expectedParam, actual)) {
             throw new CraftError(
               'TypeChecker',
@@ -3308,7 +3465,7 @@ export class TypeChecker {
         });
       }
 
-      return substituteType(calleeType.returnType, subst, {
+      return substituteType(signature.returnType, subst, {
         line: expr.line, column: expr.column, filePath: this.filePath || undefined,
       });
     }
@@ -3582,10 +3739,32 @@ export class TypeChecker {
           ? { kind: 'function', params: [elemType], returnType: expectedReturn }
           : undefined;
 
-        const cbType =
-          cbArg.kind === 'ArrowFn'
-            ? this.checkArrowFn(cbArg, expectedFn, [elemType], allowAnyReturn)
-            : this.checkExpression(cbArg, expectedFn);
+        const arrow = this.arrowInside(cbArg);
+        let cbType: CraftType;
+        if (arrow) {
+          cbType = this.validateResolvedType(this.checkArrowFn(arrow, expectedFn, [elemType], allowAnyReturn));
+          // Mantener los mapas semánticos tanto para la flecha como para
+          // cada agrupación; el LSP ve el mismo tipo que el compilador.
+          let current = cbArg;
+          while (true) {
+            this.nodeTypes.set(current, cbType);
+            if (current.kind !== 'Grouping') break;
+            current = current.expression;
+          }
+        } else {
+          cbType = this.checkExpression(cbArg, expectedFn);
+          if (cbType.kind === 'function' && cbType.typeParams?.length) {
+            const specialized = this.specializeCallback(cbType,
+              { kind: 'function', params: [elemType], returnType: expectedReturn ?? UNKNOWN_TYPE },
+              this.contextualUnknowns, !!expectedReturn);
+            if (!specialized) {
+              throw new CraftError('TypeChecker', `No se pudo inferir el callback genérico de '${method}'`,
+                cbArg.line, cbArg.column);
+            }
+            cbType = specialized;
+            this.nodeTypes.set(cbArg, cbType);
+          }
+        }
 
         if (cbType.kind !== 'function') {
           throw new CraftError(

@@ -1120,16 +1120,22 @@ export class SemanticAnalyzer {
     }
 
     if (type.kind === 'array') {
+      const element = typeToString(type.elementType);
+      const array = typeToString(type);
       return [
         { label: 'length', kind: 'field', detail: 'number' },
-        { label: 'push', kind: 'method', detail: '(item: T) => number' },
-        { label: 'pop', kind: 'method', detail: '() => T' },
-        { label: 'map', kind: 'method', detail: '(cb: (item: T) => U) => U[]' },
-        { label: 'filter', kind: 'method', detail: '(cb: (item: T) => boolean) => T[]' },
-        { label: 'find', kind: 'method', detail: '(cb: (item: T) => boolean) => T | null' },
-        { label: 'includes', kind: 'method', detail: '(item: T) => boolean' },
+        { label: 'push', kind: 'method', detail: `(item: ${element}) => number` },
+        { label: 'pop', kind: 'method', detail: `() => ${element}` },
+        { label: 'map', kind: 'method', detail: `(cb: (item: ${element}) => U) => U[]` },
+        { label: 'filter', kind: 'method', detail: `(cb: (item: ${element}) => boolean) => ${array}` },
+        { label: 'find', kind: 'method', detail: `(cb: (item: ${element}) => boolean) => ${element} | null` },
+        { label: 'forEach', kind: 'method', detail: `(cb: (item: ${element}) => void) => void` },
+        { label: 'some', kind: 'method', detail: `(cb: (item: ${element}) => boolean) => boolean` },
+        { label: 'every', kind: 'method', detail: `(cb: (item: ${element}) => boolean) => boolean` },
+        { label: 'includes', kind: 'method', detail: `(item: ${element}) => boolean` },
+        { label: 'indexOf', kind: 'method', detail: `(item: ${element}) => number` },
         { label: 'join', kind: 'method', detail: '(sep: string) => string' },
-        { label: 'slice', kind: 'method', detail: '(start: number, end?: number) => T[]' },
+        { label: 'slice', kind: 'method', detail: `(start: number, end?: number) => ${array}` },
       ];
     }
 

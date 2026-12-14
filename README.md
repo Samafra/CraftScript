@@ -287,6 +287,61 @@ válidos para el tipo declarado; no infieren argumentos de tipo omitidos.
 
 Ver `examples/valores_por_defecto.csc`.
 
+### Callbacks (H.2.E)
+
+```csc
+type Transformar<T, R> = (T) => R;
+
+fn aplicar<T, R>(valor: T, accion: Transformar<T, R>): R {
+  return accion(valor);
+}
+fn identidad<T>(valor: T): T {
+  return valor;
+}
+print(aplicar(21, (n) => n * 2));
+print(aplicar("hola", identidad));
+
+fn crearMultiplicador(factor: number): (number) => number {
+  return (valor) => valor * factor;
+}
+let triple = crearMultiplicador(3);
+print(triple(5));
+
+async fn aplicarAsync<T, R>(valor: T, cb: (T) => Promise<R>): Promise<R> {
+  return await cb(valor);
+}
+```
+
+La inferencia contextual deduce entradas y resultados de las flechas en
+funciones y structs genéricos, también si varios callbacks dependen de
+los resultados de otros. Conserva el orden de evaluación de los
+argumentos y el contrato de aridad (obligatorios, opcionales y defaults).
+Los parámetros anotados y los defaults de las flechas pueden aportar
+evidencia adicional. Si no se logra deducir un tipo sin ambigüedad, hay
+que indicar una anotación o argumentos genéricos explícitos.
+
+Una función genérica existente puede especializarse al utilizarla en
+una firma concreta, como `let f: (number) => number = identidad;`.
+También puede reutilizarse en `map`, `filter`, `find`, `some`, `every`
+y `forEach` si cumple su contrato. No se crea un wrapper en esta
+especialización: la comprobación es estática. Se admiten callbacks
+devueltos por funciones, cierres léxicos, agrupaciones y aliases.
+
+Se comprueban contravarianza de parámetros y covarianza de resultados
+en todas las firmas monomórficas, con aridades compatibles; los campos
+mutables y arreglos conservan la invariancia. La inferencia no convierte
+un callback no genérico en uno polimórfico. Las flechas no declaran sus
+propios parámetros genéricos ni se introduce sintaxis para firmas
+polimórficas explícitas en esta fase.
+
+Los callbacks de colecciones mantienen su único argumento de elemento
+(no reciben índice ni colección). `map` con un callback async devuelve
+un arreglo de promesas: sus resultados pueden esperarse con `await`.
+Los predicados exigen booleanos síncronos y `forEach` no espera promesas;
+para ejecución asíncrona secuencial se puede iterar con `for` y `await`.
+
+Ver `examples/callbacks.csc`.
+
 ### Composición de tipos avanzados
 
 `examples/tipos_avanzados.csc` combina alias genéricos, literales,

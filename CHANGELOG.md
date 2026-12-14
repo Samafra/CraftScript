@@ -15,6 +15,7 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 - Encadenamiento opcional de miembros, llamadas e índices con cortocircuito y resultado null (H.2.A).
 - Parámetros opcionales anulables en funciones, métodos, flechas, firmas y declaraciones externas (H.2.B).
 - Valores por defecto personalizados, inferencia en flechas y contratos omitibles no anulables (H.2.D).
+- Inferencia y especialización contextual de callbacks genéricos, cierres devueltos y callbacks async (H.2.E).
 - Ejemplo integrado de las cinco ampliaciones.
 - Preparación local de la pareja de paquetes CLI y VSIX, instalación aislada,
   verificación de contenido y sumas SHA-256.
@@ -27,6 +28,7 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 - Navegación semántica entre declaraciones homónimas de distintos módulos.
 - Resaltado, diagnósticos, formateo, hover y completado de los tipos avanzados.
 - Auditoría conjunta de opcionales y completado de cadenas, llamadas e índices (H.2.C).
+- Compatibilidad de todas las firmas monomórficas y completado de callbacks de colecciones con sus tipos reales (H.2.E).
 
 ### Límites
 

@@ -680,3 +680,52 @@ El analizador semántico visita la expresión inicializadora antes de
 registrar el parámetro. Las pruebas cubren firma, hover, navegación,
 formato, orden y efectos de evaluación, métodos, genéricos, callbacks,
 ESM y async. La candidata permanece en 1.2.0.
+
+
+## 22. Fase H.2.E — ampliación de callbacks
+
+La comprobación de funciones y structs genéricos distingue los
+parámetros de tipo del ámbito léxico de las incógnitas frescas creadas
+para cada instanciación. Se deducen primero los argumentos ordinarios
+en orden de fuente y después los callbacks cuya entrada es conocida,
+aunque su resultado siga abierto. Las anotaciones y defaults de
+flechas también pueden proporcionar evidencia. El solver aplaza los
+callbacks dependientes hasta que existan sus entradas y termina con
+un diagnóstico si ninguna deducción progresa. No se evalúa ni se
+recomprueba una expresión ordinaria al especializarla. La comprobación
+final de cada argumento/campo usa los tipos sustituidos.
+
+Las flechas reciben los tipos contextuales conocidos, no variables
+de inferencia sin resolver. Si el retorno está abierto, se infiere
+desde el cuerpo; las formas de función y tupla siguen proporcionando
+contexto a los retornos anidados. Se preservan las reglas de retorno
+total, el tipo efectivo de cada parámetro, el scope de cierres y las
+reglas de await/Promise. Una llamada recursiva y una construcción del
+mismo struct desde uno de sus métodos conservan correctamente los
+genéricos del ámbito exterior.
+
+Al usar una función genérica en un contrato monomórfico, el checker
+deduce su especialización a partir de las entradas esperadas y, si
+es necesario, del resultado. No hay conversión global en isAssignable,
+ni escapado de variables ligadas de un callback al llamador. Se exige
+que todos sus argumentos genéricos sean deducibles y válidos; el
+resultado especializado se comprueba contra el contrato real. Si
+los tipos son incompatibles o no se pueden deducir, se rechaza.
+Las firmas monomórficas, incluso sin parámetros omitibles, aplican
+contravarianza y covarianza con la cobertura completa de aridades
+de H.2.B/H.2.D. Los campos mutables y colecciones siguen invariantes.
+
+Los métodos nativos de colecciones mantienen la infraestructura de
+una llamada con un solo argumento: la especialización genérica no
+requiere cambiar el JavaScript. Los callbacks en map pueden retornar
+Promise y los predicados requieren booleanos. forEach no espera
+promesas, como antes. No se añade sintaxis de flechas genéricas,
+firmas explícitamente polimórficas ni referencias de métodos como
+valores en este bloque. Las deducciones ambiguas exigen anotación.
+
+Se registran los tipos inferidos de flechas agrupadas también cuando
+actúan como callbacks de arrays; el LSP muestra el tipo concreto de
+elemento en las firmas de los métodos y completa forEach, some y
+every. Las pruebas verifican inferencia, varianza, aridad, orden de
+efectos, cierres, genéricos, async, ESM y análisis semántico. La
+candidata permanece en 1.2.0.

@@ -529,12 +529,12 @@ export function isAssignable(
     return true;
   }
 
-  // Para firmas solo obligatorias se conserva la igualdad anterior. La
-  // adaptación nueva admite un rango de aridades seguro, sin convertir
-  // funciones genéricas en firmas monomórficas de forma implícita.
+  // Contravarianza de parámetros y covarianza del resultado también en
+  // firmas obligatorias. No se pierde el contrato de aridad ni se convierte
+  // un valor polimórfico en monomórfico aquí: eso requiere contextualización
+  // de una expresión concreta, no una conversión de campos mutables.
   if (target.kind === 'function' && source.kind === 'function' &&
-      !target.typeParams?.length && !source.typeParams?.length &&
-      (requiredArgumentCount(target) < target.params.length || requiredArgumentCount(source) < source.params.length)) {
+      !target.typeParams?.length && !source.typeParams?.length) {
     return acceptsSignature(target, source, activePairs);
   }
 
@@ -710,6 +710,26 @@ export function hasTypeVar(type: CraftType): boolean {
   }
 }
 
+// A diferencia de hasTypeVar, distingue las variables que estamos
+// deduciendo en una llamada de los parámetros ya válidos del ámbito léxico.
+export function mentionsTypeVariables(type: CraftType, variables: ReadonlySet<TypeVarType>): boolean {
+  if (!variables.size) return false;
+  switch (type.kind) {
+    case 'typeVar': return variables.has(type);
+    case 'promise': return mentionsTypeVariables(type.valueType, variables);
+    case 'array': return mentionsTypeVariables(type.elementType, variables);
+    case 'tuple': return type.elements.some(t => mentionsTypeVariables(t, variables));
+    case 'union':
+    case 'intersection': return type.types.some(t => mentionsTypeVariables(t, variables));
+    case 'function':
+      return type.params.some(t => mentionsTypeVariables(t, variables)) ||
+        mentionsTypeVariables(type.returnType, variables);
+    case 'struct':
+    case 'interface': return !!type.typeArgs?.some(t => mentionsTypeVariables(t, variables));
+    default: return false;
+  }
+}
+
 export function unifyTypes(
   pattern: CraftType,
   actual: CraftType,
@@ -762,6 +782,9 @@ export function unifyTypes(
   }
 
   if (pattern.kind === 'function' && actual.kind === 'function') {
+    // No introducir los parámetros ligados de otra función en la
+    // sustitución del llamador. El checker especializa primero callbacks.
+    if (actual.typeParams?.length || pattern.typeParams?.length) return;
     if (requiredArgumentCount(actual) <= requiredArgumentCount(pattern) && actual.params.length >= pattern.params.length) {
       pattern.params.forEach((pp, idx) => unifyTypes(pp, actual.params[idx], inferred));
       unifyTypes(pattern.returnType, actual.returnType, inferred);

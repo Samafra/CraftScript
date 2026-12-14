@@ -74,7 +74,7 @@ interface SymbolInfo {
 
 // Restricción de bindings del backend ESM estricto. Los nombres de miembros
 // y los nombres puramente de tipo no son bindings JS y no se restringen.
-const JS_RESERVED_BINDINGS = new Set([
+export const JS_RESERVED_BINDINGS = new Set([
   'await', 'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger',
   'default', 'delete', 'do', 'else', 'enum', 'export', 'extends', 'false', 'finally',
   'for', 'function', 'if', 'implements', 'import', 'in', 'instanceof', 'interface',

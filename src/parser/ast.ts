@@ -103,6 +103,8 @@ export type Statement =
   export interface ImportSpecifier extends Position {
   imported: string;
   local: string;
+  // Posición exacta del alias explícito, incluso si coincide con el nombre importado.
+  aliasPosition?: Position;
   isTypeOnly?: boolean;
 }
 

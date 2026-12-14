@@ -4,39 +4,20 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
-function findLspServerPath() {
-  try {
-    const realExtDir = fs.realpathSync(__dirname);
-    const localLsp = path.resolve(realExtDir, '..', 'build', 'lsp.js');
-    if (fs.existsSync(localLsp)) return localLsp;
-  } catch {
-    // Ignorar
-  }
-
-  const folders = vscode.workspace.workspaceFolders || [];
-  for (const folder of folders) {
-    const candidate = path.join(folder.uri.fsPath, 'build', 'lsp.js');
-    if (fs.existsSync(candidate)) return candidate;
-  }
-
-  return null;
-}
-
-function findFormatterPath() {
-  const lspPath = findLspServerPath();
-  if (!lspPath) return null;
-  const candidate = path.join(path.dirname(lspPath), 'formatter', 'formatter.js');
-  return fs.existsSync(candidate) ? candidate : null;
-}
-
 function activate(context) {
+  // La extensión no ejecuta ni importa código del workspace. También se
+  // desactiva explícitamente en modo restringido (Workspace Trust).
+  if (!vscode.workspace.isTrusted) return;
+
   const output = vscode.window.createOutputChannel('CraftScript');
+  context.subscriptions.push(output);
   output.appendLine('[CraftScript] Extensión activada.');
 
-  const lspPath = findLspServerPath();
-  if (!lspPath) {
+  const lspPath = path.join(context.extensionPath, 'build', 'lsp.js');
+  const formatterPath = path.join(context.extensionPath, 'build', 'formatter', 'formatter.js');
+  if (!fs.existsSync(lspPath) || !fs.existsSync(formatterPath)) {
     vscode.window.showWarningMessage(
-      'CraftScript LSP: no se encontró build/lsp.js. Ejecuta "npm run build" en el proyecto.'
+      'CraftScript: falta el servidor incluido. Reinstala la extensión o ejecuta "npm run prepare:vscode" desde su repositorio de desarrollo.'
     );
     return;
   }
@@ -45,6 +26,7 @@ function activate(context) {
   context.subscriptions.push(diagnostics);
 
   const server = spawn(process.execPath, [lspPath], {
+    cwd: context.extensionPath,
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
@@ -57,25 +39,65 @@ function activate(context) {
   const timers = new Map();
 
   function sendMessage(payload) {
-    if (!server.stdin.writable) return;
+    if (!server.stdin.writable) return false;
     const json = JSON.stringify(payload);
     const byteLength = Buffer.byteLength(json, 'utf-8');
     server.stdin.write(`Content-Length: ${byteLength}\r\n\r\n${json}`);
+    return true;
   }
 
+  function failPending(error) {
+    for (const { reject, timer } of pendingRequests.values()) {
+      clearTimeout(timer);
+      reject(error);
+    }
+    pendingRequests.clear();
+  }
+
+  server.on('error', (err) => {
+    output.appendLine(`[LSP Error] ${err.message}`);
+    failPending(err);
+  });
+  server.on('exit', () => failPending(new Error('El servidor CraftScript se ha detenido')));
+  server.stdin.on('error', (err) => failPending(err));
+
   function sendRequest(method, params) {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
+      // Antes de renombrar, sincronizar también cambios aún en debounce
+      // en otros documentos abiertos.
+      if (method === 'textDocument/rename' || method === 'textDocument/prepareRename') {
+        for (const doc of vscode.workspace.textDocuments) {
+          if (doc.languageId !== 'craftscript') continue;
+          const key = doc.uri.toString();
+          if (timers.has(key)) clearTimeout(timers.get(key));
+          timers.delete(key);
+          sendMessage({ jsonrpc: '2.0', method: 'textDocument/didChange', params: {
+            textDocument: { uri: key, version: doc.version },
+            contentChanges: [{ text: doc.getText() }],
+          } });
+        }
+      }
       const id = nextId++;
-      pendingRequests.set(id, resolve);
-      sendMessage({ jsonrpc: '2.0', id, method, params });
+      const timer = setTimeout(() => {
+        pendingRequests.delete(id);
+        reject(new Error('Tiempo de espera agotado del servidor CraftScript'));
+      }, 15000);
+      pendingRequests.set(id, { resolve, reject, timer });
+      if (!sendMessage({ jsonrpc: '2.0', id, method, params })) {
+        clearTimeout(timer);
+        pendingRequests.delete(id);
+        reject(new Error('El servidor CraftScript no está disponible'));
+      }
     });
   }
 
   function handleMessage(msg) {
     if (msg.id !== undefined && pendingRequests.has(msg.id)) {
-      const resolve = pendingRequests.get(msg.id);
+      const { resolve, reject, timer } = pendingRequests.get(msg.id);
       pendingRequests.delete(msg.id);
-      resolve(msg.result);
+      clearTimeout(timer);
+      if (msg.error) reject(new Error(msg.error.message));
+      else resolve(msg.result);
       return;
     }
 
@@ -127,7 +149,14 @@ function activate(context) {
     jsonrpc: '2.0',
     id: nextId++,
     method: 'initialize',
-    params: { processId: process.pid, rootUri: null, capabilities: {} },
+    params: {
+      processId: process.pid,
+      rootUri: vscode.workspace.workspaceFolders?.[0]?.uri.toString() ?? null,
+      workspaceFolders: (vscode.workspace.workspaceFolders || []).map(folder => ({
+        uri: folder.uri.toString(), name: folder.name,
+      })),
+      capabilities: {},
+    },
   });
 
   function notifyOpen(doc) {
@@ -171,14 +200,8 @@ function activate(context) {
     notifyOpen(doc);
   }
 
-  // Función de formateo directo e infalible
+  // El formateador pertenece al mismo paquete que el servidor.
   async function formatDocumentDirectly(doc) {
-    const formatterPath = findFormatterPath();
-    if (!formatterPath) {
-      output.appendLine('[Formatter Error] No se encontró build/formatter/formatter.js');
-      return [];
-    }
-
     try {
       const fileUrl = pathToFileURL(formatterPath).href;
       const { formatCraftScript } = await import(fileUrl);
@@ -205,7 +228,11 @@ function activate(context) {
   }
 
   context.subscriptions.push(
-    output,
+    vscode.workspace.onDidChangeWorkspaceFolders((event) => {
+      const map = (folders) => folders.map(folder => ({ uri: folder.uri.toString(), name: folder.name }));
+      sendMessage({ jsonrpc: '2.0', method: 'workspace/didChangeWorkspaceFolders',
+        params: { event: { added: map(event.added), removed: map(event.removed) } } });
+    }),
     vscode.workspace.onDidOpenTextDocument(notifyOpen),
     vscode.workspace.onDidChangeTextDocument((e) => scheduleChange(e.document)),
     vscode.workspace.onDidSaveTextDocument((doc) => {
@@ -346,6 +373,7 @@ function activate(context) {
       dispose() {
         for (const t of timers.values()) clearTimeout(t);
         timers.clear();
+        failPending(new Error('Extensión CraftScript desactivada'));
         server.kill();
       },
     }

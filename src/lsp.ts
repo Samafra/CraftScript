@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 
-import { existsSync, readFileSync } from 'node:fs';
-import { basename } from 'node:path';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SemanticAnalyzer } from './checker/analyzer.js';
-import { compileProject } from './compiler.js';
+import { compileProject, CompiledModule } from './compiler.js';
 import { Lexer } from './lexer/lexer.js';
 import { Parser } from './parser/parser.js';
 import { CraftError } from './utils/errors.js';
@@ -28,6 +28,7 @@ interface LspDiagnostic {
 }
 
 const openDocuments = new Map<string, string>();
+const workspaceRoots = new Set<string>();
 let inputBuffer: Buffer = Buffer.alloc(0);
 
 function sendMessage(payload: object): void {
@@ -129,6 +130,84 @@ function getAnalyzer(fsPath: string, text: string): SemanticAnalyzer {
   }
 }
 
+// Buscar consumidores inversos en las carpetas del workspace; sin workspace,
+// se limita a la carpeta del documento. Nunca se recorren enlaces simbólicos.
+function renameProject(fsPath: string): { analyzer: SemanticAnalyzer; modules: Map<string, CompiledModule>; failed: Map<string, string> } {
+  const modules = compileProject(fsPath, openDocuments).modules;
+  const roots = workspaceRoots.size ? [...workspaceRoots] : [dirname(fsPath)];
+  const candidates = new Set<string>([...openDocuments.keys()]);
+  const ignored = new Set(['node_modules', 'build', 'dist', 'vendor']);
+  const deadline = Date.now() + 10000;
+  let directories = 0;
+  function checkBudget(): void {
+    if (Date.now() > deadline || candidates.size > 2000 || directories > 5000) {
+      throw new Error('El workspace es demasiado grande para garantizar un renombrado completo');
+    }
+  }
+  function scan(dir: string): void {
+    directories++;
+    checkBudget();
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith('.') || ignored.has(entry.name)) continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) scan(path);
+      else if (entry.isFile() && entry.name.endsWith('.csc')) candidates.add(path);
+    }
+  }
+  for (const root of roots) {
+    if (root === resolve(root, '..')) throw new Error('No se puede renombrar desde la raíz del sistema');
+    scan(root);
+  }
+  // Incluye también archivos abiertos fuera del workspace y dependencias
+  // transitivas. Un documento sin guardar prevalece sobre su versión en disco.
+  const failed = new Map<string, string>();
+  for (const path of candidates) {
+    checkBudget();
+    if (modules.has(path) || !path.endsWith('.csc')) continue;
+    const source = openDocuments.get(path) ?? readFileSync(path, 'utf8');
+    try {
+      for (const [file, mod] of compileProject(path, openDocuments).modules) {
+        if (!modules.has(file)) modules.set(file, mod);
+      }
+    } catch {
+      failed.set(path, source);
+    }
+  }
+  return { analyzer: new SemanticAnalyzer(modules, openDocuments), modules, failed };
+}
+
+function checkedRename(fsPath: string, line: number, column: number, newName: string) {
+  const { analyzer, modules, failed } = renameProject(fsPath);
+  const target = analyzer.prepareRename(fsPath, line, column);
+  if (!target) return null;
+  const edits = analyzer.getRenameEdits(fsPath, line, column, newName);
+  if (!edits || !Object.keys(edits.changes).length) return edits;
+  // Si un archivo no compila y menciona el nombre, no podemos demostrar
+  // que no sea un importador inverso. No se devuelven ediciones parciales.
+  const name = new RegExp('\\b' + target.placeholder + '\\b');
+  if ([...failed.values()].some(source => name.test(source))) {
+    throw new Error('Hay documentos con errores que podrían contener referencias al símbolo');
+  }
+  const overrides = new Map(openDocuments);
+  for (const [uri, changes] of Object.entries(edits.changes)) {
+    const path = fileURLToPath(uri);
+    const lines = (overrides.get(path) ?? readFileSync(path, 'utf8')).split('\n');
+    for (const edit of [...changes].sort((a, b) =>
+      b.range.start.line - a.range.start.line || b.range.start.character - a.range.start.character)) {
+      const { line, character } = edit.range.start;
+      lines[line] = lines[line].slice(0, character) + edit.newText + lines[line].slice(edit.range.end.character);
+    }
+    overrides.set(path, lines.join('\n'));
+  }
+  // Validar todos los módulos originales, sin escribir cambios al disco.
+  const deadline = Date.now() + 10000;
+  for (const path of modules.keys()) {
+    if (Date.now() > deadline) throw new Error('No se pudo validar el renombrado dentro del límite de tiempo');
+    compileProject(path, overrides);
+  }
+  return edits;
+}
+
 function mapKindToLsp(kind: string): number {
   switch (kind) {
     case 'method': return 2;
@@ -147,13 +226,23 @@ function handleMessage(msg: LspMessage): void {
   if (!msg.method) return;
 
   switch (msg.method) {
-    case 'initialize':
+    case 'initialize': {
+      workspaceRoots.clear();
+      const folders = msg.params?.workspaceFolders;
+      if (Array.isArray(folders)) {
+        for (const folder of folders) {
+          if (typeof folder?.uri === 'string' && folder.uri.startsWith('file://')) workspaceRoots.add(fileURLToPath(folder.uri));
+        }
+      }
+      const root = msg.params?.rootUri;
+      if (!workspaceRoots.size && typeof root === 'string' && root.startsWith('file://')) workspaceRoots.add(fileURLToPath(root));
       if (msg.id !== undefined) {
         sendMessage({
           jsonrpc: '2.0',
           id: msg.id,
           result: {
             capabilities: {
+              workspace: { workspaceFolders: { supported: true, changeNotifications: true } },
               textDocumentSync: 1,
               hoverProvider: true,
               definitionProvider: true,
@@ -169,7 +258,18 @@ function handleMessage(msg: LspMessage): void {
         });
       }
       break;
+    }
 
+    case 'workspace/didChangeWorkspaceFolders': {
+      const event = msg.params?.event as { added?: Array<{ uri: string }>; removed?: Array<{ uri: string }> } | undefined;
+      for (const folder of event?.removed ?? []) {
+        if (typeof folder.uri === 'string' && folder.uri.startsWith('file://')) workspaceRoots.delete(fileURLToPath(folder.uri));
+      }
+      for (const folder of event?.added ?? []) {
+        if (typeof folder.uri === 'string' && folder.uri.startsWith('file://')) workspaceRoots.add(fileURLToPath(folder.uri));
+      }
+      break;
+    }
     case 'shutdown':
       if (msg.id !== undefined) {
         sendMessage({ jsonrpc: '2.0', id: msg.id, result: null });
@@ -358,8 +458,7 @@ function handleMessage(msg: LspMessage): void {
       }
 
       const fsPath = fileURLToPath(td.uri);
-      const docText = openDocuments.get(fsPath) ?? '';
-      const analyzer = getAnalyzer(fsPath, docText);
+      const analyzer = new SemanticAnalyzer(compileProject(fsPath, openDocuments).modules, openDocuments);
       const prep = analyzer.prepareRename(fsPath, pos.line + 1, pos.character + 1);
       sendMessage({ jsonrpc: '2.0', id: msg.id, result: prep });
       break;
@@ -377,12 +476,12 @@ function handleMessage(msg: LspMessage): void {
       }
 
       const fsPath = fileURLToPath(td.uri);
-      const docText = openDocuments.get(fsPath) ?? '';
-      const analyzer = getAnalyzer(fsPath, docText);
-      const edits = analyzer.getRenameEdits(fsPath, pos.line + 1, pos.character + 1, newName);
+      const edits = checkedRename(fsPath, pos.line + 1, pos.character + 1, newName);
       sendMessage({ jsonrpc: '2.0', id: msg.id, result: edits });
       break;
     }
+    default:
+      if (msg.id !== undefined) sendMessage({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Método no encontrado' } });
   }
 }
 
@@ -407,11 +506,27 @@ function processBuffer(): void {
     const bodyStr = inputBuffer.subarray(bodyStart, bodyStart + contentLength).toString('utf-8');
     inputBuffer = inputBuffer.subarray(bodyStart + contentLength);
 
+    let msg: LspMessage;
     try {
-      const msg = JSON.parse(bodyStr) as LspMessage;
-      handleMessage(msg);
+      msg = JSON.parse(bodyStr) as LspMessage;
     } catch {
-      // Ignorar JSON inválido
+      sendMessage({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'JSON inválido' } });
+      continue;
+    }
+    if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string' ||
+        (msg.id !== undefined && msg.id !== null && typeof msg.id !== 'string' && typeof msg.id !== 'number')) {
+      sendMessage({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Solicitud inválida' } });
+      continue;
+    }
+    try {
+      handleMessage(msg);
+    } catch (error) {
+      // Una excepción del manejador no es un error de parseo. Las solicitudes
+      // siempre terminan con su ID; las notificaciones no tienen respuesta.
+      if (msg.id !== undefined) sendMessage({
+        jsonrpc: '2.0', id: msg.id,
+        error: { code: -32603, message: error instanceof Error ? error.message : 'Error interno' },
+      });
     }
   }
 }

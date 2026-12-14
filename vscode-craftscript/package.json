@@ -47,5 +47,14 @@
         "title": "CraftScript: Formatear Documento"
       }
     ]
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "El servidor de lenguaje solo se activa en espacios de trabajo de confianza."
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm --prefix .. run prepare:vscode"
   }
 }

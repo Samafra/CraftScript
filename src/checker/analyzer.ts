@@ -1,3 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { Lexer } from '../lexer/lexer.js';
+import { KEYWORDS, TokenType, Token } from '../lexer/token.js';
+import { JS_RESERVED_BINDINGS } from './checker.js';
 import { dirname, resolve } from 'node:path';
 import {
   Expression,
@@ -24,6 +28,8 @@ export interface SymbolOccurrence {
   defFilePath: string;
   defLine: number;
   defColumn: number;
+  // Solo bindings con identidad léxica comprobable son renombrables.
+  renameSafe?: boolean;
 }
 
 export interface HoverResult {
@@ -58,6 +64,7 @@ interface ScopeEntry {
   column: number;
   kind: SymbolOccurrence['kind'];
   type: CraftType;
+  renameSafe?: boolean;
 }
 
 export class SemanticAnalyzer {
@@ -111,7 +118,7 @@ export class SemanticAnalyzer {
     col1: number
   ): { range: { start: { line: number; character: number }; end: { line: number; character: number } }; placeholder: string } | null {
     const symbol = this.findSymbolAt(filePath, line1, col1);
-    if (!symbol) return null;
+    if (!symbol?.renameSafe) return null;
 
     return {
       range: {
@@ -129,43 +136,64 @@ export class SemanticAnalyzer {
     newName: string
   ): RenameResult | null {
     const target = this.findSymbolAt(filePath, line1, col1);
-    if (!target) return null;
-
+    if (!target?.renameSafe) return null;
+    if (typeof newName !== 'string' || !/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(newName) ||
+        KEYWORDS.has(newName) || JS_RESERVED_BINDINGS.has(newName) || newName === 'globalThis') {
+      throw new Error('El nuevo nombre no es un identificador válido de CraftScript');
+    }
     const changes: RenameResult['changes'] = {};
+    if (target.name === newName) return { changes };
 
-    const addEdit = (fPath: string, line: number, col: number, length: number) => {
-      const uri = pathToFileURL(fPath).toString();
-      if (!changes[uri]) changes[uri] = [];
-      const already = changes[uri].some(
-        (e) => e.range.start.line === line - 1 && e.range.start.character === col - 1
-      );
-      if (!already) {
-        changes[uri].push({
-          range: {
-            start: { line: line - 1, character: col - 1 },
-            end: { line: line - 1, character: col - 1 + length },
-          },
-          newText: newName,
-        });
-      }
-    };
+    const sameBinding = (occ: SymbolOccurrence) =>
+      occ.renameSafe && occ.name === target.name && occ.defFilePath === target.defFilePath &&
+      occ.defLine === target.defLine && occ.defColumn === target.defColumn;
 
-    // 1. Renombrar la definición
-    addEdit(target.defFilePath, target.defLine, target.defColumn, target.name.length);
-
-    // 2. Renombrar todas las referencias que apunten a esa misma definición
+    // Comprobar tokens reales, incluso los de interpolaciones, para no editar
+    // posiciones aproximadas ni dejar referencias no modeladas por el analizador.
+    const identifierTokens = (tokens: Token[]): Token[] => tokens.flatMap(token =>
+      token.type === TokenType.IDENTIFIER ? [token] :
+      (token.templateParts ?? []).flatMap(part => part.kind === 'expr'
+        ? identifierTokens(new Lexer(part.source, part.line, part.column).tokenize()) : []));
     for (const [fPath, mod] of this.modules) {
       const occurrences = this.collectAllSymbolsInModule(fPath, mod);
-      for (const occ of occurrences) {
-        if (
-          occ.name === target.name &&
-          occ.defFilePath === target.defFilePath &&
-          occ.defLine === target.defLine &&
-          occ.defColumn === target.defColumn
-        ) {
-          addEdit(fPath, occ.line, occ.column, occ.length);
+      const edits = occurrences.filter(sameBinding);
+      const relevant = fPath === target.defFilePath || edits.length > 0;
+      if (!relevant) continue;
+      const source = this.openDocuments?.get(fPath) ?? readFileSync(fPath, 'utf8');
+      const tokens = identifierTokens(new Lexer(source).tokenize());
+      // Si dos bindings homónimos coexisten en el mismo módulo, el modelo
+      // parcial de ámbitos no permite garantizar la ausencia de captura.
+      if (occurrences.some(o => o.name === target.name && !sameBinding(o))) {
+        throw new Error('El símbolo comparte nombre con otro binding en un módulo afectado');
+      }
+      // Una colisión, incluso en un ámbito no modelado, se rechaza de forma
+      // conservadora. Es preferible no editar a capturar otra variable.
+      if (tokens.some(t => t.lexeme === newName)) {
+        throw new Error('El nuevo nombre ya existe en un módulo afectado');
+      }
+      const at = (t: Token, o: SymbolOccurrence) => t.line === o.line && t.column === o.column;
+      if (tokens.some(t => t.lexeme === target.name &&
+          !occurrences.some(o => o.name === t.lexeme && at(t, o) && o.renameSafe)) ||
+          edits.some(o => !tokens.some(t => t.lexeme === target.name && at(t, o)))) {
+        throw new Error('No se puede garantizar un renombrado completo de este símbolo');
+      }
+      const uri = pathToFileURL(fPath).toString();
+      for (const o of edits) {
+        const list = changes[uri] ??= [];
+        if (!list.some(e => e.range.start.line === o.line - 1 && e.range.start.character === o.column - 1)) {
+          list.push({
+            range: {
+              start: { line: o.line - 1, character: o.column - 1 },
+              end: { line: o.line - 1, character: o.column - 1 + o.length },
+            },
+            newText: newName,
+          });
         }
       }
+    }
+    if (!changes[pathToFileURL(target.defFilePath).toString()]?.some(e =>
+        e.range.start.line === target.defLine - 1 && e.range.start.character === target.defColumn - 1)) {
+      throw new Error('No se encontró una declaración renombrable');
     }
 
     return { changes };
@@ -224,7 +252,7 @@ export class SemanticAnalyzer {
 
     const allSymbols = this.collectAllSymbolsInModule(filePath, mod);
     for (const sym of allSymbols) {
-      if (sym.line === line1 && col1 >= sym.column && col1 <= sym.column + sym.length) {
+      if (sym.line === line1 && col1 >= sym.column && col1 < sym.column + sym.length) {
         return sym;
       }
     }
@@ -262,20 +290,13 @@ export class SemanticAnalyzer {
 
     // Pre-registrar elementos globales del archivo actual
     for (const stmt of mod.ast.body) {
-      if (stmt.kind === 'VarDecl') {
+      if (stmt.kind === 'FnDecl') {
         currentScope().set(stmt.name, {
           filePath,
           line: stmt.line,
-          column: stmt.column + (stmt.isConst ? 6 : 4),
-          kind: 'variable',
-          type: nodeTypes.get(stmt.initializer) ?? { kind: 'primitive', name: 'string' },
-        });
-      } else if (stmt.kind === 'FnDecl') {
-        currentScope().set(stmt.name, {
-          filePath,
-          line: stmt.line,
-          column: stmt.column + (stmt.isAsync ? 9 : 3),
+          column: stmt.column + 3,
           kind: 'function',
+          renameSafe: true,
           type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
         });
       } else if (stmt.kind === 'StructDecl') {
@@ -288,11 +309,13 @@ export class SemanticAnalyzer {
         });
       } else if (stmt.kind === 'Export') {
         const d = stmt.declaration;
+        if (d.kind === 'VarDecl') continue;
         currentScope().set(d.name, {
           filePath,
           line: d.line,
-          column: d.column + (d.kind === 'VarDecl' ? (d.isConst ? 6 : 4) : d.kind === 'StructDecl' ? 7 : 3),
-          kind: d.kind === 'VarDecl' ? 'variable' : d.kind === 'StructDecl' ? 'struct' : 'function',
+          column: d.column + (d.kind === 'StructDecl' ? 7 : 3),
+          kind: d.kind === 'StructDecl' ? 'struct' : 'function',
+          renameSafe: d.kind === 'FnDecl',
           type: { kind: 'primitive', name: 'string' },
         });
       } else if (stmt.kind === 'DeclareVar') {
@@ -345,6 +368,7 @@ export class SemanticAnalyzer {
             defFilePath: def?.filePath ?? filePath,
             defLine: def?.line ?? expr.line,
             defColumn: def?.column ?? expr.column,
+            renameSafe: def?.renameSafe,
           });
           break;
         }
@@ -402,6 +426,13 @@ export class SemanticAnalyzer {
           expr.entries.forEach((e) => checkExpr(e.kind === 'spread' ? e.expression : e.value));
           break;
         }
+        case 'Grouping':
+          checkExpr(expr.expression);
+          break;
+        case 'Index':
+          checkExpr(expr.object);
+          checkExpr(expr.index);
+          break;
         case 'Call':
           checkExpr(expr.callee);
           expr.args.forEach(checkExpr);
@@ -431,11 +462,13 @@ export class SemanticAnalyzer {
               line: p.line,
               column: p.column,
               kind: 'parameter',
+              renameSafe: true,
               type: { kind: 'primitive', name: 'string' },
             });
             symbols.push({
               name: p.name,
               kind: 'parameter',
+              renameSafe: true,
               type: { kind: 'primitive', name: 'string' },
               line: p.line,
               column: p.column,
@@ -468,21 +501,31 @@ export class SemanticAnalyzer {
     };
 
     const checkStatements = (stmts: Statement[]): void => {
+      for (const item of stmts) {
+        const fn = item.kind === 'Export' ? item.declaration : item;
+        if (fn.kind === 'FnDecl') currentScope().set(fn.name, {
+          filePath, line: fn.line, column: fn.column + 3, kind: 'function',
+          renameSafe: true, type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
+        });
+      }
       for (const stmt of stmts) {
         switch (stmt.kind) {
           case 'VarDecl': {
             const varType = nodeTypes.get(stmt.initializer) ?? { kind: 'primitive', name: 'string' };
             const varCol = stmt.column + (stmt.isConst ? 6 : 4);
+            checkExpr(stmt.initializer);
             currentScope().set(stmt.name, {
               filePath,
               line: stmt.line,
               column: varCol,
               kind: 'variable',
+              renameSafe: true,
               type: varType,
             });
             symbols.push({
               name: stmt.name,
               kind: 'variable',
+              renameSafe: true,
               type: varType,
               line: stmt.line,
               column: varCol,
@@ -491,7 +534,6 @@ export class SemanticAnalyzer {
               defLine: stmt.line,
               defColumn: varCol,
             });
-            checkExpr(stmt.initializer);
             break;
           }
           case 'DestructureDecl': {
@@ -551,17 +593,19 @@ export class SemanticAnalyzer {
             break;
           }
           case 'FnDecl': {
-            const fnCol = stmt.column + (stmt.isAsync ? 9 : 3);
+            const fnCol = stmt.column + 3;
             currentScope().set(stmt.name, {
               filePath,
               line: stmt.line,
               column: fnCol,
               kind: 'function',
+              renameSafe: true,
               type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
             });
             symbols.push({
               name: stmt.name,
               kind: 'function',
+              renameSafe: true,
               type: { kind: 'function', params: [], returnType: { kind: 'primitive', name: 'void' } },
               line: stmt.line,
               column: fnCol,
@@ -577,11 +621,13 @@ export class SemanticAnalyzer {
                 line: p.line,
                 column: p.column,
                 kind: 'parameter',
+                renameSafe: true,
                 type: { kind: 'primitive', name: 'string' },
               });
               symbols.push({
                 name: p.name,
                 kind: 'parameter',
+                renameSafe: true,
                 type: { kind: 'primitive', name: 'string' },
                 line: p.line,
                 column: p.column,
@@ -621,7 +667,7 @@ export class SemanticAnalyzer {
               });
             }
             for (const m of stmt.methods) {
-              const mCol = m.column + (m.isAsync ? 9 : 3);
+              const mCol = m.column + 3;
               symbols.push({
                 name: m.name,
                 kind: 'method',
@@ -640,11 +686,13 @@ export class SemanticAnalyzer {
                   line: p.line,
                   column: p.column,
                   kind: 'parameter',
+                  renameSafe: true,
                   type: { kind: 'primitive', name: 'string' },
                 });
                 symbols.push({
                   name: p.name,
                   kind: 'parameter',
+                  renameSafe: true,
                   type: { kind: 'primitive', name: 'string' },
                   line: p.line,
                   column: p.column,
@@ -812,11 +860,32 @@ export class SemanticAnalyzer {
       }
     };
 
+    for (const stmt of mod.ast.body) {
+      if (stmt.kind !== 'Import' || stmt.isExternal) continue;
+      for (const spec of stmt.specifiers) {
+        const def = this.resolveImportedSymbol(filePath, spec.local, true);
+        if (!def?.renameSafe) continue;
+        symbols.push({
+          name: spec.imported, kind: def.kind, type: def.type,
+          line: spec.line, column: spec.column, length: spec.imported.length,
+          defFilePath: def.filePath, defLine: def.line, defColumn: def.column, renameSafe: true,
+        });
+        if (spec.aliasPosition) {
+          const alias = { ...def, filePath, ...spec.aliasPosition };
+          currentScope().set(spec.local, alias);
+          symbols.push({
+            name: spec.local, kind: def.kind, type: def.type,
+            ...spec.aliasPosition, length: spec.local.length,
+            defFilePath: filePath, defLine: alias.line, defColumn: alias.column, renameSafe: true,
+          });
+        }
+      }
+    }
     checkStatements(mod.ast.body);
     return symbols;
   }
 
-  private resolveImportedSymbol(currentFile: string, name: string): ScopeEntry | null {
+  private resolveImportedSymbol(currentFile: string, name: string, original = false): ScopeEntry | null {
     const mod = this.modules.get(currentFile) ?? this.findModuleByPath(currentFile);
     if (!mod) return null;
 
@@ -847,7 +916,14 @@ export class SemanticAnalyzer {
               if (s.kind === 'Export') {
                 const d = s.declaration;
                 if (d.name === spec.imported) {
+                  if (stmt.isExternal) return null;
+                  if (spec.aliasPosition && !original) return {
+                    filePath: currentFile, ...spec.aliasPosition,
+                    kind: d.kind === 'FnDecl' ? 'function' : 'variable',
+                    type: { kind: 'primitive', name: 'string' }, renameSafe: d.kind === 'FnDecl' || d.kind === 'VarDecl',
+                  };
                   return {
+                    renameSafe: d.kind === 'FnDecl' || d.kind === 'VarDecl',
                     filePath: depPath,
                     line: d.line,
                     column: d.column + (d.kind === 'VarDecl' ? (d.isConst ? 6 : 4) : d.kind === 'StructDecl' ? 7 : 3),

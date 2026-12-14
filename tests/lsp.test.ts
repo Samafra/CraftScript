@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 interface JsonRpcMsg {
-  id?: number;
+  id?: number | null;
+  error?: { code: number; message: string };
   method?: string;
   result?: unknown;
   params?: {
@@ -73,7 +74,7 @@ describe('LSP Server Avanzado', () => {
 
     try {
       // 1. Initialize
-      send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+      send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { rootUri: pathToFileURL(tempDir).href } });
       const initRes = await waitFor((m) => m.id === 1);
       const caps = (initRes.result as { capabilities?: Record<string, unknown> })?.capabilities;
       assert.equal(caps?.hoverProvider, true);
@@ -180,6 +181,68 @@ describe('LSP Server Avanzado', () => {
       const changes = (renameRes.result as { changes?: Record<string, Array<{ newText: string }>> })?.changes;
       assert.ok(changes && changes[docUri].length >= 2);
       assert.equal(changes[docUri][0].newText, 'usuarioPrincipal');
+
+      // E: errores del protocolo y renombrado inverso con alias.
+      const nested = join(tempDir, 'nested');
+      mkdirSync(nested);
+      const exported = join(tempDir, 'values.csc');
+      const direct = join(tempDir, 'direct.csc');
+      const aliased = join(nested, 'alias.csc');
+      const moduleText = 'export const value = 42;\nprint(value);';
+      const directText = 'import { value } from "./values";\nprint(value);';
+      const aliasText = 'import { value as localValue } from "../values";\nprint(localValue);';
+      writeFileSync(exported, moduleText);
+      writeFileSync(direct, directText);
+      writeFileSync(aliased, aliasText);
+      const uri = (path: string) => pathToFileURL(path).href;
+      // El consumidor no está abierto. El alias sí, con texto sin guardar.
+      const unsavedAlias = aliasText + '\nprint(localValue);';
+      send({
+        jsonrpc: '2.0', method: 'textDocument/didOpen', params: {
+          textDocument: { uri: uri(aliased), text: unsavedAlias, version: 1 },
+        },
+      });
+      const rename = async (id: number, path: string, line: number, character: number, newName: string) => {
+        send({ jsonrpc: '2.0', id, method: 'textDocument/rename', params: {
+          textDocument: { uri: uri(path) }, position: { line, character }, newName,
+        } });
+        return await waitFor(m => m.id === id);
+      };
+      for (const [id, name] of [[11, 'let'], [12, 'foo-bar'], [13, 'class'], [14, 'globalThis'], [15, 'localValue']] as const) {
+        const rejected = await rename(id, exported, 0, 13, name);
+        assert.ok(rejected.error, name);
+        assert.equal(rejected.result, undefined);
+      }
+      const result = await rename(16, exported, 0, 13, 'total');
+      type Edits = Record<string, Array<{ newText: string; range: { start: { line: number; character: number } } }>>;
+      const reverse = (result.result as { changes: Edits })?.changes;
+      assert.deepEqual(Object.keys(reverse).sort(), [uri(exported), uri(direct), uri(aliased)].sort());
+      assert.equal(reverse[uri(exported)].length, 2);
+      assert.equal(reverse[uri(direct)].length, 2);
+      assert.equal(reverse[uri(aliased)].length, 1);
+      assert.deepEqual(reverse[uri(aliased)][0].range.start, { line: 0, character: 9 });
+      assert.equal(readFileSync(exported, 'utf8'), moduleText);
+
+      const alias = await rename(17, aliased, 1, 6, 'localTotal');
+      const aliasChanges = (alias.result as { changes: Edits }).changes;
+      assert.deepEqual(Object.keys(aliasChanges), [uri(aliased)]);
+      assert.equal(aliasChanges[uri(aliased)].length, 3);
+      assert.deepEqual(aliasChanges[uri(aliased)][0].range.start, { line: 0, character: 18 });
+
+      const scopePath = join(tempDir, 'scope.csc');
+      writeFileSync(scopePath, 'let item = 1;\nfn f(other: number): number { return item + other; }\nprint(f(2));');
+      assert.ok((await rename(18, scopePath, 0, 4, 'other')).error);
+      writeFileSync(scopePath, 'let item = 1;\nfn f(item: number): number { return item; }\nprint(item);');
+      assert.ok((await rename(19, scopePath, 0, 4, 'uniqueItem')).error);
+      send({ jsonrpc: '2.0', id: 20, method: 'textDocument/hover', params: { textDocument: { uri: 42 }, position: { line: 0, character: 0 } } });
+      assert.equal((await waitFor(m => m.id === 20)).error?.code, -32603);
+      send({ jsonrpc: '2.0', id: 21, method: 'craftscript/unknown' });
+      assert.equal((await waitFor(m => m.id === 21)).error?.code, -32601);
+      server.stdin.write('Content-Length: 1\r\n\r\n{');
+      assert.equal((await waitFor(m => m.id === null)).error?.code, -32700);
+      send({ jsonrpc: '2.0', id: 22, method: 'shutdown' });
+      assert.equal((await waitFor(m => m.id === 22)).result, null);
+
     } finally {
       server.kill();
       rmSync(tempDir, { recursive: true, force: true });

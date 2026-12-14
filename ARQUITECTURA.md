@@ -236,3 +236,20 @@ DestructElem    := "..."? IDENTIFIER ;
 - `craftc build archivo.csc -o carpeta` conserva la estructura desde la raíz común de los módulos. `-o archivo.js` permite renombrar únicamente una compilación de un módulo; en un grafo multiarchivo se exige una carpeta y se rechaza la ruta `.js` antes de escribir.
 - Build produce JavaScript ESM portable: no incorpora rutas absolutas a los paquetes del equipo ni cambia `package.json`; el entorno de despliegue debe disponer de sus dependencias, de los módulos JS relativos y de un ámbito ESM (`"type": "module"` en Node). Así, los imports bare se resuelven desde la salida en build y desde el origen en run.
 - Se comprueban las rutas de salida antes de escribir; no se sobrescriben archivos JavaScript sin la marca de generación de CraftScript ni enlaces simbólicos en los destinos. `--no-map` no genera ni modifica mapas y no elimina los anteriores. `-o` y `--no-map` son opciones exclusivamente de build. La escritura de varios archivos no constituye una transacción de disco.
+
+### Extensión VS Code: servidor propio y renombrado seguro
+
+- Desde la raíz del repositorio, `npm ci` y `npm run prepare:vscode` generan
+  `vscode-craftscript/build/`. Para empaquetar un VSIX, ejecutar `vsce package`
+  desde `vscode-craftscript/` con VSCE instalado. Su prepublish repite el ensamblado.
+- La extensión incluye el servidor y formateador compilados, no carga los del
+  workspace. En modo restringido no se inicia.
+- F2 trabaja sobre archivos CraftScript válidos de las carpetas del workspace
+  y documentos abiertos, incluyendo importadores inversos y alias explícitos.
+  En ausencia de workspace se limita a la carpeta del documento y sus dependencias.
+  Se rechazan conservadoramente colisiones y casos sin identidad comprobable
+  (p. ej. tipos, miembros, ámbitos homónimos, determinadas desestructuraciones
+  o sintaxis incompleta). Se omiten directorios ocultos, dependencias instaladas,
+  salidas de compilación y enlaces simbólicos en la búsqueda; se limita el
+  tamaño del workspace para evitar renombrados parciales.
+  Antes de devolver las ediciones se recompila el conjunto en memoria.

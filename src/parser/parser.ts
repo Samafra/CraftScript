@@ -195,15 +195,18 @@ export class Parser {
         if (this.check(TokenType.RBRACE)) break;
         const importedToken = this.consume(TokenType.IDENTIFIER, 'Se esperaba un nombre a importar');
         let localName = importedToken.lexeme;
+        let aliasPosition: { line: number; column: number } | undefined;
 
         if (this.match(TokenType.AS)) {
           const aliasToken = this.consume(TokenType.IDENTIFIER, "Se esperaba un alias después de 'as'");
           localName = aliasToken.lexeme;
+          aliasPosition = { line: aliasToken.line, column: aliasToken.column };
         }
 
         specifiers.push({
           imported: importedToken.lexeme,
           local: localName,
+          aliasPosition,
           line: importedToken.line,
           column: importedToken.column,
         });

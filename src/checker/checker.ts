@@ -91,6 +91,15 @@ function literalExpressionType(expr: Expression): CraftType | undefined {
   return undefined;
 }
 
+// Un parámetro genérico sin restricción puede instanciarse con null;
+// los parámetros de tipos contenidos en arrays/structs no hacen nulo el objeto.
+function mayBeNullish(type: CraftType): boolean {
+  if (type.kind === 'typeVar' || areTypesEqual(type, NULL_TYPE) || areTypesEqual(type, UNKNOWN_TYPE)) return true;
+  if (type.kind === 'union') return type.types.some(mayBeNullish);
+  if (type.kind === 'intersection') return type.types.every(mayBeNullish);
+  return false;
+}
+
 function isConcatable(type: CraftType): boolean {
   if (type.kind === 'union') return type.types.every(isConcatable);
   if (type.kind === 'intersection') return type.types.some(isConcatable);
@@ -2351,6 +2360,10 @@ export class TypeChecker {
     if (expression.kind === 'MatchExpr') {
       return expression.arms.every(arm => this.callbackReady(arm.value, expected, unknowns));
     }
+    if (expression.kind === 'Binary' && expression.operator === '??') {
+      return this.callbackReady(expression.left, expected, unknowns) &&
+        this.callbackReady(expression.right, expected, unknowns);
+    }
     if (expression.kind !== 'ArrowFn') return true;
     const signature = this.getExpectedFunctionType(expected);
     if (!expression.params.every((param, i) => param.typeAnnotation || param.defaultValue ||
@@ -3124,6 +3137,26 @@ export class TypeChecker {
       }
 
       case 'Binary': {
+        if (expr.operator === '??') {
+          // No se repite el análisis de los operandos. Una alternativa
+          // inalcanzable en ejecución también se comprueba estáticamente.
+          const left = this.checkExpression(expr.left, expectedType);
+          const reachable = subtractLiterals(left, [NULL_TYPE]);
+          // Si no hay contexto exterior, una flecha alternativa puede
+          // recibir el contrato de la función nullable de la izquierda.
+          const fallbackContext = expectedType ??
+            (this.arrowInside(expr.right) ? this.getExpectedFunctionType(reachable) : undefined);
+          let right = this.checkExpression(expr.right, fallbackContext);
+          if (areTypesEqual(left, VOID_TYPE) || areTypesEqual(right, VOID_TYPE)) {
+            throw new CraftError('TypeChecker', "El operador '??' no admite operandos de tipo 'void'", expr.line, expr.column);
+          }
+          // [] no tiene elementos que permitan inferir su tipo. Propagar
+          // únicamente el contexto de array ya conocido al fallback vacío.
+          if (right.kind === 'emptyArray' && reachable?.kind === 'array') right = reachable;
+          if (!reachable) return right;
+          return mayBeNullish(left) ? makeUnion([reachable, right]) : left;
+        }
+
         const left = this.checkExpression(expr.left);
 
         if (expr.operator === '&&') {

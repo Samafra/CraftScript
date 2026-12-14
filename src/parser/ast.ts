@@ -441,7 +441,8 @@ export type BinaryOp =
   | '>'
   | '>='
   | '&&'
-  | '||';
+  | '||'
+  | '??';
 
 export interface BinaryExpr extends Position {
   kind: 'Binary';

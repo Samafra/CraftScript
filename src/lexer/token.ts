@@ -67,6 +67,7 @@ export enum TokenType {
   GTE = 'GTE',           // >=
   AND = 'AND',           // &&
   OR = 'OR',             // ||
+  NULLISH = 'NULLISH',   // ??
   PIPE = 'PIPE',         // |
   AMP = 'AMP',           // & (solo tipos)
   BANG = 'BANG',         // !

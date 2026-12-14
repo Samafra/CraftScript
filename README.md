@@ -361,9 +361,38 @@ las firmas concretas de los métodos nativos invocados. La preparación
 y verificación de los paquetes 1.2.0 incluye los contratos de defaults y
 callbacks, sus diagnósticos y el hover del servidor extraído del VSIX.
 
-Se mantienen los límites anteriores: no se incorpora coalescencia nula,
+En H.2.F se mantenían los límites anteriores: no se incorporaba coalescencia nula,
 sintaxis de flechas genéricas, sobrecargas ni argumentos adicionales de
 callbacks de arrays. No se realiza publicación automática.
+
+### Coalescencia nula (H.3.A)
+
+El operador `??` selecciona el valor izquierdo salvo si es `null`
+(o `undefined` en la interoperabilidad con JavaScript). Solo entonces
+evalúa su alternativa. No considera ausentes `0`, `false` ni `""`.
+
+```typescript
+fn nombre(valor?: string): string {
+  return valor ?? "Anónimo";
+}
+let puntos: number|null = null;
+let total = puntos ?? 10 + 2;
+print(total); // 12
+```
+
+Combina `?.` y `??` para recuperar propiedades, índices o callbacks
+opcionales. El checker conserva las alternativas no nulas del operando
+izquierdo y añade el tipo del derecho si la ausencia es posible. Una
+alternativa no necesariamente tiene el mismo tipo; el resultado puede
+ser una unión. Incluso el lado que no se ejecutaría se comprueba
+estáticamente. El tipo `void` no es un valor alternativo válido.
+
+Las cadenas de `??` se asocian de izquierda a derecha, con menor
+precedencia que las operaciones aritméticas y de comparación. Al
+mezclar `??` con `&&` o `||` se exigen paréntesis, como en JS.
+No se introduce todavía la asignación `??=`.
+
+Ejemplo: `craftc run examples/coalescencia_nula.csc`.
 
 ### Composición de tipos avanzados
 

@@ -17,6 +17,7 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 - Valores por defecto personalizados, inferencia en flechas y contratos omitibles no anulables (H.2.D).
 - Inferencia y especialización contextual de callbacks genéricos, cierres devueltos y callbacks async (H.2.E).
 - Ejemplo integrado de las cinco ampliaciones.
+- Coalescencia nula `??` con evaluación perezosa, inferencia de uniones, interoperabilidad JS y soporte CLI/VSIX (H.3.A).
 - Preparación local de la pareja de paquetes CLI y VSIX, instalación aislada,
   verificación de contenido y sumas SHA-256.
 

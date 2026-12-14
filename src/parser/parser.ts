@@ -946,7 +946,7 @@ export class Parser {
   }
 
   private assignment(): Expression {
-    const expr = this.logicOr();
+    const expr = this.coalescence();
 
     if (
       this.match(
@@ -974,6 +974,23 @@ export class Parser {
       throw new CraftError('Parser', 'Objetivo de asignación inválido', opToken.line, opToken.column);
     }
 
+    return expr;
+  }
+
+  // Como en JavaScript, ?? es asociativo a la izquierda y no admite
+  // mezclas directas con && o ||. Grouping delimita la expresión lógica.
+  private coalescence(): Expression {
+    let expr = this.logicOr();
+    const isLogical = (value: Expression) => value.kind === 'Binary' &&
+      (value.operator === '&&' || value.operator === '||');
+    while (this.match(TokenType.NULLISH)) {
+      const op = this.previous();
+      const right = this.logicOr();
+      if (isLogical(expr) || isLogical(right)) {
+        throw new CraftError('Parser', "El operador '??' requiere paréntesis al combinarse con '&&' o '||'", op.line, op.column);
+      }
+      expr = { kind: 'Binary', operator: '??', left: expr, right, line: op.line, column: op.column };
+    }
     return expr;
   }
 

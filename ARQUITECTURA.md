@@ -779,3 +779,39 @@ toda la gramática ni ampliar las plataformas soportadas. La candidata
 sigue en 1.2.0, sin publicar en npm/Marketplace. La validación local
 en macOS corresponde al usuario; Windows y Linux de escritorio no
 se certifican mediante esta comprobación del servidor en contenedor.
+
+## 24. Fase H.3.A — coalescencia nula
+
+El lexer reconoce el token NULLISH antes del signo opcional y el
+parser lo representa como un Binary con operador ??. El nivel de
+coalescencia precede a la asignación; sus operandos incluyen igualdad,
+comparación, aritmética y expresiones postfix. Se rechazan combinaciones
+sin agrupación con operadores booleanos && y ||, evitando divergencias
+con la sintaxis JS. Las cadenas son asociativas a la izquierda.
+
+El checker comprueba cada operando una vez. Si el tipo izquierdo es
+exactamente null, el resultado es el derecho; si no puede ser nulo,
+conserva el izquierdo. En los otros casos construye la unión de las
+alternativas alcanzables, excluyendo null explícito de la izquierda.
+Los genéricos sin restricción conservan de manera conservadora su
+variable de tipo, pues una instanciación puede admitir null. Se mantiene
+la contextualización de literales, tuplas y flechas, incluido un
+callback alternativo con contrato inferible desde el operando izquierdo.
+Una alternativa [] puede adoptar el array conocido del otro operando.
+El lado derecho se comprueba incluso si no habrá ejecución; los
+posibles efectos invalidan refinamientos mutables conservadoramente.
+Void se rechaza como operando.
+
+El emitter usa ?? nativo entre paréntesis, sin introducir funciones
+artificiales ni repetir la lectura de receptores y getters. El backend
+JS maneja null y undefined; no modifica los valores falsy. Los errores
+del operando evaluado se propagan, y await conserva el contexto async.
+El formateador y TextMate reconocen el operador completo sin confundirlo
+con ? ni ?.; el LSP utiliza directamente el tipo de la expresión.
+
+Se amplía el smoke test de distribución: run, build, fmt, diagnóstico
+por alternativa incompatible y hover del tipo no nulo desde el VSIX
+extraído. No se implementa todavía ??=, nuevas reglas de narrowing de
+bindings ni restricciones genéricas no nulas. Las expresiones complejas
+con callbacks que dependan de tipos genéricos aún sin resolver pueden
+requerir anotaciones. La versión candidata continúa en 1.2.0.

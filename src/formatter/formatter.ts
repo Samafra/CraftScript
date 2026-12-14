@@ -38,7 +38,7 @@ function analyze(source: string): Piece[] {
 
 const spacedOperators = new Set([
   T.ASSIGN, T.ARROW, T.PLUS_ASSIGN, T.MINUS_ASSIGN, T.STAR_ASSIGN, T.SLASH_ASSIGN,
-  T.EQ, T.NEQ, T.LTE, T.GTE, T.AND, T.OR, T.PIPE, T.AMP,
+  T.EQ, T.NEQ, T.LTE, T.GTE, T.AND, T.OR, T.NULLISH, T.PIPE, T.AMP,
 ]);
 const controlKeywords = new Set([T.IF, T.WHILE, T.FOR, T.MATCH, T.CATCH]);
 

@@ -175,6 +175,7 @@ function smokeCli(install, workspace, installedManifest) {
   const bad = join(workspace, 'bad.csc');
   const badDefault = join(workspace, 'bad-default.csc');
   const badCallback = join(workspace, 'bad-callback.csc');
+  const badNullish = join(workspace, 'bad-nullish.csc');
   writeFileSync(lib, `export type State = ("ok" | "other" | 1) & string;
 export interface Payload<T>{ row?:[State,T]; transform?:(T?)=>T|null; }
 export interface Id { id:number; }
@@ -206,17 +207,21 @@ let nums=[1,2];
 let mapped=nums.map(identidad);
 print(mapped[1]);
 print(construir(123,(a)=>(b)=>b.length,(n)=>n.toString()));
+let resolved = empty?.row?.[1]??42;
+print(resolved);
+print(model?.transform?.(0)??99);
 async fn main():Promise<void>{let tasks=nums.map(async(n)=>n+1);print(await tasks[1]);}
 main();\n`);
   writeFileSync(bad, 'struct A { n:number; value?:string; } let a=A{};\n');
   writeFileSync(badDefault, 'fn valor(n:number=21):number{return n;} print(valor(null));\n');
   writeFileSync(badCallback, 'fn aplicar<T,R>(n:T,cb:(T)=>R):R{return cb(n);} aplicar(1,(s:string)=>s);\n');
+  writeFileSync(badNullish, 'let x:number|null=null; let y:number=x??"bad";\n');
   successful(run('check', main), 'check instalado');
-  assert.equal(successful(run('run', main), 'run instalado').trim(), '42\nnull\n7\nnull\n0\nnull\n42\n21\n2\n3\n3');
+  assert.equal(successful(run('run', main), 'run instalado').trim(), '42\nnull\n7\nnull\n0\nnull\n42\n21\n2\n3\n42\n0\n3');
   const output = join(workspace, 'compiled');
   successful(run('build', main, '-o', output), 'build instalado');
   assert.ok(readFileSync(join(output, 'main.js'), 'utf8').startsWith(`// Generado automáticamente por CraftScript v${manifest.version}`));
-  assert.equal(successful(node([join(output, 'main.js')], workspace), 'JS ESM generado').trim(), '42\nnull\n7\nnull\n0\nnull\n42\n21\n2\n3\n3');
+  assert.equal(successful(node([join(output, 'main.js')], workspace), 'JS ESM generado').trim(), '42\nnull\n7\nnull\n0\nnull\n42\n21\n2\n3\n42\n0\n3');
   assert.equal(run('fmt', main, '--check').status, 1);
   successful(run('fmt', main), 'fmt instalado');
   successful(run('fmt', main, '--check'), 'fmt --check instalado');
@@ -227,7 +232,10 @@ main();\n`);
   const rejectedCallback = run('check', badCallback);
   assert.equal(rejectedCallback.status, 1, 'El CLI debe rechazar un callback incompatible');
   assert.match(rejectedCallback.stderr, /incompatible/);
-  return { main, bad, badDefault, badCallback };
+  const rejectedNullish = run('check', badNullish);
+  assert.equal(rejectedNullish.status, 1, 'El CLI debe rechazar un fallback incompatible');
+  assert.match(rejectedNullish.stderr, /asignar/);
+  return { main, bad, badDefault, badCallback, badNullish };
 }
 
 function smokeVsix(extensionRoot, workspace, fixture) {
@@ -239,11 +247,15 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const badUri = pathToFileURL(fixture.bad).href;
   const badDefaultUri = pathToFileURL(fixture.badDefault).href;
   const badCallbackUri = pathToFileURL(fixture.badCallback).href;
+  const badNullishUri = pathToFileURL(fixture.badNullish).href;
   const goodText = readFileSync(fixture.main, 'utf8');
   const lines = goodText.split('\n');
   const mapLine = lines.findIndex(line => line.includes('let mapped'));
   assert.ok(mapLine >= 0);
   const mapCharacter = lines[mapLine].indexOf('.map') + 1;
+  const resolvedLine = lines.findIndex(line => line.includes('let resolved'));
+  assert.ok(resolvedLine >= 0);
+  const resolvedCharacter = lines[resolvedLine].indexOf('resolved');
   const open = (uri, text) => ({ jsonrpc: '2.0', method: 'textDocument/didOpen',
     params: { textDocument: { uri, languageId: 'craftscript', version: 1, text } } });
   // Un archivo deliberadamente roto en el workspace no se debe cargar.
@@ -256,6 +268,10 @@ function smokeVsix(extensionRoot, workspace, fixture) {
       open(badUri, readFileSync(fixture.bad, 'utf8')),
       open(badDefaultUri, readFileSync(fixture.badDefault, 'utf8')),
       open(badCallbackUri, readFileSync(fixture.badCallback, 'utf8')),
+      open(badNullishUri, readFileSync(fixture.badNullish, 'utf8')),
+      { jsonrpc: '2.0', id: 5, method: 'textDocument/hover', params: {
+        textDocument: { uri: goodUri }, position: { line: resolvedLine, character: resolvedCharacter },
+      } },
       { jsonrpc: '2.0', id: 4, method: 'textDocument/hover', params: {
         textDocument: { uri: goodUri }, position: { line: mapLine, character: mapCharacter },
       } },
@@ -281,12 +297,14 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   assert.match(diagnostics(badUri)?.[0]?.message ?? '', /campo obligatorio 'n'/);
   assert.match(diagnostics(badDefaultUri)?.[0]?.message ?? '', /incompatible/);
   assert.match(diagnostics(badCallbackUri)?.[0]?.message ?? '', /incompatible/);
+  assert.match(diagnostics(badNullishUri)?.[0]?.message ?? '', /asignar/);
+  assert.match(responses.find(r => r.id === 5)?.result?.contents?.value ?? '', /resolved: number/);
   assert.match(responses.find(r => r.id === 4)?.result?.contents?.value ?? '',
     /\(method\) map: \(\(number\) => number\) => number\[\]/);
   const formatted = successful(node(['--input-type=module', '-e',
-    `import {formatCraftScript} from ${JSON.stringify(pathToFileURL(formatter).href)}; process.stdout.write(formatCraftScript('let x=1;'));`], workspace, {}, executable),
+    `import {formatCraftScript} from ${JSON.stringify(pathToFileURL(formatter).href)}; process.stdout.write(formatCraftScript('let x=null??1;'));`], workspace, {}, executable),
     'formateador extraído del VSIX');
-  assert.equal(formatted, 'let x = 1;\n');
+  assert.equal(formatted, 'let x = null ?? 1;\n');
   console.log(`Servidor y formateador del VSIX comprobados con Node ${runtime}.`);
 }
 

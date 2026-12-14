@@ -655,9 +655,21 @@ export class Emitter {
         let op: string = expr.operator;
         if (op === '==') op = '===';
         if (op === '!=') op = '!==';
-        this.emitExpression(expr.left);
+        // JS implementa directamente el cortocircuito null/undefined,
+        // incluida la evaluación única de getters, llamadas y await.
+        if (op === '??') this.write('(');
+        // Una flecha puede aparecer como operando directo en el AST de
+        // CraftScript; JS exige agrupar la flecha completa en ese caso.
+        const emitOperand = (operand: Expression) => {
+          const grouped = op === '??' && operand.kind === 'ArrowFn';
+          if (grouped) this.write('(');
+          this.emitExpression(operand);
+          if (grouped) this.write(')');
+        };
+        emitOperand(expr.left);
         this.write(` ${op} `, expr);
-        this.emitExpression(expr.right);
+        emitOperand(expr.right);
+        if (op === '??') this.write(')');
         break;
       }
 

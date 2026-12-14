@@ -44,7 +44,8 @@ export class Lexer {
         case ']': this.addToken(TokenType.RBRACKET, ']', startLine, startColumn); break;
         case ',': this.addToken(TokenType.COMMA, ',', startLine, startColumn); break;
         case '?':
-          if (this.match('.')) this.addToken(TokenType.OPTIONAL_DOT, '?.', startLine, startColumn);
+          if (this.match('?')) this.addToken(TokenType.NULLISH, '??', startLine, startColumn);
+          else if (this.match('.')) this.addToken(TokenType.OPTIONAL_DOT, '?.', startLine, startColumn);
           else this.addToken(TokenType.QUESTION, '?', startLine, startColumn);
           break;
         case ':': this.addToken(TokenType.COLON, ':', startLine, startColumn); break;

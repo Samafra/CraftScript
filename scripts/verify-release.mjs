@@ -169,12 +169,17 @@ import assert from 'node:assert/strict';
 import { createCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
   CompilerProfileError, CraftError, formatCraftScript } from 'craftscript';
 import { resolve } from 'node:path';
+import { craftscriptVite } from 'craftscript/vite';
+assert.equal(craftscriptVite().name, 'craftscript');
 const compiler = createCompiler({ profile: 'native' });
 const source = 'export const result: number = 6 * 7;';
 const mod = compiler.compileSource(source, 'virtual.csc');
 assert.equal(mod.sourceMap.sourcesContent[0], source);
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(mod.jsCode))).result, 42);
 assert.equal(compiler.parseSource(source, 'virtual.csc').ast.kind, 'Program');
+const transformed = compiler.transformSource(source, 'virtual.csc');
+assert.deepEqual(transformed.dependencies, []);
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(transformed.code))).result, 42);
 assert.throws(() => compiler.compileSource('const x:number="x";', 'virtual.csc'), CraftError);
 assert.throws(() => createCompiler({ profile: 'compatible' }), CompilerProfileError);
 assert.equal(formatCraftScript('let x=1;'), 'let x = 1;\\n');
@@ -194,12 +199,13 @@ process.stdout.write('API OK');
   const typed = join(install, 'api-check.mts');
   writeFileSync(typed, `
 import { createCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
-  type CompilerHost, type CompilerOptions, type CompiledModule, type CompilerDiagnostic, type ProjectConfig } from 'craftscript';
+  type CompilerHost, type CompilerOptions, type CompiledModule, type CompilerDiagnostic, type ProjectConfig, type TransformedModule } from 'craftscript';
 const host: CompilerHost = { fileExists: () => false, readFile: () => { throw Error('missing'); } };
 const options: CompilerOptions = { profile: 'native', host };
 const mod: CompiledModule = createCompiler(options).compileSource('export const result=42;', 'virtual.csc');
 const js: string = mod.jsCode;
 const version: 3 = mod.sourceMap.version;
+const transformed: TransformedModule = createCompiler(options).transformSource('export const result=42;', 'virtual.csc');
 const config: ProjectConfig = loadProjectConfig('virtual.csc', { host });
 const diagnostic: CompilerDiagnostic = toCompilerDiagnostic(Error('x'));
 const projectJs: string = createProjectCompiler('virtual.csc', { host }).compileSource('export const x=1;', 'virtual.csc').jsCode;
@@ -210,6 +216,37 @@ createCompiler({ profile: 'otro' });
   successful(node([tsc, '--noEmit', '--strict', '--module', 'NodeNext', '--target', 'ES2022',
     '--pretty', 'false', typed], install), 'Tipos de API instalada');
   console.log('API ESM y declaraciones TypeScript del paquete instalado correctas.');
+}
+
+// Probar el subpath publicado con Vite real. Vite se carga desde las
+// dependencias de desarrollo del verificador, no se instala como dependencia
+// del compilador ni se agrega al prefijo aislado de smokeApi.
+function smokeVite(install) {
+  const project = join(install, 'vite-project');
+  mkdirSync(project);
+  writeFileSync(join(project, 'craftscript.json'), '{"profile":"native"}');
+  writeFileSync(join(project, 'dep.csc'), 'export fn twice(n:number):number {return n*2;}');
+  writeFileSync(join(project, 'main.csc'), 'import { twice } from "./dep"; export const result=twice(21);');
+  const vite = pathToFileURL(join(root, 'node_modules', 'vite', 'dist', 'node', 'index.js')).href;
+  const script = join(install, 'vite-check.mjs');
+  writeFileSync(script, `
+import assert from 'node:assert/strict';
+import { build } from ${JSON.stringify(vite)};
+import { craftscriptVite } from 'craftscript/vite';
+import { join } from 'node:path';
+const root = ${JSON.stringify(project)};
+const outputs = await build({
+  root, configFile: false, logLevel: 'silent', plugins: [craftscriptVite()],
+  build: { write: false, minify: false, sourcemap: true, lib: { entry: join(root,'main.csc'), formats: ['es'], fileName:'bundle' } }
+});
+const output = Array.isArray(outputs) ? outputs[0] : outputs;
+const chunk = output.output.find(file => file.type === 'chunk');
+assert.ok(chunk.map.sources.some(source => source.endsWith('dep.csc')));
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(chunk.code))).result, 42);
+process.stdout.write('Vite OK');
+`);
+  assert.equal(successful(node([script], install), 'Vite y adaptador instalado'), 'Vite OK');
+  console.log('Adaptador craftscript/vite instalado: build ESM, dependencias CSC y mapas correctos.');
 }
 
 function smokeCli(install, workspace, installedManifest) {
@@ -478,7 +515,7 @@ export async function verifyArtifactPair(paths, { compareBuild = false } = {}) {
     for (const name of compiled.filter(name => name.endsWith('.js'))) {
       assert.ok(compiled.includes(name.replace(/\.js$/, '.d.ts')), `Faltan declaraciones de ${name}`);
     }
-    for (const name of ['build/index.js', 'build/index.d.ts', 'build/cli.js', 'build/lsp.js', 'build/compiler.js', 'build/checker/checker.js', 'build/formatter/formatter.js']) {
+    for (const name of ['build/index.js', 'build/index.d.ts', 'build/vite.js', 'build/vite.d.ts', 'build/cli.js', 'build/lsp.js', 'build/compiler.js', 'build/checker/checker.js', 'build/formatter/formatter.js']) {
       assert.ok(compiled.includes(name), `Falta ${name} en CLI`);
     }
     exactNames(cliFiles.keys(), ['package.json', 'README.md', 'LICENSE', 'CHANGELOG.md', 'ARQUITECTURA.md', ...compiled], 'Contenido inesperado del tarball');
@@ -532,6 +569,7 @@ export async function verifyArtifactPair(paths, { compareBuild = false } = {}) {
       writeFileSync(path, bytes);
     }
     smokeApi(install);
+    smokeVite(install);
     const fixture = smokeCli(install, workspace, installedManifest);
     smokeVsix(extRoot, workspace, fixture);
     console.log(`Paquetes ${manifest.version}: instalación aislada, CLI, ESM, LSP y formateador correctos.`);

@@ -20,13 +20,19 @@ import {
 import { RawSourceMap, SourceMapGenerator } from './sourcemap.js';
 import { CraftError } from '../utils/errors.js';
 import { pathToFileURL } from 'node:url';
+import { dirname, resolve } from 'node:path';
 import { type CraftType, tupleAlternatives, isRecordType, isOptionalField, removeNull } from '../checker/types.js';
 import { VERSION } from '../version.js';
+
+/** Destino del enlace a otro módulo CraftScript, no de los imports externos. */
+export type ModuleImportTarget = 'javascript' | 'source';
 
 export interface EmitOptions {
   file: string;
   sourceFile: string;
   sourceContent: string;
+  /** En transformaciones para bundlers se conserva el enlace a .csc. */
+  moduleImports?: ModuleImportTarget;
 }
 
 export interface EmitResult {
@@ -43,6 +49,7 @@ export class Emitter {
   private matchTemps = new WeakMap<MatchExpr, string>();
   private chainTemps = new WeakMap<OptionalChainExpr, [string, string]>();
   private mapGen: SourceMapGenerator | null = null;
+  private moduleImports: ModuleImportTarget = 'javascript';
 
   constructor(
     private readonly nodeTypes: ReadonlyMap<Expression, CraftType> = new Map(),
@@ -66,6 +73,7 @@ export class Emitter {
     this.matchTemps = new WeakMap<MatchExpr, string>();
     this.chainTemps = new WeakMap<OptionalChainExpr, [string, string]>();
     this.mapGen = new SourceMapGenerator();
+    this.moduleImports = options.moduleImports ?? 'javascript';
 
     // Un import externo y uno CraftScript no pueden terminar con el mismo
     // specifier ESM: de otro modo run no podría distinguir sus destinos.
@@ -75,7 +83,10 @@ export class Emitter {
       if (stmt.kind !== 'Import') continue;
       const specifier = this.importSource(stmt);
       const key = specifier.startsWith('./') || specifier.startsWith('../')
-        ? new URL(specifier, sourceURL).href : specifier;
+        ? this.moduleImports === 'source'
+          ? pathToFileURL(resolve(dirname(options.sourceFile), specifier)).href
+          : new URL(specifier, sourceURL).href
+        : specifier;
       const external = Boolean(stmt.isExternal);
       if (imports.has(key) && imports.get(key) !== external) {
         throw new CraftError('Codegen',
@@ -132,9 +143,13 @@ export class Emitter {
     }
     // Coincide con la resolución del compilador: solo los módulos
     // CraftScript se convierten de .csc (o sin extensión) a .js.
-    const jsSource = stmt.source.endsWith('.csc')
-      ? stmt.source.slice(0, -4) + '.js'
-      : stmt.source + '.js';
+    const sourcePath = stmt.source.endsWith('.csc') ? stmt.source : stmt.source + '.csc';
+    if (this.moduleImports === 'source') {
+      // Los bundlers resuelven rutas de archivo, no URLs del JS de salida.
+      // El mapa se genera junto a este texto, sin reemplazos posteriores.
+      return sourcePath;
+    }
+    const jsSource = sourcePath.slice(0, -4) + '.js';
     // Los nombres físicos pueden contener espacios, #, ? o %. Los
     // specifiers ESM son URLs; codificar cada segmento.
     return jsSource.split('/').map(segment => encodeURIComponent(segment)).join('/');

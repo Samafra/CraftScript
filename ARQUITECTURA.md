@@ -80,6 +80,39 @@ no especifica códigos individuales por regla ni rangos JSON exactos.
 
 ---
 
+### 2.3 Transformación para bundlers y primer adaptador Vite (I.1.C)
+
+La instancia `Compiler` incorpora `transformSource`: recibe texto,
+ruta y overlays opcionales (el texto de la entrada prevalece) y devuelve
+JS, mapa y dependencias CSC transitivas. Mantiene el chequeo del grafo
+porque el emitter nativo necesita los tipos para preservar su semántica.
+El destino de los imports del emitter se parametriza entre `javascript`
+(anterior, predeterminado) y `source` (para Vite/bundlers). Con el segundo,
+los imports CSC relativos enlazan explícitamente a las fuentes
+`.csc`; los externos conservan su specifier. Los mapas se generan durante
+la emisión, no se reescriben cadenas JS después. El resultado histórico
+de `compileProject` y la auditoría I.0 permanece igual.
+
+`src/vite.ts` exporta el plugin experimental desde `craftscript/vite`.
+Solo procesa módulos CSC locales, antes del análisis JS de Vite.
+La petición directa de una fuente CSC desde un script HTML se entrega
+como import ESM en desarrollo. Vite se encarga de servir, resolver
+y empaquetar el resultado, y las dependencias se registran para vigilancia.
+El plugin conserva los diagnósticos de configuración/tipos y aplica
+invalidación y recarga completa al editar fuentes CSC, ya que el JS de
+los importadores puede depender de tipos inferidos en otros módulos.
+No se modifica el tratamiento de JS, TS, `?raw` y `?url` de Vite.
+
+Vite 7.3.8 es dependencia exclusiva de desarrollo; su tipo Plugin solo
+aparece en las declaraciones del subpath. No se convierte en dependencia
+del CLI, API raíz ni VSIX. Las pruebas incluyen dev HTTP, build real de
+módulos mixtos, mapas, cambios y restauración de dependencias y el
+consumo del adaptador desde el tarball instalado. La fase no certifica
+React, JSX, SSR, HMR granular, compilación sin checker ni el optimizador
+de dependencias de Vite en todos los casos.
+
+---
+
 ## 3. Estructura del Repositorio
 
 ```text
@@ -95,6 +128,7 @@ craftscript/
 └── src/
     ├── cli.ts             # Punto de entrada CLI (craftc run archivo.csc)
     ├── index.ts           # Punto de entrada público ESM y tipos
+    ├── vite.ts            # Adaptador experimental craftscript/vite
     ├── compiler.ts        # API, selección de perfil y grafo por compilación
     ├── compiler/
     │   ├── host.ts        # Contrato de lectura de fuentes y host Node

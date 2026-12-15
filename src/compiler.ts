@@ -1,5 +1,6 @@
 import { dirname, resolve, sep } from 'node:path';
 import { CraftError } from './utils/errors.js';
+import type { ModuleImportTarget } from './codegen/emitter.js';
 import { formatCraftScript } from './formatter/formatter.js';
 import {
   loadProjectConfig, readProfile, requireImplementedProfile,
@@ -7,10 +8,10 @@ import {
 } from './compiler/config.js';
 import { nodeCompilerHost, type CompilerHost } from './compiler/host.js';
 import { compileNativeModule, parseNativeSource } from './compiler/native.js';
-import type { CompiledModule, CompiledProject, ParsedSource } from './compiler/model.js';
+import type { CompiledModule, CompiledProject, ParsedSource, TransformedModule } from './compiler/model.js';
 
 // Conserva los imports existentes del CLI, LSP y pruebas.
-export type { CompiledModule, CompiledProject, ParsedSource } from './compiler/model.js';
+export type { CompiledModule, CompiledProject, ParsedSource, TransformedModule } from './compiler/model.js';
 export type { CompilerHost } from './compiler/host.js';
 
 export type { CompilerProfile } from './compiler/config.js';
@@ -32,6 +33,11 @@ export interface Compiler {
   compileProject(entryFile: string, fileOverrides?: ReadonlyMap<string, string>): CompiledProject;
   /** Compila una fuente en memoria y comprueba sus dependencias mediante el host. */
   compileSource(source: string, filePath: string): CompiledModule;
+  /**
+   * Transforma el módulo a ESM con enlaces a las fuentes CSC.
+   * El checker nativo aún requiere verificar todo el grafo.
+   */
+  transformSource(source: string, filePath: string, fileOverrides?: ReadonlyMap<string, string>): TransformedModule;
 }
 
 /**
@@ -84,6 +90,19 @@ function createNativeCompiler(host: CompilerHost, checkModule?: (path: string) =
       const project = compileNativeProject(entryPath, host, new Map([[entryPath, source]]), checkModule);
       return project.modules.get(entryPath)!;
     },
+    transformSource(source, filePath, fileOverrides) {
+      const entryPath = resolve(filePath);
+      const overrides = new Map(fileOverrides);
+      overrides.set(entryPath, source);
+      const project = compileNativeProject(entryPath, host, overrides, checkModule, 'source');
+      const mod = project.modules.get(entryPath)!;
+      return {
+        filePath: entryPath,
+        code: mod.jsCode,
+        map: mod.sourceMap,
+        dependencies: [...project.modules.keys()].filter(path => path !== entryPath),
+      };
+    },
   };
   return Object.freeze(compiler);
 }
@@ -119,7 +138,8 @@ function compileNativeProject(
   entryFile: string,
   host: CompilerHost,
   fileOverrides?: ReadonlyMap<string, string>,
-  checkModule?: (path: string) => void
+  checkModule?: (path: string) => void,
+  moduleImports: ModuleImportTarget = 'javascript'
 ): CompiledProject {
   const entryPath = resolve(entryFile);
   if (!fileOverrides?.has(entryPath) && !host.fileExists(entryPath)) {
@@ -175,7 +195,7 @@ function compileNativeProject(
 
         const depModule = compileFile(depAbsPath);
         return depModule.exports;
-      });
+      }, moduleImports);
       modules.set(absPath, compiled);
       return compiled;
     } catch (error) {

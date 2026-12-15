@@ -27,3 +27,16 @@ export interface CompiledProject {
   commonRoot: string;
   modules: Map<string, CompiledModule>;
 }
+
+
+/**
+ * Transformación para integradores: resultado de entrada y archivos CSC de
+ * los que depende (directos/transitivos, sin la propia entrada).
+ * La política de comprobación del perfil nativo sigue siendo obligatoria.
+ */
+export interface TransformedModule {
+  filePath: string;
+  code: string;
+  map: RawSourceMap;
+  dependencies: string[];
+}

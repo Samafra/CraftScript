@@ -53,9 +53,9 @@ console.log(result.result); // 42
   el JS emitido y no se conserva caché entre compilaciones.
 
 También se exportan `compileProject` (firma anterior, descubre ahora la configuración del proyecto), `formatCraftScript`,
-los tipos del contrato y `CraftError`. Esta API es ESM para Node; no implementa
-todavía transformación aislada de módulos sin comprobación ni compatibilidad
-con React/Vite. El ejemplo usa un módulo sin imports; para varios módulos,
+los tipos del contrato y `CraftError`. Esta API es ESM para Node; todavía no permite transformar módulos sin
+comprobación de tipos. I.1.C añade la integración experimental nativa
+con Vite, no compatibilidad TypeScript/React. El ejemplo usa un módulo sin imports; para varios módulos,
 el consumidor debe gestionar las rutas de salida y la resolución del JS.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
@@ -118,9 +118,79 @@ diagnósticos múltiples ni posiciones precisas de las propiedades JSON.
 Los cambios guardados de `craftscript.json` dentro del workspace disparan
 una revalidación; fuera de él se relee el config en la siguiente operación.
 
+## Integración experimental con Vite (I.1.C)
+
+El subpath ESM `craftscript/vite` ofrece `craftscriptVite()`. Vite 7.3.8 se
+fija como **dependencia de desarrollo** de la prueba de integración; el
+paquete del compilador sigue sin dependencias de ejecución. Para desarrollar
+con esta versión de Vite utiliza Node **22.12 o posterior** (preferentemente
+Node 22 en Monterey). Véase [guía de migración de Vite 7](https://v7.vite.dev/guide/migration).
+
+Prueba desde el clon del repositorio:
+
+```bash
+npm ci
+npm run example:vite:dev
+```
+
+Abre la URL local que imprime Vite (normalmente
+`http://127.0.0.1:5173`). El resultado del cálculo debe mostrar **42**,
+y el botón vuelve a ejecutar el callback CraftScript. Para generar la
+versión de producción:
+
+```bash
+npm run example:vite:build
+```
+
+Se generan HTML, JavaScript y mapas en `examples/vite-app/dist/`.
+El ejemplo utiliza funciones y parámetros por defecto CSC; un módulo
+JavaScript pequeño adapta los eventos y el texto del DOM mediante
+`declare module`. No simula la futura biblioteca de tipos del DOM.
+
+Para consumir el tarball local en otro proyecto, instala CraftScript y
+Vite 7 como dependencias de desarrollo. Después configura `vite.config.mjs`:
+
+```js
+import { defineConfig } from 'vite';
+import { craftscriptVite } from 'craftscript/vite';
+
+export default defineConfig({
+  plugins: [craftscriptVite()],
+  build: { sourcemap: true },
+});
+```
+
+El plugin transforma archivos `.csc` locales usando el compilador propio.
+Los imports internos, con o sin extensión, enlazan a la fuente `.csc`;
+Vite resuelve y empaqueta los JS externos y paquetes npm declarados. Los
+archivos JS/TS y las importaciones especiales `?raw`/`?url` de Vite no
+se transforman con CraftScript. Se descubre `craftscript.json`; también
+se admite `craftscriptVite({configFile: 'otro.json'})` relativo a la raíz
+de Vite, o una ruta absoluta. El perfil compatible sigue siendo rechazado.
+
+Para otros integradores, `compiler.transformSource(source, filePath, overrides?)`
+devuelve `{filePath, code, map, dependencies}` y valida todo el grafo
+nativo. Los enlaces CSC conservan la extensión de fuente y los mapas se
+generan junto a la emisión, sin reescritura posterior. `compileProject`
+y `compileSource` mantienen los enlaces JS para su ejecución independiente.
+No se ejecuta un compilador TypeScript como fallback.
+
+**Alcance experimental:** compilación de producción y servidor de desarrollo
+con recarga completa de cambios CSC (no HMR granular ni Fast Refresh).
+Los cambios de configuración añadida/eliminada o fuera del proyecto
+pueden requerir reiniciar el servidor. No hay aún transformación aislada
+sin checker, optimización de dependencias certificada en todos los casos,
+SSR, aliases CSC de Vite, JSX, React ni semántica TypeScript compatible.
+Las rutas CSC con caracteres reservados de URL (`?`, `#`, `%`) quedan
+fuera de esta primera integración. El ejemplo no requiere paquetes React
+ni tipos del DOM. Las pruebas automáticas verifican HTTP real, empaquetado,
+mapas, ejecución del JS y recuperación de diagnósticos; la validación
+visual queda para el navegador del usuario.
+
 ## Requisitos
 
-- Node.js **22 o superior** y npm **10 o superior** para el CLI y el desarrollo.
+- Node.js **22 o superior** y npm **10 o superior** para el CLI. Para el desarrollo
+  con Vite 7 (dependencia de pruebas) se requiere Node 22.12 o superior.
   Se usan las definiciones de Node 22. En macOS Monterey, probar con Node 22
   antes de adoptar una versión mayor; Node 24 exige macOS 13.5 en sus binarios
   oficiales ([guía de migración de Node](https://nodejs.org/en/blog/migrations/v22-to-v24)). Monterey está fuera del soporte del fabricante.

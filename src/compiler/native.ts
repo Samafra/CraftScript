@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import { TypeChecker, type ImportResolver } from '../checker/checker.js';
-import { Emitter } from '../codegen/emitter.js';
+import { Emitter, type ModuleImportTarget } from '../codegen/emitter.js';
 import { Lexer } from '../lexer/lexer.js';
 import { Parser } from '../parser/parser.js';
 import { CraftError } from '../utils/errors.js';
@@ -22,7 +22,8 @@ export function parseNativeSource(source: string, filePath: string): ParsedSourc
 export function compileNativeModule(
   source: string,
   absPath: string,
-  resolveImport: ImportResolver
+  resolveImport: ImportResolver,
+  moduleImports: ModuleImportTarget
 ): CompiledModule {
   const { ast, postfixEnds } = parseNativeSource(source, absPath);
   const checker = new TypeChecker(resolveImport, absPath);
@@ -32,6 +33,7 @@ export function compileNativeModule(
     file: basename(absPath, '.csc') + '.js',
     sourceFile: absPath,
     sourceContent: source,
+    moduleImports,
   });
 
   return {

@@ -2,7 +2,7 @@
 export { createCompiler, createProjectCompiler, compileProject, CompilerProfileError } from './compiler.js';
 export type {
   Compiler, CompilerOptions, CompilerProfile, CompilerHost,
-  ParsedSource, CompiledModule, CompiledProject,
+  ParsedSource, CompiledModule, CompiledProject, TransformedModule,
 } from './compiler.js';
 export { CraftError, ProjectConfigError } from './utils/errors.js';
 export { loadProjectConfig, PROJECT_CONFIG_NAME } from './compiler/config.js';

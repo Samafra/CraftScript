@@ -134,9 +134,15 @@ La estrategia propia se mantiene mientras los hitos de conformidad y rendimiento
   implementados. El corpus mantiene explícitamente el perfil nativo;
   la línea base y el lenguaje no cambian. Los diagnósticos todavía son
   fail-fast y la configuración solo admite `profile`.
-- **I.1.C — Primera integración Vite experimental:** separar los
-  contratos de transformación y comprobación, y prueba vertical con
-  el subconjunto nativo soportado. No certifica TypeScript ni React.
+- **I.1.C — Primera integración Vite experimental:** contrato
+  `transformSource` con JS, mapas y dependencias de fuente; adaptador
+  `craftscript/vite` y aplicación HTML real con el perfil nativo.
+  Vite 7.3.8 fijado como dependencia de desarrollo. Verificación de
+  servidor HTTP, build y módulos mezclados CSC/JS/npm ESM, diagnóstico y
+  recuperación ante cambios, consumo del tarball instalado. La prueba
+  mantiene el checker del grafo nativo; la separación incremental
+  completa, JSX, React, SSR y HMR/Fast Refresh se aplazan a los hitos
+  de semántica, declaraciones y herramientas. No certifica TypeScript.
 
 La prueba React tipada dependerá de I.4 e I.5. Las modificaciones grandes
 se subdividen en entregas pequeñas y revisables.

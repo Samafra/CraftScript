@@ -1,0 +1,50 @@
+import { CraftError, CompilerProfileError, ProjectConfigError } from '../utils/errors.js';
+
+const phaseCodes = {
+  Lexer: 'LEXER_ERROR',
+  Parser: 'PARSER_ERROR',
+  TypeChecker: 'TYPE_CHECKER_ERROR',
+  Codegen: 'CODEGEN_ERROR',
+} as const;
+
+export type DiagnosticCode =
+  typeof phaseCodes[keyof typeof phaseCodes] | CompilerProfileError['code'] |
+  ProjectConfigError['code'] | 'INFRASTRUCTURE_ERROR';
+
+/** Contrato serializable compartido; posiciones de origen en base 1. */
+export interface CompilerDiagnostic {
+  readonly code: DiagnosticCode;
+  readonly phase: CraftError['phase'] | 'Configuration' | 'Infrastructure';
+  readonly severity: 'error';
+  readonly message: string;
+  readonly filePath?: string;
+  readonly line?: number;
+  readonly column?: number;
+}
+
+/**
+ * Convierte una excepción a diagnóstico sin modificarla ni confundir fallos
+ * del entorno con errores semánticos. Los códigos de lenguaje identifican
+ * la fase, todavía no cada regla sintáctica o de tipos.
+ */
+export function toCompilerDiagnostic(error: unknown, filePath?: string): CompilerDiagnostic {
+  // El formateador antiguo conserva su mensaje y encadena el CraftError.
+  const source = error instanceof Error && error.cause instanceof CraftError ? error.cause : error;
+  if (source instanceof CraftError) {
+    return {
+      code: phaseCodes[source.phase], phase: source.phase, severity: 'error',
+      message: source.message, filePath: source.filePath ?? filePath,
+      line: source.line, column: source.column,
+    };
+  }
+  if (error instanceof CompilerProfileError || error instanceof ProjectConfigError) {
+    return {
+      code: error.code, phase: 'Configuration', severity: 'error',
+      message: error.message, filePath: error.filePath,
+    };
+  }
+  return {
+    code: 'INFRASTRUCTURE_ERROR', phase: 'Infrastructure', severity: 'error',
+    message: error instanceof Error ? error.message : String(error),
+  };
+}

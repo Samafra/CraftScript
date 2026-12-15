@@ -31,8 +31,9 @@ El flujo de transformación de código fuente `.csc` a `.js` sigue 4 fases bien 
 el perfil y el host de fuentes para una instancia. La opción `native` es
 el valor predeterminado; `compatible` está reservada y se rechaza con un
 código de configuración propio, sin delegar en TypeScript ni en el motor nativo.
-La CLI y el LSP siguen pasando por `compileProject`, que delega en la misma
-API nativa y conserva los errores y todas las opciones anteriores.
+La CLI y el LSP comparten el orquestador y conservan la semántica y las
+opciones anteriores del perfil nativo. A partir de I.1.B seleccionan la
+configuración descrita en la sección 2.2.
 
 `compiler/native.ts` recibe texto y un resolvedor de imports; no lee
 archivos ni conoce el grafo global. El orquestador mantiene la resolución
@@ -46,6 +47,36 @@ La separación permite probar el parser de forma independiente y compilar
 módulos a partir de texto sin emitir al disco. La fase no añade todavía
 un transformador de módulos independiente del checker, cambios en sintaxis,
 opciones de perfil del CLI/LSP ni integración Vite.
+
+---
+
+### 2.2 Configuración y diagnósticos compartidos (I.1.B)
+
+`compiler/config.ts` descubre el `craftscript.json` más cercano al archivo
+de entrada, diferenciado de la carpeta de ejecución del CLI. Valida JSON
+estricto y la opción `profile`; sin archivo ni selección se usa nativo.
+Una selección explícita mediante `--project` o `configFile` gobierna
+todo el grafo. En descubrimiento automático cada fuente también valida
+su configuración; una dependencia de perfil compatible o configuración
+inválida impide emitir el grafo. `createCompiler` conserva su contrato
+explícito independiente del entorno. `createProjectCompiler` y el wrapper
+`compileProject` son conscientes de configuración.
+
+`compiler/diagnostics.ts` proyecta las excepciones existentes a una
+estructura JSON común: código por fase o por clase de configuración,
+severidad, fase, mensaje y localización cuando está disponible.
+Las excepciones originales y las coordenadas del checker se conservan.
+El CLI ofrece `check --diagnostics-json`; el LSP adapta coordenadas a
+base 0 y conserva el diagnóstico original en `data`, y la extensión
+propaga el código a VS Code. No usa el parser nativo como fallback para
+configuraciones inválidas o perfiles todavía no implementados.
+El formateo directo de VS Code usa la misma API configurada; vigila las
+creaciones, modificaciones y eliminaciones de `craftscript.json` en
+el workspace y revalida los buffers abiertos.
+
+El perfil compatible aún no ejecuta sintaxis ni semántica TypeScript.
+La compilación falla en el primer error. El formato de diagnóstico
+no especifica códigos individuales por regla ni rangos JSON exactos.
 
 ---
 
@@ -67,6 +98,8 @@ craftscript/
     ├── compiler.ts        # API, selección de perfil y grafo por compilación
     ├── compiler/
     │   ├── host.ts        # Contrato de lectura de fuentes y host Node
+    │   ├── config.ts      # Descubrimiento y validación de configuración
+    │   ├── diagnostics.ts # Diagnóstico común serializable
     │   ├── model.ts       # Resultados de parser, módulo y proyecto
     │   └── native.ts      # Pipeline nativo sin acceso al sistema de archivos
     ├── lsp.ts             # Servidor de lenguaje LSP (diagnósticos en tiempo real)

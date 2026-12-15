@@ -4,11 +4,9 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SemanticAnalyzer } from './checker/analyzer.js';
-import { compileProject, CompiledModule } from './compiler.js';
-import { Lexer } from './lexer/lexer.js';
-import { Parser } from './parser/parser.js';
-import { CraftError } from './utils/errors.js';
-import { formatCraftScript } from './formatter/formatter.js';
+import { compileProject, createProjectCompiler, CompiledModule, type Compiler } from './compiler.js';
+import { PROJECT_CONFIG_NAME } from './compiler/config.js';
+import { toCompilerDiagnostic, type CompilerDiagnostic } from './compiler/diagnostics.js';
 
 interface LspMessage {
   jsonrpc: '2.0';
@@ -25,6 +23,8 @@ interface LspDiagnostic {
   severity: number;
   source: string;
   message: string;
+  code: string;
+  data: CompilerDiagnostic;
 }
 
 const openDocuments = new Map<string, string>();
@@ -65,60 +65,43 @@ function validateDocument(uri: string, text: string): void {
     compileProject(fsPath, openDocuments);
     publishDiagnostics(uri, []);
   } catch (error) {
-    if (error instanceof CraftError) {
-      if (!error.filePath || error.filePath === fsPath) {
-        const line0 = Math.max(0, error.line - 1);
-        const col0 = Math.max(0, error.column - 1);
-        const endCol0 = findTokenEnd(text, line0, col0);
-
-        publishDiagnostics(uri, [
-          {
-            range: {
-              start: { line: line0, character: col0 },
-              end: { line: line0, character: endCol0 },
-            },
-            severity: 1,
-            source: `CraftScript (${error.phase})`,
-            message: error.message,
-          },
-        ]);
-      } else {
-        publishDiagnostics(uri, [
-          {
-            range: {
-              start: { line: 0, character: 0 },
-              end: { line: 0, character: 1 },
-            },
-            severity: 1,
-            source: `CraftScript (${error.phase})`,
-            message: `En '${basename(error.filePath)}': ${error.message}`,
-          },
-        ]);
-      }
-      return;
-    }
-
-    if (error instanceof Error) {
-      publishDiagnostics(uri, [
-        {
-          range: {
-            start: { line: 0, character: 0 },
-            end: { line: 0, character: 1 },
-          },
-          severity: 1,
-          source: 'CraftScript',
-          message: error.message,
-        },
-      ]);
-    }
+    const diagnostic = toCompilerDiagnostic(error, fsPath);
+    // Las posiciones del config o de otro módulo no pertenecen al buffer.
+    const local = diagnostic.filePath === fsPath &&
+      diagnostic.line !== undefined && diagnostic.column !== undefined;
+    const line0 = local ? Math.max(0, diagnostic.line! - 1) : 0;
+    const col0 = local ? Math.max(0, diagnostic.column! - 1) : 0;
+    const endCol0 = local ? findTokenEnd(text, line0, col0) : 1;
+    const message = diagnostic.filePath && diagnostic.filePath !== fsPath
+      ? `En '${diagnostic.phase === 'Configuration' ? diagnostic.filePath : basename(diagnostic.filePath)}': ${diagnostic.message}`
+      : diagnostic.message;
+    publishDiagnostics(uri, [{
+      range: {
+        start: { line: line0, character: col0 },
+        end: { line: line0, character: endCol0 },
+      },
+      severity: 1,
+      source: diagnostic.phase === 'Infrastructure' ? 'CraftScript' : `CraftScript (${diagnostic.phase})`,
+      code: diagnostic.code,
+      message,
+      data: diagnostic,
+    }]);
   }
 }
 
-function getAnalyzer(fsPath: string, text: string, completion?: { line: number; character: number }): SemanticAnalyzer {
+function getAnalyzer(fsPath: string, text: string, completion?: { line: number; character: number }): SemanticAnalyzer | undefined {
+  let compiler: Compiler;
   try {
-    const project = compileProject(fsPath, openDocuments);
-    return new SemanticAnalyzer(project.modules, openDocuments);
+    compiler = createProjectCompiler(fsPath);
   } catch {
+    // Un perfil no disponible nunca recibe símbolos ni keywords nativos.
+    return undefined;
+  }
+  try {
+    const project = compiler.compileProject(fsPath, openDocuments);
+    return new SemanticAnalyzer(project.modules, openDocuments);
+  } catch (error) {
+    if (toCompilerDiagnostic(error).phase === 'Configuration') return undefined;
     // Al escribir "valor." todavía no existe un nombre de miembro. Para
     // completar ese receptor, probar una copia temporal que elimina el
     // punto (o cierra la sentencia). No editar el buffer ni publicarlo.
@@ -136,18 +119,21 @@ function getAnalyzer(fsPath: string, text: string, completion?: { line: number; 
           const overrides = new Map(openDocuments);
           overrides.set(fsPath, repaired.join('\n'));
           try {
-            const project = compileProject(fsPath, overrides);
+            const project = compiler.compileProject(fsPath, overrides);
             return new SemanticAnalyzer(project.modules, overrides);
-          } catch { /* Otro error impide resolver la expresión: usar fallback. */ }
+          } catch (error) {
+            if (toCompilerDiagnostic(error).phase === 'Configuration') return undefined;
+            // Otro error impide resolver la expresión: usar fallback.
+          }
         }
       }
     }
     try {
-      const tokens = new Lexer(text).tokenize();
-      const ast = new Parser(tokens).parse();
+      const { ast } = compiler.parseSource(text, fsPath);
       const fallbackMap = new Map([[fsPath, { filePath: fsPath, ast }]]);
       return new SemanticAnalyzer(fallbackMap, openDocuments);
-    } catch {
+    } catch (error) {
+      if (toCompilerDiagnostic(error).phase === 'Configuration') return undefined;
       return new SemanticAnalyzer(new Map(), openDocuments);
     }
   }
@@ -293,6 +279,16 @@ function handleMessage(msg: LspMessage): void {
       }
       break;
     }
+    case 'workspace/didChangeWatchedFiles': {
+      const changes = msg.params?.changes as Array<{ uri?: string }> | undefined;
+      // Revalidar buffers ya abiertos cuando un config del workspace cambia,
+      // aparece o se elimina. No usar texto sin guardar de archivos JSON.
+      if (changes?.some(change => change.uri?.startsWith('file://') &&
+          basename(fileURLToPath(change.uri)) === PROJECT_CONFIG_NAME)) {
+        for (const [path, text] of openDocuments) validateDocument(pathToFileURL(path).href, text);
+      }
+      break;
+    }
     case 'shutdown':
       if (msg.id !== undefined) {
         sendMessage({ jsonrpc: '2.0', id: msg.id, result: null });
@@ -316,7 +312,7 @@ function handleMessage(msg: LspMessage): void {
       const fsPath = fileURLToPath(td.uri);
       const docText = openDocuments.get(fsPath) ?? '';
       const analyzer = getAnalyzer(fsPath, docText);
-      const hover = analyzer.getHover(fsPath, pos.line + 1, pos.character + 1);
+      const hover = analyzer?.getHover(fsPath, pos.line + 1, pos.character + 1);
 
       sendMessage({
         jsonrpc: '2.0',
@@ -339,7 +335,7 @@ function handleMessage(msg: LspMessage): void {
       const fsPath = fileURLToPath(td.uri);
       const docText = openDocuments.get(fsPath) ?? '';
       const analyzer = getAnalyzer(fsPath, docText);
-      const def = analyzer.getDefinition(fsPath, pos.line + 1, pos.character + 1);
+      const def = analyzer?.getDefinition(fsPath, pos.line + 1, pos.character + 1);
 
       if (!def) {
         sendMessage({ jsonrpc: '2.0', id: msg.id, result: null });
@@ -372,7 +368,7 @@ function handleMessage(msg: LspMessage): void {
       const fsPath = fileURLToPath(td.uri);
       const docText = openDocuments.get(fsPath) ?? '';
       const analyzer = getAnalyzer(fsPath, docText, { line: pos.line, character: pos.character });
-      const items = analyzer.getCompletions(fsPath, pos.line + 1, pos.character + 1, docText);
+      const items = analyzer?.getCompletions(fsPath, pos.line + 1, pos.character + 1, docText) ?? [];
 
       const lspItems = items.map((it) => ({
         label: it.label,
@@ -439,7 +435,7 @@ function handleMessage(msg: LspMessage): void {
       const docText = liveText ?? openDocuments.get(fsPath) ?? (existsSync(fsPath) ? readFileSync(fsPath, 'utf-8') : '');
       let formatted: string;
       try {
-        formatted = formatCraftScript(docText);
+        formatted = createProjectCompiler(fsPath).formatSource(docText, fsPath);
       } catch {
         // Un documento todavía incompleto no debe modificarse ni dejar
         // pendiente la solicitud de formato del editor.
@@ -548,7 +544,7 @@ function processBuffer(): void {
       // siempre terminan con su ID; las notificaciones no tienen respuesta.
       if (msg.id !== undefined) sendMessage({
         jsonrpc: '2.0', id: msg.id,
-        error: { code: -32603, message: error instanceof Error ? error.message : 'Error interno' },
+        error: { code: -32603, message: toCompilerDiagnostic(error).message, data: toCompilerDiagnostic(error) },
       });
     }
   }

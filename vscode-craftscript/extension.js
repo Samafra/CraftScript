@@ -14,8 +14,8 @@ function activate(context) {
   output.appendLine('[CraftScript] Extensión activada.');
 
   const lspPath = path.join(context.extensionPath, 'build', 'lsp.js');
-  const formatterPath = path.join(context.extensionPath, 'build', 'formatter', 'formatter.js');
-  if (!fs.existsSync(lspPath) || !fs.existsSync(formatterPath)) {
+  const apiPath = path.join(context.extensionPath, 'build', 'index.js');
+  if (!fs.existsSync(lspPath) || !fs.existsSync(apiPath)) {
     vscode.window.showWarningMessage(
       'CraftScript: falta el servidor incluido. Reinstala la extensión o ejecuta "npm run prepare:vscode" desde su repositorio de desarrollo.'
     );
@@ -111,6 +111,7 @@ function activate(context) {
         );
         const item = new vscode.Diagnostic(range, d.message, vscode.DiagnosticSeverity.Error);
         item.source = d.source || 'CraftScript';
+        if (d.code !== undefined) item.code = d.code;
         return item;
       });
       diagnostics.set(vscode.Uri.parse(uriStr), mapped);
@@ -203,10 +204,12 @@ function activate(context) {
   // El formateador pertenece al mismo paquete que el servidor.
   async function formatDocumentDirectly(doc) {
     try {
-      const fileUrl = pathToFileURL(formatterPath).href;
-      const { formatCraftScript } = await import(fileUrl);
+      const { createProjectCompiler, createCompiler } = await import(pathToFileURL(apiPath).href);
+      const compiler = doc.uri.scheme === 'file'
+        ? createProjectCompiler(doc.uri.fsPath)
+        : createCompiler();
       const originalText = doc.getText();
-      const formattedText = formatCraftScript(originalText);
+      const formattedText = compiler.formatSource(originalText, doc.fileName);
 
       if (formattedText === originalText) {
         output.appendLine(`[Formatter] '${doc.fileName}' ya está formateado.`);
@@ -227,7 +230,18 @@ function activate(context) {
     }
   }
 
+  // El servidor comparte el descubrimiento de config con la API. Una
+  // modificación guardada en el workspace revalida los documentos abiertos.
+  const configWatcher = vscode.workspace.createFileSystemWatcher('**/craftscript.json');
+  function notifyConfigChange(uri, type) {
+    sendMessage({ jsonrpc: '2.0', method: 'workspace/didChangeWatchedFiles',
+      params: { changes: [{ uri: uri.toString(), type }] } });
+  }
   context.subscriptions.push(
+    configWatcher,
+    configWatcher.onDidCreate(uri => notifyConfigChange(uri, 1)),
+    configWatcher.onDidChange(uri => notifyConfigChange(uri, 2)),
+    configWatcher.onDidDelete(uri => notifyConfigChange(uri, 3)),
     vscode.workspace.onDidChangeWorkspaceFolders((event) => {
       const map = (folders) => folders.map(folder => ({ uri: folder.uri.toString(), name: folder.name }));
       sendMessage({ jsonrpc: '2.0', method: 'workspace/didChangeWorkspaceFolders',

@@ -166,7 +166,9 @@ function smokeApi(install) {
   const script = join(install, 'api-check.mjs');
   writeFileSync(script, `
 import assert from 'node:assert/strict';
-import { createCompiler, CompilerProfileError, CraftError, formatCraftScript } from 'craftscript';
+import { createCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
+  CompilerProfileError, CraftError, formatCraftScript } from 'craftscript';
+import { resolve } from 'node:path';
 const compiler = createCompiler({ profile: 'native' });
 const source = 'export const result: number = 6 * 7;';
 const mod = compiler.compileSource(source, 'virtual.csc');
@@ -176,6 +178,13 @@ assert.equal(compiler.parseSource(source, 'virtual.csc').ast.kind, 'Program');
 assert.throws(() => compiler.compileSource('const x:number="x";', 'virtual.csc'), CraftError);
 assert.throws(() => createCompiler({ profile: 'compatible' }), CompilerProfileError);
 assert.equal(formatCraftScript('let x=1;'), 'let x = 1;\\n');
+const configPath = resolve('craftscript.json');
+const host = { fileExists: path => path === configPath, readFile: () => '{"profile":"compatible"}' };
+assert.equal(loadProjectConfig('virtual.csc', { host }).profile, 'compatible');
+assert.throws(() => createProjectCompiler('virtual.csc', { host }), error => {
+  const d = toCompilerDiagnostic(error);
+  return d.code === 'PROFILE_NOT_IMPLEMENTED' && d.filePath === configPath;
+});
 process.stdout.write('API OK');
 `);
   assert.equal(successful(node([script], install), 'API instalada'), 'API OK');
@@ -184,12 +193,16 @@ process.stdout.write('API OK');
   // y verificación del paquete; no está instalado en el prefijo aislado.
   const typed = join(install, 'api-check.mts');
   writeFileSync(typed, `
-import { createCompiler, type CompilerHost, type CompilerOptions, type CompiledModule } from 'craftscript';
+import { createCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
+  type CompilerHost, type CompilerOptions, type CompiledModule, type CompilerDiagnostic, type ProjectConfig } from 'craftscript';
 const host: CompilerHost = { fileExists: () => false, readFile: () => { throw Error('missing'); } };
 const options: CompilerOptions = { profile: 'native', host };
 const mod: CompiledModule = createCompiler(options).compileSource('export const result=42;', 'virtual.csc');
 const js: string = mod.jsCode;
 const version: 3 = mod.sourceMap.version;
+const config: ProjectConfig = loadProjectConfig('virtual.csc', { host });
+const diagnostic: CompilerDiagnostic = toCompilerDiagnostic(Error('x'));
+const projectJs: string = createProjectCompiler('virtual.csc', { host }).compileSource('export const x=1;', 'virtual.csc').jsCode;
 // @ts-expect-error: perfiles desconocidos no forman parte del contrato.
 createCompiler({ profile: 'otro' });
 `);
@@ -209,6 +222,7 @@ function smokeCli(install, workspace, installedManifest) {
   const run = (...args) => node([cli, ...args], workspace);
   assert.equal(successful(run('--version'), 'CLI instalado').trim(), `CraftScript v${manifest.version}`);
   writeFileSync(join(workspace, 'package.json'), '{"type":"module"}');
+  writeFileSync(join(workspace, 'craftscript.json'), '{"profile":"native"}');
   const lib = join(workspace, 'model.csc');
   const main = join(workspace, 'main.csc');
   const bad = join(workspace, 'bad.csc');
@@ -304,7 +318,22 @@ main();\n`);
   const rejectedConditional = run('check', badConditional);
   assert.equal(rejectedConditional.status, 1, 'El CLI debe exigir condición boolean');
   assert.match(rejectedConditional.stderr, /boolean/);
-  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional };
+  assert.deepEqual(JSON.parse(successful(run('check', main, '--diagnostics-json'), 'diagnósticos JSON')), []);
+  const blockedDir = join(workspace, 'blocked');
+  mkdirSync(blockedDir);
+  const blocked = join(blockedDir, 'main.csc');
+  const blockedConfig = join(blockedDir, 'craftscript.json');
+  writeFileSync(blocked, 'print(42);');
+  writeFileSync(blockedConfig, '{"profile":"compatible"}');
+  const rejectedProfile = run('check', blocked, '--diagnostics-json');
+  assert.equal(rejectedProfile.status, 1);
+  const [blockedDiagnostic] = JSON.parse(rejectedProfile.stdout);
+  assert.equal(blockedDiagnostic.code, 'PROFILE_NOT_IMPLEMENTED');
+  assert.equal(blockedDiagnostic.filePath, blockedConfig);
+  assert.equal(run('fmt', blocked).status, 1);
+  assert.equal(readFileSync(blocked, 'utf8'), 'print(42);');
+  assert.equal(successful(run('run', blocked, '--project', join(workspace, 'craftscript.json')), 'config explícito').trim(), '42');
+  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic };
 }
 
 function smokeVsix(extensionRoot, workspace, fixture) {
@@ -313,6 +342,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const lsp = join(extensionRoot, 'build', 'lsp.js');
   const formatter = join(extensionRoot, 'build', 'formatter', 'formatter.js');
   const goodUri = pathToFileURL(fixture.main).href;
+  const blockedUri = pathToFileURL(fixture.blocked).href;
   const badUri = pathToFileURL(fixture.bad).href;
   const badDefaultUri = pathToFileURL(fixture.badDefault).href;
   const badCallbackUri = pathToFileURL(fixture.badCallback).href;
@@ -346,6 +376,13 @@ function smokeVsix(extensionRoot, workspace, fixture) {
     input: frames([
       { jsonrpc: '2.0', id: 1, method: 'initialize' },
       open(goodUri, goodText),
+      open(blockedUri, readFileSync(fixture.blocked, 'utf8')),
+      { jsonrpc: '2.0', id: 9, method: 'textDocument/completion', params: {
+        textDocument: { uri: blockedUri }, position: { line: 0, character: 0 },
+      } },
+      { jsonrpc: '2.0', id: 10, method: 'textDocument/formatting', params: {
+        textDocument: { uri: blockedUri }, text: 'let x=1;',
+      } },
       open(badUri, readFileSync(fixture.bad, 'utf8')),
       open(badDefaultUri, readFileSync(fixture.badDefault, 'utf8')),
       open(badCallbackUri, readFileSync(fixture.badCallback, 'utf8')),
@@ -385,6 +422,10 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   assert.ok(responses.find(r => r.id === 1)?.result?.capabilities?.renameProvider);
   const diagnostics = uri => responses.find(r => r.method === 'textDocument/publishDiagnostics' && r.params.uri === uri)?.params.diagnostics;
   assert.deepEqual(diagnostics(goodUri), []);
+  assert.equal(diagnostics(blockedUri)?.[0]?.code, 'PROFILE_NOT_IMPLEMENTED');
+  assert.deepEqual(diagnostics(blockedUri)?.[0]?.data, fixture.blockedDiagnostic);
+  assert.deepEqual(responses.find(r => r.id === 9)?.result, []);
+  assert.deepEqual(responses.find(r => r.id === 10)?.result, []);
   assert.equal(responses.find(r => r.id === 2)?.result?.find(item => item.label === 'n')?.detail, 'number | null (opcional)');
   assert.equal(responses.find(r => r.id === 3)?.result?.find(item => item.label === 'read')?.detail, '(number?) => number | null');
   assert.match(diagnostics(badUri)?.[0]?.message ?? '', /campo obligatorio 'n'/);
@@ -404,6 +445,12 @@ function smokeVsix(extensionRoot, workspace, fixture) {
     `import {formatCraftScript} from ${JSON.stringify(pathToFileURL(formatter).href)}; process.stdout.write(formatCraftScript('let x=null??1;x??=2;let y=true?x:0;'));`], workspace, {}, executable),
     'formateador extraído del VSIX');
   assert.equal(formatted, 'let x = null ?? 1; x ??= 2; let y = true ? x : 0;\n');
+  const api = join(extensionRoot, 'build', 'index.js');
+  const blockedFormat = node(['--input-type=module', '-e',
+    `import {createProjectCompiler,toCompilerDiagnostic} from ${JSON.stringify(pathToFileURL(api).href)};
+     try { createProjectCompiler(${JSON.stringify(fixture.blocked)}).formatSource('let x=1;', ${JSON.stringify(fixture.blocked)}); }
+     catch (e) { process.stdout.write(toCompilerDiagnostic(e).code); }`], workspace, {}, executable);
+  assert.equal(successful(blockedFormat, 'formateador con config del VSIX'), 'PROFILE_NOT_IMPLEMENTED');
   console.log(`Servidor y formateador del VSIX comprobados con Node ${runtime}.`);
 }
 

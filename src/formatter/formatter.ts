@@ -62,7 +62,7 @@ export function formatCraftScript(source: string): string {
   try {
     pieces = analyze(source);
   } catch (err) {
-    throw new Error(`Sintaxis inválida en el archivo: ${err instanceof Error ? err.message : String(err)}`);
+    throw new Error(`Sintaxis inválida en el archivo: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
   }
   if (pieces.length === 0) return '';
 

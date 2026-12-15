@@ -39,7 +39,7 @@ Para obtener un informe JSON después de compilar:
 node scripts/audit-typescript.mjs --json
 ```
 
-`probes.mjs` contiene programas originales representativos, no código copiado de la suite oficial. Se comprueba cada muestra con el mismo texto en TypeScript y CraftScript, solo se modifica la extensión de las fuentes de implementación en la segunda ejecución. El TypeScript de referencia usa `strict`, ES2022, módulos ESNext y resolución Bundler, sin tipos globales de paquetes instalados; se mantienen desactivadas las opciones adicionales `noUncheckedIndexedAccess` y `exactOptionalPropertyTypes`. Las sondas de JSX incluyen declaraciones mínimas explícitas y no simulan una instalación real de React. La primera evaluación usa el compilador nativo actual (el perfil compatible aún no existe).
+`probes.mjs` contiene programas originales representativos, no código copiado de la suite oficial. Se comprueba cada muestra con el mismo texto en TypeScript y CraftScript, solo se modifica la extensión de las fuentes de implementación en la segunda ejecución. El TypeScript de referencia usa `strict`, ES2022, módulos ESNext y resolución Bundler, sin tipos globales de paquetes instalados; se mantienen desactivadas las opciones adicionales `noUncheckedIndexedAccess` y `exactOptionalPropertyTypes`. Las sondas de JSX incluyen declaraciones mínimas explícitas y no simulan una instalación real de React. La evaluación fija explícitamente el compilador nativo (el perfil compatible aún no existe); a partir de I.1.B no descubre configuraciones de proyectos externas al corpus.
 
 Resultados:
 
@@ -126,9 +126,14 @@ La estrategia propia se mantiene mientras los hitos de conformidad y rendimiento
   No cambia la semántica nativa, los mapas ni las sondas I.0.
   El tarball verifica la API consumida desde un prefijo aislado y sus
   definiciones públicas; el VSIX conserva el mismo motor compilado.
-- **I.1.B — Configuración y diagnósticos compartidos:** contrato de
-  configuración y diagnósticos estable para CLI, LSP y consumidores;
-  seguir rechazando los perfiles no implementados.
+- **I.1.B — Configuración y diagnósticos compartidos:** descubrimiento de
+  `craftscript.json`, selección explícita mediante `--project`/API, y
+  diagnóstico serializable reutilizado en CLI, LSP y consumidores.
+  Revalidación de buffers por cambios de configuración en el workspace,
+  sin fallback nativo de operaciones semánticas para perfiles no
+  implementados. El corpus mantiene explícitamente el perfil nativo;
+  la línea base y el lenguaje no cambian. Los diagnósticos todavía son
+  fail-fast y la configuración solo admite `profile`.
 - **I.1.C — Primera integración Vite experimental:** separar los
   contratos de transformación y comprobación, y prueba vertical con
   el subconjunto nativo soportado. No certifica TypeScript ni React.

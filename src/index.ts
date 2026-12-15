@@ -1,10 +1,14 @@
 // API ESM pública: importar el paquete no ejecuta el CLI ni el LSP.
-export { createCompiler, compileProject, CompilerProfileError } from './compiler.js';
+export { createCompiler, createProjectCompiler, compileProject, CompilerProfileError } from './compiler.js';
 export type {
   Compiler, CompilerOptions, CompilerProfile, CompilerHost,
   ParsedSource, CompiledModule, CompiledProject,
 } from './compiler.js';
-export { CraftError } from './utils/errors.js';
+export { CraftError, ProjectConfigError } from './utils/errors.js';
+export { loadProjectConfig, PROJECT_CONFIG_NAME } from './compiler/config.js';
+export type { ProjectConfig, ProjectConfigOptions } from './compiler/config.js';
+export { toCompilerDiagnostic } from './compiler/diagnostics.js';
+export type { CompilerDiagnostic, DiagnosticCode } from './compiler/diagnostics.js';
 export { formatCraftScript } from './formatter/formatter.js';
 export type { RawSourceMap } from './codegen/sourcemap.js';
 export type { Program, Position, Expression } from './parser/ast.js';

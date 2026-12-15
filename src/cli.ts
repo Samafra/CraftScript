@@ -13,11 +13,8 @@ import {
 import { constants as osConstants, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { CompiledModule, CompiledProject, compileProject } from './compiler.js';
-import { CraftError } from './utils/errors.js';
-import { formatCraftScript } from './formatter/formatter.js';
-import { Lexer } from './lexer/lexer.js';
-import { Parser } from './parser/parser.js';
+import { CompiledModule, CompiledProject, createProjectCompiler } from './compiler.js';
+import { toCompilerDiagnostic } from './compiler/diagnostics.js';
 
 import { VERSION } from './version.js';
 
@@ -34,6 +31,8 @@ Uso:
 Opciones:
   -o, --out <ruta>   Carpeta de salida para 'build' (por defecto: dist/)
                     Una ruta .js solo se admite para un proyecto de un módulo
+  --project <ruta>   Elegir archivo JSON de configuración explícito
+  --diagnostics-json  Salida de diagnósticos JSON (solo 'check', incompatible con --ast)
   --no-map           No generar archivos .js.map en 'build'
   --check            Comprueba formato sin escribir (solo 'fmt'; 0 correcto, 1 cambios/error)
   --ast              Muestra el AST del archivo de entrada en consola
@@ -220,6 +219,8 @@ function main(): void {
 
   let filePath: string | undefined;
   let outOption: string | undefined;
+  let configFile: string | undefined;
+  let diagnosticsJson = false;
   let showAst = false;
   let includeMap = true;
   let checkFormat = false;
@@ -228,6 +229,16 @@ function main(): void {
     const arg = args[i];
     if (arg === '--check' && command === 'fmt') {
       checkFormat = true;
+    } else if (arg === '--diagnostics-json' && command === 'check') {
+      diagnosticsJson = true;
+    } else if (arg === '--project') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('-') || configFile !== undefined) {
+        console.error("Error: '--project' requiere una única ruta de configuración.");
+        process.exit(1);
+      }
+      configFile = next;
+      i++;
     } else if (arg === '--ast') {
       showAst = true;
     } else if (arg === '--no-map' && command === 'build') {
@@ -256,15 +267,21 @@ function main(): void {
     process.exit(1);
   }
 
+  if (diagnosticsJson && showAst) {
+    console.error("Error: '--diagnostics-json' y '--ast' son incompatibles.");
+    process.exit(1);
+  }
+
   try {
+    const compiler = createProjectCompiler(filePath, { configFile });
     if (command === 'fmt') {
       const fullPath = resolve(filePath);
       const original = readFileSync(fullPath, 'utf-8');
-      const formatted = formatCraftScript(original);
+      const formatted = compiler.formatSource(original, fullPath);
       // fmt no depende de tipos ni de módulos externos, ni siquiera con --ast.
       if (showAst) {
         console.log('=== AST (archivo de entrada) ===');
-        console.log(JSON.stringify(new Parser(new Lexer(original).tokenize()).parse(), null, 2));
+        console.log(JSON.stringify(compiler.parseSource(original, fullPath).ast, null, 2));
         console.log('');
       }
 
@@ -286,7 +303,7 @@ function main(): void {
       return;
     }
 
-    const project = compileProject(filePath);
+    const project = compiler.compileProject(filePath);
     const entryModule = project.modules.get(project.entryPath)!;
 
     if (showAst) {
@@ -296,7 +313,8 @@ function main(): void {
     }
 
     if (command === 'check') {
-      console.log(
+      if (diagnosticsJson) console.log('[]');
+      else console.log(
         `✓ '${filePath}' validado correctamente (${project.modules.size} módulo(s), 0 errores).`
       );
       return;
@@ -325,12 +343,12 @@ function main(): void {
       process.exitCode = runProject(project);
     }
   } catch (error) {
-    if (error instanceof CraftError) {
-      console.error(error.message);
-    } else if (error instanceof Error) {
-      console.error(`Error: ${error.message}`);
+    const diagnostic = toCompilerDiagnostic(error, resolve(filePath));
+    if (diagnosticsJson) {
+      console.log(JSON.stringify([diagnostic]));
     } else {
-      console.error(error);
+      const location = diagnostic.filePath ? `${diagnostic.filePath}: ` : '';
+      console.error(`[${diagnostic.code}] ${location}${diagnostic.message}`);
     }
     process.exit(1);
   }

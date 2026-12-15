@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.1.B: configuración JSON de proyecto, detección desde el archivo de entrada, selección mediante `--project` y API configurada; diagnóstico común con códigos y salida `check --diagnostics-json`. VS Code usa la misma selección también para formatear y revalida configuraciones guardadas. Se rechazan configuraciones inválidas y perfiles no implementados sin fallback.
+
 - I.1.A: API ESM pública tipada, host de fuentes inyectable, parser de texto y compilación en memoria; selección de perfil explícita (compatible reservado y rechazado). CLI y LSP mantienen el motor nativo y la resolución anterior.
 - Verificación de la API y de sus declaraciones desde el tarball instalado sin dependencias de ejecución.
 

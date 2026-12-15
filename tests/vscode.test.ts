@@ -194,6 +194,7 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
           isTrusted: trusted, workspaceFolders: [{ uri: { fsPath: temp, toString: () => pathToFileURL(temp).href }, name: 'fixture' }],
           textDocuments: [], onDidChangeWorkspaceFolders: disposable, onDidOpenTextDocument: disposable, onDidChangeTextDocument: disposable,
           onDidSaveTextDocument: disposable, onDidCloseTextDocument: disposable,
+          createFileSystemWatcher: () => ({ ...disposable(), onDidCreate: disposable, onDidChange: disposable, onDidDelete: disposable }),
         },
         window: {
           createOutputChannel: () => ({ appendLine() {}, dispose() {} }),

@@ -52,11 +52,71 @@ console.log(result.result); // 42
   los fallos de lectura se propagan. No se escriben archivos, no se ejecuta
   el JS emitido y no se conserva caché entre compilaciones.
 
-También se exportan `compileProject` (firma anterior), `formatCraftScript`,
+También se exportan `compileProject` (firma anterior, descubre ahora la configuración del proyecto), `formatCraftScript`,
 los tipos del contrato y `CraftError`. Esta API es ESM para Node; no implementa
 todavía transformación aislada de módulos sin comprobación ni compatibilidad
 con React/Vite. El ejemplo usa un módulo sin imports; para varios módulos,
 el consumidor debe gestionar las rutas de salida y la resolución del JS.
+
+## Configuración de proyectos y diagnósticos (I.1.B)
+
+Crea un archivo `craftscript.json` en la raíz del proyecto:
+
+```json
+{
+  "profile": "native"
+}
+```
+
+CLI, servidor de lenguaje y formateador de VS Code buscan el config más
+cercano desde la carpeta del archivo hasta la raíz del sistema. Sin
+config (o con `{}`) se usa el perfil nativo; no se mezclan configuraciones
+de carpetas ascendentes. Solo se acepta JSON estricto (se admite BOM de
+UTF-8) y la propiedad `profile`. Los valores válidos son `native` y
+`compatible`, pero este último sigue reservado: no permite compilar,
+formatear ni ofrecer resultados semánticos nativos. Los perfiles
+desconocidos, opciones desconocidas y configuraciones ilegibles o inválidas
+producen errores; no se aplica un fallback silencioso.
+
+```bash
+node build/cli.js run examples/configuracion-proyecto/main.csc
+node build/cli.js check examples/configuracion-proyecto/main.csc --diagnostics-json
+```
+
+El primer comando imprime `42` y el segundo `[]`. La opción
+`--project <ruta>` en run/build/check/fmt elige **explícitamente** otro
+archivo JSON, relativo al cwd. En ese caso prevalece sobre la detección
+automática para todo el grafo; el editor utiliza la búsqueda automática.
+En modo automático, un módulo importado con una configuración incompatible
+o inválida también se rechaza; no se compilan grafos con perfiles mezclados.
+
+La API para integradores ofrece `loadProjectConfig(entryFile, options?)` y
+`createProjectCompiler(entryFile, options?)`, con `configFile` y `host`
+opcionales. La primera función valida forma y perfil y devuelve
+`{profile, filePath?}`, la segunda exige un perfil implementado.
+El compilador explícito de bajo nivel `createCompiler({profile, host})`
+no consulta configs por diseño. Las instancias de detección automática
+validan los archivos utilizados en cada operación; si se elige un config
+explícito, recrea la instancia para releerlo. Los overrides son fuentes
+del programa; las configuraciones se leen mediante el host.
+
+`toCompilerDiagnostic(error)` expone un objeto serializable con
+`code`, `phase`, `severity`, `message`, y cuando se conocen
+`filePath`, `line` y `column` (base 1). El CLI muestra el código
+en el error de texto y `check --diagnostics-json` escribe un array JSON
+en stdout: vacío con éxito y con el primer diagnóstico en caso de fallo
+(código de salida 1). No se combina con `--ast`. Los errores de uso
+del CLI siguen en stderr y no se incluyen en el contrato de compilación.
+
+El LSP usa el mismo código y diagnóstico original y lo adapta a rangos
+base 0 de VS Code. Los códigos de lenguaje identifican su fase
+(`LEXER_ERROR`, `PARSER_ERROR`, `TYPE_CHECKER_ERROR`, `CODEGEN_ERROR`);
+los de configuración distinguen perfiles y errores de archivo.
+Los errores de infraestructura tienen un código propio, no se confunden
+con errores de tipos. La compilación sigue siendo fail-fast; aún no hay
+diagnósticos múltiples ni posiciones precisas de las propiedades JSON.
+Los cambios guardados de `craftscript.json` dentro del workspace disparan
+una revalidación; fuera de él se relee el config en la siguiente operación.
 
 ## Requisitos
 

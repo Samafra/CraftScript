@@ -1,5 +1,10 @@
 import { dirname, resolve, sep } from 'node:path';
 import { CraftError } from './utils/errors.js';
+import { formatCraftScript } from './formatter/formatter.js';
+import {
+  loadProjectConfig, readProfile, requireImplementedProfile,
+  type CompilerProfile, type ProjectConfigOptions,
+} from './compiler/config.js';
 import { nodeCompilerHost, type CompilerHost } from './compiler/host.js';
 import { compileNativeModule, parseNativeSource } from './compiler/native.js';
 import type { CompiledModule, CompiledProject, ParsedSource } from './compiler/model.js';
@@ -8,7 +13,8 @@ import type { CompiledModule, CompiledProject, ParsedSource } from './compiler/m
 export type { CompiledModule, CompiledProject, ParsedSource } from './compiler/model.js';
 export type { CompilerHost } from './compiler/host.js';
 
-export type CompilerProfile = 'native' | 'compatible';
+export type { CompilerProfile } from './compiler/config.js';
+export { CompilerProfileError } from './utils/errors.js';
 
 export interface CompilerOptions {
   /** El perfil compatible está reservado; todavía no está implementado. */
@@ -16,18 +22,12 @@ export interface CompilerOptions {
   host?: CompilerHost;
 }
 
-/** Fallos de configuración distintos de los errores del código fuente. */
-export class CompilerProfileError extends Error {
-  constructor(public readonly code: 'PROFILE_NOT_IMPLEMENTED' | 'INVALID_PROFILE', message: string) {
-    super(message);
-    this.name = 'CompilerProfileError';
-  }
-}
-
 export interface Compiler {
   readonly profile: CompilerProfile;
   /** Analiza solo la sintaxis de una fuente; no verifica los tipos. */
   parseSource(source: string, filePath: string): ParsedSource;
+  /** Formatea solo la sintaxis, utilizando el perfil de la instancia. */
+  formatSource(source: string, filePath: string): string;
   /** Compila el grafo, priorizando las fuentes en memoria de rutas absolutas. */
   compileProject(entryFile: string, fileOverrides?: ReadonlyMap<string, string>): CompiledProject;
   /** Compila una fuente en memoria y comprueba sus dependencias mediante el host. */
@@ -39,36 +39,61 @@ export interface Compiler {
  * silencioso de un perfil todavía inexistente.
  */
 export function createCompiler(options: CompilerOptions = {}): Compiler {
-  const profile = options.profile === undefined ? 'native' : options.profile;
-  if (profile === 'compatible') {
-    throw new CompilerProfileError('PROFILE_NOT_IMPLEMENTED',
-      "El perfil 'compatible' todavía no está implementado");
-  }
-  if (profile !== 'native') {
-    throw new CompilerProfileError('INVALID_PROFILE',
-      `Perfil de compilador no válido: '${String(profile)}'`);
-  }
+  const profile = readProfile(options.profile === undefined ? 'native' : options.profile);
+  requireImplementedProfile(profile);
+  return createNativeCompiler(options.host ?? nodeCompilerHost);
+}
 
+/**
+ * API consciente de la configuración. Selecciona un perfil para todo el
+ * grafo. En descubrimiento automático también protege otras configuraciones
+ * encontradas en dependencias; con configFile la elección es explícita.
+ */
+export function createProjectCompiler(entryFile: string, options: ProjectConfigOptions = {}): Compiler {
   const host = options.host ?? nodeCompilerHost;
+  const config = loadProjectConfig(entryFile, { ...options, host });
+  requireImplementedProfile(config.profile, config.filePath);
+  return createNativeCompiler(host, options.configFile === undefined ? (path) => {
+    const dependency = loadProjectConfig(path, { host });
+    requireImplementedProfile(dependency.profile, dependency.filePath);
+  } : undefined);
+}
+
+function createNativeCompiler(host: CompilerHost, checkModule?: (path: string) => void): Compiler {
   const compiler: Compiler = {
-    profile,
-    parseSource: (source, filePath) => parseNativeSource(source, resolve(filePath)),
-    compileProject: (entryFile, overrides) => compileNativeProject(entryFile, host, overrides),
+    profile: 'native',
+    parseSource(source, filePath) {
+      const absPath = resolve(filePath);
+      checkModule?.(absPath);
+      return parseNativeSource(source, absPath);
+    },
+    formatSource(source, filePath) {
+      checkModule?.(resolve(filePath));
+      try {
+        return formatCraftScript(source);
+      } catch (error) {
+        if (error instanceof Error && error.cause instanceof CraftError && !error.cause.filePath) {
+          error.cause.filePath = resolve(filePath);
+        }
+        throw error;
+      }
+    },
+    compileProject: (entryFile, overrides) => compileNativeProject(entryFile, host, overrides, checkModule),
     compileSource(source, filePath) {
       const entryPath = resolve(filePath);
-      const project = compileNativeProject(entryPath, host, new Map([[entryPath, source]]));
+      const project = compileNativeProject(entryPath, host, new Map([[entryPath, source]]), checkModule);
       return project.modules.get(entryPath)!;
     },
   };
   return Object.freeze(compiler);
 }
 
-/** API histórica: CLI y LSP mantienen el mismo perfil y contrato. */
+/** API histórica: conserva firma; ahora descubre la configuración del proyecto. */
 export function compileProject(
   entryFile: string,
   fileOverrides?: ReadonlyMap<string, string>
 ): CompiledProject {
-  return createCompiler().compileProject(entryFile, fileOverrides);
+  return createProjectCompiler(entryFile).compileProject(entryFile, fileOverrides);
 }
 
 function getCommonRoot(paths: string[]): string {
@@ -93,7 +118,8 @@ function getCommonRoot(paths: string[]): string {
 function compileNativeProject(
   entryFile: string,
   host: CompilerHost,
-  fileOverrides?: ReadonlyMap<string, string>
+  fileOverrides?: ReadonlyMap<string, string>,
+  checkModule?: (path: string) => void
 ): CompiledProject {
   const entryPath = resolve(entryFile);
   if (!fileOverrides?.has(entryPath) && !host.fileExists(entryPath)) {
@@ -114,6 +140,7 @@ function compileNativeProject(
     visiting.add(absPath);
 
     try {
+      checkModule?.(absPath);
       const source = fileOverrides?.get(absPath) ?? host.readFile(absPath);
       const compiled = compileNativeModule(source, absPath, (importSource, line, column) => {
         if (!importSource.startsWith('./') && !importSource.startsWith('../')) {

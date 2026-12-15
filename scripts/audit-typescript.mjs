@@ -6,7 +6,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { hasTypeScriptDiagnostic } from './audit-diagnostics.mjs';
-import { compileProject } from '../build/compiler.js';
+import { createCompiler } from '../build/compiler.js';
 import { CraftError } from '../build/utils/errors.js';
 import { probes } from '../compatibility/probes.mjs';
 
@@ -97,7 +97,8 @@ function evaluate(probe, parent) {
 
   let craft = 'accept', phase, observed;
   try {
-    const graph = compileProject(join(craftDir, cscName(entry)));
+    // La auditoría fija su perfil y no hereda configuraciones externas al corpus.
+    const graph = createCompiler({ profile: 'native' }).compileProject(join(craftDir, cscName(entry)));
     if (probe.runtime) {
       for (const [path, mod] of graph.modules) {
         write(join(craftDir, 'output', relative(craftDir, path).replace(/\.csc$/, '.js')), mod.jsCode);

@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { isAbsolute, resolve, basename } from 'node:path';
 import type { Plugin } from 'vite';
 import { createProjectCompiler } from './compiler.js';
@@ -9,6 +10,18 @@ export interface CraftScriptViteOptions {
   configFile?: string;
 }
 
+// Resolver los enlaces de rutas existentes sin inventar permisos ni ocultar
+// errores de acceso. Vite conserva su tratamiento de rutas aún inexistentes.
+function physicalPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return path;
+    throw error;
+  }
+}
+
 /**
  * Adaptador experimental para Vite 7. El checker/emitter son los propios;
  * Vite solo resuelve los enlaces y sirve/empaqueta el JS ya generado.
@@ -18,8 +31,29 @@ export function craftscriptVite(options: CraftScriptViteOptions = {}): Plugin {
   return {
     name: 'craftscript',
     enforce: 'pre',
+    config: {
+      order: 'post',
+      handler(config, env) {
+        if (env.command !== 'serve') return;
+        // En macOS /var (y otras raíces) pueden ser enlaces simbólicos.
+        // Vite resuelve los IDs a su ubicación física; si root y fs.allow
+        // siguen siendo léxicos, el servidor puede servir CSC sin compilar.
+        // Alinear la raíz antes de que Vite configure permisos y watcher.
+        const root = resolve(config.root || process.cwd());
+        const physicalRoot = physicalPath(root);
+        if (physicalRoot === root) return;
+        config.root = physicalRoot;
+        const fs = config.server?.fs;
+        if (fs?.allow) {
+          // Mantener exclusivamente las rutas autorizadas expresamente,
+          // interpretadas respecto a la raíz original (incluido "..").
+          // No desactivar fs.strict ni modificar fs.deny.
+          fs.allow = fs.allow.map(path => physicalPath(resolve(root, path)));
+        }
+      },
+    },
     configResolved(config) {
-      configFile = options.configFile === undefined ? undefined : resolve(config.root, options.configFile);
+      configFile = options.configFile === undefined ? undefined : physicalPath(resolve(config.root, options.configFile));
     },
     configureServer(server) {
       // Vite reconoce .js/.ts como módulos en una URL directa, pero no

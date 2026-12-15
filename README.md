@@ -167,6 +167,9 @@ archivos JS/TS y las importaciones especiales `?raw`/`?url` de Vite no
 se transforman con CraftScript. Se descubre `craftscript.json`; también
 se admite `craftscriptVite({configFile: 'otro.json'})` relativo a la raíz
 de Vite, o una ruta absoluta. El perfil compatible sigue siendo rechazado.
+En desarrollo se utiliza la raíz física del proyecto si se accede mediante
+un enlace simbólico (como `/var` en macOS), manteniendo las restricciones
+de acceso del servidor y las rutas autorizadas explícitamente.
 
 Para otros integradores, `compiler.transformSource(source, filePath, overrides?)`
 devuelve `{filePath, code, map, dependencies}` y valida todo el grafo

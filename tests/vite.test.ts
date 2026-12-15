@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, realpathSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { it } from 'node:test';
@@ -197,7 +197,10 @@ it('I.1.C: al editar un CSC dependiente, la recarga invalida tipos del importado
     const url = 'http://127.0.0.1:' + address.port + '/src/main.csc';
     const initial = await request(url);
     assert.equal(initial.status, 200);
-    await initial.text();
+    assert.match(initial.headers.get('content-type') ?? '', /javascript/);
+    const code = await initial.text();
+    assert.match(code, /export const result/);
+    assert.doesNotMatch(code, /declare module/);
     // Esperar al watcher y sondear la URL original (sin cache-busting).
     const waitForStatus = async (status: number) => {
       const deadline = Date.now() + 10000;
@@ -218,6 +221,74 @@ it('I.1.C: al editar un CSC dependiente, la recarga invalida tipos del importado
     assert.match(await waitForStatus(200), /export const result/);
   } finally { await server.close(); }
 }));
+
+// Simular /var -> /private/var de macOS incluso en Linux. Ambos modos
+// deben usar el compilador, no la respuesta estática 200 de Vite.
+for (const explicitAllow of [false, true]) {
+  it(`I.1.C: raíz simbólica con fs.allow ${explicitAllow ? 'explícito' : 'por defecto'} sirve ESM y revalida dependencias`,
+    async () => fixture(async dir => {
+      const parent = realpathSync(dir);
+      const physical = join(parent, 'physical', 'project');
+      const alias = join(parent, 'alias');
+      const { dep } = viteFixture(physical);
+      mkdirSync(join(parent, 'allowed'));
+      symlinkSync(physical, alias, process.platform === 'win32' ? 'junction' : 'dir');
+      const server = await createServer({
+        root: alias, configFile: false, logLevel: 'silent', plugins: [craftscriptVite()],
+        optimizeDeps: { noDiscovery: true, include: [] },
+        server: {
+          host: '127.0.0.1', port: 0, strictPort: true,
+          ...(explicitAllow ? { fs: { allow: ['.', '../allowed'], deny: ['**/private.csc'] } } : {}),
+        },
+      });
+      try {
+        await server.listen();
+        const normalize = (path: string) => path.replaceAll('\\', '/');
+        assert.equal(server.config.root, normalize(physical));
+        assert.equal(server.config.server.fs.strict, true);
+        const allow = server.config.server.fs.allow;
+        assert.ok(allow.includes(normalize(physical)));
+        assert.ok(!allow.includes(normalize(parent)));
+        if (explicitAllow) {
+          assert.ok(allow.includes(normalize(join(parent, 'allowed'))));
+          assert.ok(!allow.includes(normalize(join(parent, 'physical'))));
+          assert.ok(server.config.server.fs.deny.includes('**/private.csc'));
+        }
+        const address = server.httpServer!.address();
+        assert.ok(address && typeof address !== 'string');
+        const url = 'http://127.0.0.1:' + address.port + '/src/main.csc';
+        const initial = await request(url);
+        assert.equal(initial.status, 200);
+        assert.match(initial.headers.get('content-type') ?? '', /javascript/);
+        const code = await initial.text();
+        assert.match(code, /export const result/);
+        assert.doesNotMatch(code, /declare module/);
+        assert.match(code, /sourceMappingURL=data:application\/json;base64,/);
+        const waitForStatus = async (status: number) => {
+          const deadline = Date.now() + 10000;
+          let observed = 0;
+          while (Date.now() < deadline) {
+            const response = await request(url);
+            observed = response.status;
+            const body = await response.text();
+            if (observed === status) {
+              if (status === 200) assert.match(response.headers.get('content-type') ?? '', /javascript/);
+              return body;
+            }
+            await new Promise(resolveWait => setTimeout(resolveWait, 100));
+          }
+          assert.fail(`Esperaba HTTP ${status}, último resultado ${observed}`);
+        };
+        await new Promise(resolveWait => setTimeout(resolveWait, 200));
+        // Editar por el alias (como lo haría el usuario en su editor).
+        file(join(alias, 'src', 'con espacio', 'value.csc'), 'export const value="bad";');
+        assert.match(await waitForStatus(500), /TYPE_CHECKER_ERROR/);
+        // Restaurar por la ruta física: deben observarse ambas escrituras.
+        file(dep, 'export const value=20;');
+        assert.match(await waitForStatus(200), /export const result/);
+      } finally { await server.close(); }
+    }));
+}
 
 it('I.1.C: el ejemplo HTML de navegador empaqueta y ejecuta el cálculo y el callback', async () => {
   const built = await build({

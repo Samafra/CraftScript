@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
+import { hasTypeScriptDiagnostic } from './audit-diagnostics.mjs';
 import { compileProject } from '../build/compiler.js';
 import { CraftError } from '../build/utils/errors.js';
 import { probes } from '../compatibility/probes.mjs';
@@ -11,7 +13,10 @@ import { probes } from '../compatibility/probes.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const typescript = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
 const versionExpected = '7.0.2';
-const env = { ...process.env, FORCE_COLOR: '0' };
+// Los procesos del auditor no dependen de la configuración del terminal.
+const env = { ...process.env, NO_COLOR: '1', NODE_DISABLE_COLORS: '1' };
+delete env.FORCE_COLOR;
+delete env.CLICOLOR_FORCE;
 const options = new Set(process.argv.slice(2));
 for (const opt of options) assert.ok(['--json', '--verify'].includes(opt), `Opción desconocida: ${opt}`);
 
@@ -24,7 +29,7 @@ function run(args, cwd = root) {
 }
 const version = run([typescript, '--version']);
 assert.equal(version.status, 0, version.stderr);
-assert.equal(version.stdout.trim(), `Version ${versionExpected}`, 'La referencia TypeScript debe coincidir con la versión auditada');
+assert.equal(stripVTControlCharacters(version.stdout).trim(), `Version ${versionExpected}`, 'La referencia TypeScript debe coincidir con la versión auditada');
 
 function write(path, content) {
   mkdirSync(dirname(path), { recursive: true });
@@ -77,9 +82,11 @@ function evaluate(probe, parent) {
     noEmitOnError: true, rootDir: '.', outDir: 'output', noEmit: !probe.runtime,
   };
   write(join(tsDir, 'tsconfig.json'), JSON.stringify({ compilerOptions, include: ['**/*.ts', '**/*.tsx'], exclude: ['node_modules', 'output'] }));
-  const tsRun = run([typescript, '--project', join(tsDir, 'tsconfig.json')], tsDir);
+  // TypeScript nativo también reconoce --pretty; no confiar solo en NO_COLOR.
+  const tsRun = run([typescript, '--pretty', 'false', '--project', join(tsDir, 'tsconfig.json')], tsDir);
   const ts = tsRun.status === 0 ? 'accept' : 'reject';
-  if (ts === 'reject') assert.match(tsRun.stdout + tsRun.stderr, /error TS\d+:/, `Fallo no semántico de TypeScript: ${probe.id}`);
+  if (ts === 'reject') assert.ok(hasTypeScriptDiagnostic(tsRun.stdout, tsRun.stderr),
+    `Fallo no semántico de TypeScript: ${probe.id}\n${tsRun.stdout}${tsRun.stderr}`);
   assert.equal(ts, probe.ts, `El oráculo TS no cumple la precondición de ${probe.id}: ${tsRun.stdout} ${tsRun.stderr}`);
 
   let reference;

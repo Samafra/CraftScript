@@ -52,7 +52,7 @@ Resultados:
 | `different-runtime` | Ambos aceptan, pero difieren en el valor o uno falla al ejecutar. |
 | `unexpected-accept` | TypeScript rechaza y CraftScript acepta. |
 
-Los fallos de infraestructura (proceso abortado, timeout, error no diagnosticado del compilador o incorrecta precondición del oráculo) hacen fallar el auditor. Un fallo observado durante la ejecución del JavaScript emitido sí es una discrepancia de comportamiento. El informe conserva la fase de rechazo de CraftScript y los resultados comparables, diferenciando null de undefined. Las posiciones y textos de errores no se congelan como resultados idénticos.
+Los fallos de infraestructura (proceso abortado, timeout, error no diagnosticado del compilador o incorrecta precondición del oráculo) hacen fallar el auditor. La invocación usa `--pretty false` y la detección de los códigos TS normaliza caracteres de control ANSI en stdout y stderr, incluso en terminales con colores forzados. Esto no cambia las sondas ni la línea base. Un fallo observado durante la ejecución del JavaScript emitido sí es una discrepancia de comportamiento. El informe conserva la fase de rechazo de CraftScript y los resultados comparables, diferenciando null de undefined. Las posiciones y textos de errores no se congelan como resultados idénticos.
 
 Una mejora puede cambiar deliberadamente una sonda; revisar el informe y actualizar conscientemente la línea base junto con una regresión específica. Nunca se cambia automáticamente la línea base para hacer pasar la auditoría. La suite existente de 182 pruebas sigue siendo obligatoria para el perfil nativo.
 

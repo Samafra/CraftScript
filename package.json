@@ -11,6 +11,7 @@
     "prebuild": "node scripts/version.mjs --check && node scripts/clean-build.mjs",
     "build": "tsc",
     "test": "node --import tsx --test tests/*.test.ts",
+    "audit:typescript": "npm run build && node scripts/audit-typescript.mjs --verify",
     "prepare:vscode": "npm run build && node scripts/prepare-vscode.mjs",
     "prepack": "npm run build",
     "sync:version": "node scripts/version.mjs --sync",

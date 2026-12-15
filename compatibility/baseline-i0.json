@@ -1,0 +1,724 @@
+{
+  "typescript": "7.0.2",
+  "profile": "strict-es2022-esnext-bundler",
+  "total": 69,
+  "counts": {
+    "same-runtime": 9,
+    "missing": 42,
+    "different-runtime": 5,
+    "same-check": 7,
+    "same-reject": 5,
+    "unexpected-accept": 1
+  },
+  "cases": [
+    {
+      "id": "js.aritmetica",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "same-runtime",
+      "reference": {
+        "status": "value",
+        "value": 7
+      },
+      "observed": {
+        "status": "value",
+        "value": 7
+      }
+    },
+    {
+      "id": "js.resto",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Lexer",
+      "reference": {
+        "status": "value",
+        "value": 2
+      }
+    },
+    {
+      "id": "js.potencia",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser",
+      "reference": {
+        "status": "value",
+        "value": 512
+      }
+    },
+    {
+      "id": "js.ternario",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "same-runtime",
+      "reference": {
+        "status": "value",
+        "value": 3
+      },
+      "observed": {
+        "status": "value",
+        "value": 3
+      }
+    },
+    {
+      "id": "js.truthiness",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "TypeChecker",
+      "reference": {
+        "status": "value",
+        "value": 3
+      }
+    },
+    {
+      "id": "js.logico-valor",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "TypeChecker",
+      "reference": {
+        "status": "value",
+        "value": 5
+      }
+    },
+    {
+      "id": "js.igualdad-estricta",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser",
+      "reference": {
+        "status": "value",
+        "value": true
+      }
+    },
+    {
+      "id": "js.igualdad-coercion",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "different-runtime",
+      "reference": {
+        "status": "value",
+        "value": true
+      },
+      "observed": {
+        "status": "value",
+        "value": false
+      }
+    },
+    {
+      "id": "js.asi",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser",
+      "reference": {
+        "status": "value",
+        "value": 6
+      }
+    },
+    {
+      "id": "js.funcion",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser",
+      "reference": {
+        "status": "value",
+        "value": 6
+      }
+    },
+    {
+      "id": "js.flecha",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "same-runtime",
+      "reference": {
+        "status": "value",
+        "value": 6
+      },
+      "observed": {
+        "status": "value",
+        "value": 6
+      }
+    },
+    {
+      "id": "js.flecha-sin-parentesis",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser",
+      "reference": {
+        "status": "value",
+        "value": 6
+      }
+    },
+    {
+      "id": "js.default",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "same-runtime",
+      "reference": {
+        "status": "value",
+        "value": 6
+      },
+      "observed": {
+        "status": "value",
+        "value": 6
+      }
+    },
+    {
+      "id": "js.parametro-rest",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser",
+      "reference": {
+        "status": "value",
+        "value": 3
+      }
+    },
+    {
+      "id": "js.objeto",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser",
+      "reference": {
+        "status": "value",
+        "value": 3
+      }
+    },
+    {
+      "id": "js.objeto-spread",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser",
+      "reference": {
+        "status": "value",
+        "value": 7
+      }
+    },
+    {
+      "id": "js.array-spread",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "same-runtime",
+      "reference": {
+        "status": "value",
+        "value": 3
+      },
+      "observed": {
+        "status": "value",
+        "value": 3
+      }
+    },
+    {
+      "id": "js.map",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "same-runtime",
+      "reference": {
+        "status": "value",
+        "value": 4
+      },
+      "observed": {
+        "status": "value",
+        "value": 4
+      }
+    },
+    {
+      "id": "js.for-of",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser",
+      "reference": {
+        "status": "value",
+        "value": 6
+      }
+    },
+    {
+      "id": "js.clase",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser",
+      "reference": {
+        "status": "value",
+        "value": 3
+      }
+    },
+    {
+      "id": "js.undefined",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "TypeChecker",
+      "reference": {
+        "status": "value",
+        "value": {
+          "$value": "undefined"
+        }
+      }
+    },
+    {
+      "id": "js.opcional-undefined",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "different-runtime",
+      "reference": {
+        "status": "value",
+        "value": {
+          "$value": "undefined"
+        }
+      },
+      "observed": {
+        "status": "value",
+        "value": null
+      }
+    },
+    {
+      "id": "js.cadena-undefined",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "different-runtime",
+      "reference": {
+        "status": "value",
+        "value": {
+          "$value": "undefined"
+        }
+      },
+      "observed": {
+        "status": "value",
+        "value": null
+      }
+    },
+    {
+      "id": "js.coalescencia",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "same-runtime",
+      "reference": {
+        "status": "value",
+        "value": 42
+      },
+      "observed": {
+        "status": "value",
+        "value": 42
+      }
+    },
+    {
+      "id": "js.coalescencia-asignacion",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "same-runtime",
+      "reference": {
+        "status": "value",
+        "value": 42
+      },
+      "observed": {
+        "status": "value",
+        "value": 42
+      }
+    },
+    {
+      "id": "js.bigint",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser"
+    },
+    {
+      "id": "js.symbol",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "TypeChecker"
+    },
+    {
+      "id": "js.async",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "same-check"
+    },
+    {
+      "id": "js.async-compacto",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser"
+    },
+    {
+      "id": "ts.union",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "same-check"
+    },
+    {
+      "id": "ts.interfaz",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "same-check"
+    },
+    {
+      "id": "ts.interseccion",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "same-check"
+    },
+    {
+      "id": "ts.tupla",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "same-runtime",
+      "reference": {
+        "status": "value",
+        "value": 2
+      },
+      "observed": {
+        "status": "value",
+        "value": 2
+      }
+    },
+    {
+      "id": "ts.tupla-opcional",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser"
+    },
+    {
+      "id": "ts.alias-generico",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "same-check"
+    },
+    {
+      "id": "ts.alias-generico-compacto",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser"
+    },
+    {
+      "id": "ts.generico-restriccion",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser"
+    },
+    {
+      "id": "ts.any",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "TypeChecker"
+    },
+    {
+      "id": "ts.unknown",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "TypeChecker"
+    },
+    {
+      "id": "ts.never",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "TypeChecker"
+    },
+    {
+      "id": "ts.literal",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "same-check"
+    },
+    {
+      "id": "ts.objeto-tipo",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser"
+    },
+    {
+      "id": "ts.keyof",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser"
+    },
+    {
+      "id": "ts.tipo-indexado",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser"
+    },
+    {
+      "id": "ts.tipo-condicional",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser"
+    },
+    {
+      "id": "ts.tipo-mapeado",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser"
+    },
+    {
+      "id": "ts.infer",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser"
+    },
+    {
+      "id": "ts.satisfies",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser"
+    },
+    {
+      "id": "ts.as-const",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser"
+    },
+    {
+      "id": "ts.utilitarios",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "TypeChecker"
+    },
+    {
+      "id": "ts.sobrecarga",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser"
+    },
+    {
+      "id": "modulos.named",
+      "area": "Módulos",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "same-check"
+    },
+    {
+      "id": "modulos.esm-js",
+      "area": "Módulos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "TypeChecker"
+    },
+    {
+      "id": "modulos.default",
+      "area": "Módulos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser"
+    },
+    {
+      "id": "modulos.import-type",
+      "area": "Módulos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser"
+    },
+    {
+      "id": "modulos.dts",
+      "area": "Módulos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "TypeChecker"
+    },
+    {
+      "id": "modulos.dom",
+      "area": "Módulos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "TypeChecker"
+    },
+    {
+      "id": "jsx.intrinseco",
+      "area": "JSX",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser"
+    },
+    {
+      "id": "jsx.componente",
+      "area": "JSX",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "Parser"
+    },
+    {
+      "id": "neg.tipo",
+      "area": "Diagnóstico",
+      "ts": "reject",
+      "craft": "reject",
+      "status": "same-reject",
+      "phase": "TypeChecker"
+    },
+    {
+      "id": "neg.const",
+      "area": "Diagnóstico",
+      "ts": "reject",
+      "craft": "reject",
+      "status": "same-reject",
+      "phase": "TypeChecker"
+    },
+    {
+      "id": "neg.identificador",
+      "area": "Diagnóstico",
+      "ts": "reject",
+      "craft": "reject",
+      "status": "same-reject",
+      "phase": "TypeChecker"
+    },
+    {
+      "id": "neg.callback",
+      "area": "Diagnóstico",
+      "ts": "reject",
+      "craft": "reject",
+      "status": "same-reject",
+      "phase": "TypeChecker"
+    },
+    {
+      "id": "neg.null",
+      "area": "Diagnóstico",
+      "ts": "reject",
+      "craft": "reject",
+      "status": "same-reject",
+      "phase": "TypeChecker"
+    },
+    {
+      "id": "sem.opcional-null",
+      "area": "Diagnóstico",
+      "ts": "reject",
+      "craft": "accept",
+      "status": "unexpected-accept"
+    },
+    {
+      "id": "sem.for-in",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "different-runtime",
+      "reference": {
+        "status": "value",
+        "value": "01"
+      },
+      "observed": {
+        "status": "value",
+        "value": "12"
+      }
+    },
+    {
+      "id": "sem.array-varianza",
+      "area": "Tipos",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "TypeChecker"
+    },
+    {
+      "id": "sem.indice-fuera-rango",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "accept",
+      "status": "different-runtime",
+      "reference": {
+        "status": "value",
+        "value": {
+          "$value": "undefined"
+        }
+      },
+      "observed": {
+        "status": "error"
+      }
+    },
+    {
+      "id": "sem.guard-string",
+      "area": "JS",
+      "ts": "accept",
+      "craft": "reject",
+      "status": "missing",
+      "phase": "TypeChecker",
+      "reference": {
+        "status": "value",
+        "value": "no"
+      }
+    }
+  ]
+}

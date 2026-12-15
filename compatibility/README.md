@@ -1,0 +1,120 @@
+# I.0 — Compatibilidad con TypeScript: especificación inicial y auditoría
+
+## Decisiones de diseño
+
+- El repositorio, el compilador, el CLI, el LSP, el formateador y las pruebas actuales se conservan. Se suspenden las ampliaciones aisladas de H.4; sus operadores pendientes pasan al bloque de compatibilidad JavaScript.
+- `main` y `craftscript_antes_de_typescript` parten de H.4.A, commit `b9f6477bf50a88fd4f7a1eac971e85fb62d9b651`. El desarrollo de I continúa en `develop`. No se altera la rama de reserva.
+- El compilador propio sigue siendo el motor de CraftScript. TypeScript se usa como referencia de conformidad en desarrollo, no como dependencia de ejecución ni como comprobador alternativo oculto. El código de implementación sigue escrito en TypeScript por ahora; la independencia del producto no exige autoalojar su compilador.
+- Se diseñarán dos perfiles explícitos, compartiendo infraestructura cuando sea seguro: **nativo** (comportamiento actual de `.csc`, incluido `fn`, `struct` y `match`) y **compatible** (semántica de JavaScript/TypeScript de la versión objetivo, fuentes `.ts`/`.tsx` y, si se configura, `.csc`). No se aplicará un perfil distinto silenciosamente al fallar el otro. La configuración, el AST, el checker, la emisión y el servidor de lenguaje deberán conocer el mismo perfil.
+- El perfil nativo seguirá siendo el predeterminado para los proyectos existentes durante la transición. La interoperabilidad entre perfiles exigirá contratos concretos; no se presupone que una semántica distinta pueda cruzar la frontera sin adaptación.
+- Las extensiones de CraftScript podrán ampliar el lenguaje sin modificar el motor de otros proyectos ni extender globalmente los prototipos de JavaScript por defecto. Se diseñará una biblioteca estándar con operaciones adicionales y métodos de extensión genéricos, explícitamente visibles y tipados. Las decisiones de gramática, prioridad de resolución, exportación y diagnósticos se implementarán y probarán en I.8; todavía no son sintaxis válida.
+
+## Qué significa sustituir TypeScript
+
+La referencia inicial congelada es **TypeScript 7.0.2**, que ya figura en el lockfile del proyecto. No se afirma paridad con versiones posteriores. El objetivo comprende:
+
+1. **Lenguaje:** sintaxis ECMAScript y TypeScript/TSX, incluidos los casos de ambigüedad léxica, semántica JS y equivalencia observable del JavaScript emitido.
+2. **Tipos:** aceptación y rechazo comparables bajo la misma configuración; inferencia, control de flujo, genéricos, tipos estructurales y avanzados, y declaraciones.
+3. **Proyectos y módulos:** resolución y formatos de módulo, configuración de proyectos, emisiones JS y `.d.ts`, mapas, compilación incremental y vigilancia de cambios.
+4. **Ecosistema:** lectura de declaraciones estándares (ES, DOM, Node) y de paquetes npm, interoperabilidad JS/TS y TypeScript consumidor de módulos emitidos por CraftScript.
+5. **Herramientas y aplicaciones:** diagnósticos, navegación, completado y refactorización en VS Code; proyectos reales React y Vite con desarrollo, build, HMR/Fast Refresh y comprobación estática independiente.
+
+La compatibilidad literal de todos los mensajes de diagnóstico o de la API interna del compilador TypeScript no se presupone; si se necesita sustituir también herramientas que importan la API del compilador, se definirá un contrato de compatibilidad de API y se verificará por separado. No se equipara la equivalencia del lenguaje con la igualdad byte por byte de la emisión.
+
+El resultado de I.0 no es una certificación de compatibilidad total. Se medirá la cobertura por familias de características, configuraciones y pruebas de conformidad, no mediante un porcentaje extrapolado de una pequeña muestra. Las desviaciones nativas se documentarán y preservarán mediante regresiones; una divergencia del perfil compatible requerirá corrección o una exclusión explícita del objetivo, nunca un falso positivo.
+
+## Auditoría reproducible
+
+Desde el clon del repositorio, con dependencias instaladas mediante `npm ci`:
+
+```bash
+npm run audit:typescript
+```
+
+La orden compila el proyecto y **verifica** las sondas contra la línea base revisada en `compatibility/baseline-i0.json`. La auditoría no escribe en el código fuente, no descarga paquetes y no publica artefactos. Cada caso usa directorios temporales aislados y se elimina al finalizar.
+
+Para obtener un informe JSON después de compilar:
+
+```bash
+node scripts/audit-typescript.mjs --json
+```
+
+`probes.mjs` contiene programas originales representativos, no código copiado de la suite oficial. Se comprueba cada muestra con el mismo texto en TypeScript y CraftScript, solo se modifica la extensión de las fuentes de implementación en la segunda ejecución. El TypeScript de referencia usa `strict`, ES2022, módulos ESNext y resolución Bundler, sin tipos globales de paquetes instalados; se mantienen desactivadas las opciones adicionales `noUncheckedIndexedAccess` y `exactOptionalPropertyTypes`. Las sondas de JSX incluyen declaraciones mínimas explícitas y no simulan una instalación real de React. La primera evaluación usa el compilador nativo actual (el perfil compatible aún no existe).
+
+Resultados:
+
+| Código | Significado |
+| --- | --- |
+| `same-runtime` | Ambos aceptan y exportan el mismo resultado observado. |
+| `same-check` | Ambos aceptan; no certifica que los tipos inferidos sean idénticos. |
+| `same-reject` | Ambos rechazan; no certifica idéntico motivo o texto. |
+| `missing` | TypeScript acepta y CraftScript rechaza (posible limitación de lexer, parser, checker o emitter). |
+| `different-runtime` | Ambos aceptan, pero difieren en el valor o uno falla al ejecutar. |
+| `unexpected-accept` | TypeScript rechaza y CraftScript acepta. |
+
+Los fallos de infraestructura (proceso abortado, timeout, error no diagnosticado del compilador o incorrecta precondición del oráculo) hacen fallar el auditor. Un fallo observado durante la ejecución del JavaScript emitido sí es una discrepancia de comportamiento. El informe conserva la fase de rechazo de CraftScript y los resultados comparables, diferenciando null de undefined. Las posiciones y textos de errores no se congelan como resultados idénticos.
+
+Una mejora puede cambiar deliberadamente una sonda; revisar el informe y actualizar conscientemente la línea base junto con una regresión específica. Nunca se cambia automáticamente la línea base para hacer pasar la auditoría. La suite existente de 182 pruebas sigue siendo obligatoria para el perfil nativo.
+
+## Hallazgos iniciales (H.4.A, 69 sondas)
+
+| Resultado | Sondas |
+| --- | ---: |
+| Mismo valor observado | 9 |
+| Aceptación estática coincidente | 7 |
+| Rechazo coincidente | 5 |
+| Código TS válido rechazado por CraftScript | 42 |
+| Resultado de ejecución diferente | 5 |
+| Código rechazado por TS y aceptado por CraftScript | 1 |
+
+La distribución solo corresponde al corpus elegido, que está orientado a
+detectar fronteras y diferencias. No constituye una métrica porcentual de
+la totalidad del lenguaje.
+
+Diferencias verificadas que condicionan el diseño:
+
+- `==` con operandos number/string: TypeScript emite la comparación JS con coerción (true en la sonda), CraftScript emite igualdad estricta (false).
+- Omisión de un parámetro opcional y cortocircuito de `?.`: undefined en TS/JS, null en el perfil nativo.
+- `for-in`: claves "01" en TS/JS frente a elementos "12" en CraftScript.
+- Índice fuera de rango: undefined en TS/JS con la configuración de referencia frente a error runtime en CraftScript.
+- Un argumento null para `n?:number` se rechaza con strictNullChecks en TS pero se admite por diseño en CraftScript.
+- La forma compacta de `Box<T>=...` y un retorno `Promise<number>=>` choca con la tokenización de `>=`; las alternativas con separación sí se aceptan. No se clasifica la capacidad genérica o async completa como inexistente.
+- El checker nativo rechaza la asignación de un array mutable a otro tipo de elemento más amplio, que TS admite en esta configuración. Esta protección no debe perderse en el perfil nativo.
+- Las declaraciones npm y JSX básico, incluyendo un componente, no atraviesan todavía el analizador de CraftScript. Ninguna aplicación React/Vite real se certifica en esta fase.
+
+## Arquitectura futura (propuesta)
+
+```text
+Fuentes JS / TS / TSX / CSC + configuración de perfil
+        |
+Scanner + parser contextual -> AST común y nodos de extensión
+        |
+Binder y grafo de módulos -> comprobador de tipos y declaraciones
+        |
+IR y transformaciones (por objetivo JS, JSX y extensiones)
+        |
+Emisión JS, .d.ts y mapas / API programática
+        |
+CLI       LSP       Adaptador de Vite       Otros integradores
+```
+
+No se duplica un compilador completo por perfil. Los contratos de resolución, diagnósticos y transformaciones deberán desacoplarse del sistema de archivos y del CLI. La comprobación de proyectos y la transformación de módulos se separarán para que Vite pueda operar bajo demanda sin comprobar todo el grafo en cada edición.
+
+La estrategia propia se mantiene mientras los hitos de conformidad y rendimiento demuestren viabilidad. Si la implementación de la semántica avanzada deja de ser razonable, se evaluará la alternativa de reutilizar un compilador libre bajo su licencia mediante una decisión de arquitectura explícita; no se incorpora ahora un fork ni una dependencia de ejecución de TypeScript.
+
+## Hoja de ruta I
+
+| Fase | Entrega y puerta de aceptación |
+| --- | --- |
+| I.0 | Inventario, referencia, corpus diferencial y protección del estado anterior. |
+| I.1 | API pública modular, configuración explícita de perfiles, diagnósticos compartidos y pruebas de conservación; primer adaptador Vite experimental con un subconjunto JS/CSC. |
+| I.2 | Lexer/parser ECMAScript, sintaxis y semántica de JS, módulos base, operadores y valores; corregir diferencias de igualdad, ausencia y acceso por perfil. |
+| I.3 | Checker TypeScript-compatible: tipos base, funciones, objetos, clases, genéricos y tipos avanzados; comparar aceptación e inferencia. |
+| I.4 | Resolver compatible, `.d.ts` de entrada/salida, lib estándar, DOM/Node, dependencias npm, emisión y consumo cruzado. |
+| I.5 | JSX/TSX, fragmentos, atributos, spread, children, inferencia y selección del runtime; resolver ambigüedad con argumentos genéricos. |
+| I.6 | React real (props, eventos, hooks, refs, contexto, componentes y declaraciones); prueba de aplicación de referencia, no solo JSX sintético. |
+| I.7 | Plugin oficial Vite, resolver, dev/build, sourcemaps, HMR/Fast Refresh y diagnóstico separado; documentación para proyectos mixtos. Fijar versiones de Vite/React/Node y verificar el equipo objetivo, incluido Monterey si las dependencias lo soportan. |
+| I.8 | Compatibilidad y herramientas avanzadas, rendimiento incremental, biblioteca estándar, métodos de extensión y capacidades originales. |
+| I.9 | Conformidad amplia con corpus de referencia y proyectos representativos, regresión nativa, rendimiento y auditoría del alcance explícito. |
+
+I.1 empezará sin cambiar los resultados actuales de compilación; se realizará una prueba vertical de integración pronto, sin esperar a completar todo el sistema de tipos. La prueba React tipada dependerá de I.4 e I.5. Las modificaciones grandes se subdividirán en entregas pequeñas y revisables.

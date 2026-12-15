@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- Auditoría I.0: referencia TypeScript 7.0.2, sondas diferenciales reproducibles y hoja de ruta hacia perfiles nativo/compatible, JSX, React y Vite; no cambia el compilador actual.
+
 - Alias de tipos genéricos, exportables e importables.
 - Tipos literales de cadenas, números y booleanos, con narrowing y match exhaustivo.
 - Intersecciones de contratos y normalización de combinaciones de literales.

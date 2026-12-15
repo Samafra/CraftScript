@@ -935,3 +935,32 @@ COLON ternario de anotaciones y campos. La gramática TextMate ya
 resalta QUESTION junto a los operadores opcionales. Se verifica
 CLI/ESM, formateador y diagnósticos/hover del VSIX aislado.
 La candidata se mantiene en 1.2.0.
+
+
+## 28. Fase I.0 — objetivo de compatibilidad con TypeScript
+
+Se conserva la versión previa a la ampliación en main y
+craftscript_antes_de_typescript (H.4.A). El desarrollo sigue en develop.
+La referencia inicial es TypeScript 7.0.2, fijada ya como herramienta
+de desarrollo. TypeScript actúa como oráculo de conformidad, no como
+compilador de ejecución de CraftScript.
+
+Se definen dos perfiles futuros: el nativo preserva la semántica de
+.csc y las construcciones propias; el compatible deberá expresar la
+semántica de la referencia y aceptar .ts/.tsx. La elección será
+explícita, no un fallback. La infraestructura del compilador, CLI y
+LSP se reutilizará y modularizará; la comprobación de proyectos se
+separará de la transformación de módulos para Vite.
+
+La auditoría inicial ejecuta los mismos programas en ambos compiladores
+y compara aceptación, rechazo y valores de ejecución cuando proceda.
+Distingue null de undefined y no confunde el rechazo de una construcción
+válida con el rechazo de una inválida. El corpus, resultados congelados,
+limitaciones y hoja de ruta residen en compatibility/ en el repositorio.
+La orden npm run audit:typescript verifica la línea base. El perfil
+compatible, .d.ts, JSX, React/Vite y los métodos de extensión todavía no
+se implementan en I.0; no se declara un porcentaje de paridad.
+
+La fase I.1 modularizará la API y establecerá la selección de perfil
+sin cambiar el comportamiento nativo. H.4.B pasa al bloque de
+compatibilidad JS (I.2). No se altera la candidata 1.2.0.

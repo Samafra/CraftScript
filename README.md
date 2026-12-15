@@ -5,6 +5,19 @@ Lenguaje de programación con tipado estático y extensión `.csc`. El compilado
 El documento [ARQUITECTURA.md](ARQUITECTURA.md) describe la gramática y las fases
 históricas del desarrollo.
 
+## Nueva línea de desarrollo — compatibilidad con TypeScript
+
+La fase I amplía el objetivo: mantener el compilador propio y las funciones
+actuales mientras se desarrolla un perfil compatible con TypeScript, JSX,
+React y Vite. La versión de referencia inicial es TypeScript 7.0.2.
+El perfil compatible aún no se ha implementado.
+
+En el clon del repositorio, `npm run audit:typescript` comprueba la línea
+base de conformidad de I.0. Los programas y el plan de compatibilidad
+viven en el directorio `compatibility/` del repositorio. La auditoría
+distingue aceptación, rechazo y diferencias de ejecución; no certifica
+compatibilidad total ni modifica la semántica actual.
+
 ## Requisitos
 
 - Node.js **22 o superior** y npm **10 o superior** para el CLI y el desarrollo.

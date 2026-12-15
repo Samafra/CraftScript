@@ -1,5 +1,7 @@
 import { CraftError } from '../utils/errors.js';
 import { KEYWORDS, TemplateTokenPart, Token, TokenType } from './token.js';
+import { isEcmaLineTerminator, isEcmaWhitespace, scanEcmaLexeme } from './ecmascript.js';
+import type { CompilerProfile } from '../compiler/config.js';
 
 // Rangos UTF-16 de texto original; los comentarios son trivia, no tokens del parser.
 export interface SourceSpan {
@@ -19,7 +21,8 @@ export class Lexer {
     private readonly source: string,
     startLine = 1,
     startColumn = 1,
-    private readonly captureSpans = false
+    private readonly captureSpans = false,
+    private readonly profile: CompilerProfile = 'native'
   ) {
     this.line = startLine;
     this.column = startColumn;
@@ -33,140 +36,14 @@ export class Lexer {
       const start = this.pos;
       const startLine = this.line;
       const startColumn = this.column;
-      const char = this.advance();
-
-      switch (char) {
-        case '(': this.addToken(TokenType.LPAREN, '(', startLine, startColumn); break;
-        case ')': this.addToken(TokenType.RPAREN, ')', startLine, startColumn); break;
-        case '{': this.addToken(TokenType.LBRACE, '{', startLine, startColumn); break;
-        case '}': this.addToken(TokenType.RBRACE, '}', startLine, startColumn); break;
-        case '[': this.addToken(TokenType.LBRACKET, '[', startLine, startColumn); break;
-        case ']': this.addToken(TokenType.RBRACKET, ']', startLine, startColumn); break;
-        case ',': this.addToken(TokenType.COMMA, ',', startLine, startColumn); break;
-        case '?':
-          if (this.match('?')) {
-            if (this.match('=')) this.addToken(TokenType.NULLISH_ASSIGN, '??=', startLine, startColumn);
-            else this.addToken(TokenType.NULLISH, '??', startLine, startColumn);
-          }
-          else if (this.match('.')) this.addToken(TokenType.OPTIONAL_DOT, '?.', startLine, startColumn);
-          else this.addToken(TokenType.QUESTION, '?', startLine, startColumn);
-          break;
-        case ':': this.addToken(TokenType.COLON, ':', startLine, startColumn); break;
-        case ';': this.addToken(TokenType.SEMICOLON, ';', startLine, startColumn); break;
-        case '.':
-          if (this.peek() === '.' && this.peek(1) === '.') {
-            this.advance();
-            this.advance();
-            this.addToken(TokenType.SPREAD, '...', startLine, startColumn);
-          } else {
-            this.addToken(TokenType.DOT, '.', startLine, startColumn);
-          }
-          break;
-
-        case '+':
-          if (this.match('+')) {
-            this.addToken(TokenType.PLUS_PLUS, '++', startLine, startColumn);
-          } else if (this.match('=')) {
-            this.addToken(TokenType.PLUS_ASSIGN, '+=', startLine, startColumn);
-          } else {
-            this.addToken(TokenType.PLUS, '+', startLine, startColumn);
-          }
-          break;
-
-        case '-':
-          if (this.match('-')) {
-            this.addToken(TokenType.MINUS_MINUS, '--', startLine, startColumn);
-          } else if (this.match('=')) {
-            this.addToken(TokenType.MINUS_ASSIGN, '-=', startLine, startColumn);
-          } else {
-            this.addToken(TokenType.MINUS, '-', startLine, startColumn);
-          }
-          break;
-
-        case '*':
-          if (this.match('=')) {
-            this.addToken(TokenType.STAR_ASSIGN, '*=', startLine, startColumn);
-          } else {
-            this.addToken(TokenType.STAR, '*', startLine, startColumn);
-          }
-          break;
-
-        case '/':
-          if (this.match('=')) {
-            this.addToken(TokenType.SLASH_ASSIGN, '/=', startLine, startColumn);
-          } else {
-            this.addToken(TokenType.SLASH, '/', startLine, startColumn);
-          }
-          break;
-
-        case '=':
-          if (this.match('=')) {
-            this.addToken(TokenType.EQ, '==', startLine, startColumn);
-          } else if (this.match('>')) {
-            this.addToken(TokenType.ARROW, '=>', startLine, startColumn);
-          } else {
-            this.addToken(TokenType.ASSIGN, '=', startLine, startColumn);
-          }
-          break;
-
-        case '!':
-          if (this.match('=')) {
-            this.addToken(TokenType.NEQ, '!=', startLine, startColumn);
-          } else {
-            this.addToken(TokenType.BANG, '!', startLine, startColumn);
-          }
-          break;
-
-        case '<':
-          if (this.match('=')) {
-            this.addToken(TokenType.LTE, '<=', startLine, startColumn);
-          } else {
-            this.addToken(TokenType.LT, '<', startLine, startColumn);
-          }
-          break;
-
-        case '>':
-          if (this.match('=')) {
-            this.addToken(TokenType.GTE, '>=', startLine, startColumn);
-          } else {
-            this.addToken(TokenType.GT, '>', startLine, startColumn);
-          }
-          break;
-
-        case '&':
-          if (this.match('&')) {
-            this.addToken(TokenType.AND, '&&', startLine, startColumn);
-          } else {
-            this.addToken(TokenType.AMP, '&', startLine, startColumn);
-          }
-          break;
-
-        case '|':
-          if (this.match('|')) {
-            this.addToken(TokenType.OR, '||', startLine, startColumn);
-          } else {
-            this.addToken(TokenType.PIPE, '|', startLine, startColumn);
-          }
-          break;
-
-        case '"':
-        case "'":
-          this.scanString(char, startLine, startColumn);
-          break;
-
-        case '`':
-          this.scanTemplate(startLine, startColumn);
-          break;
-
-        default:
-          if (this.isDigit(char)) {
-            this.scanNumber(char, startLine, startColumn);
-          } else if (this.isAlpha(char)) {
-            this.scanIdentifier(char, startLine, startColumn);
-          } else {
-            throw new CraftError('Lexer', `Carácter inesperado: '${char}'`, startLine, startColumn);
-          }
-          break;
+      if (this.profile === 'compatible') {
+        const token = scanEcmaLexeme(this.source, start, message => {
+          throw new CraftError('Lexer', message, startLine, startColumn);
+        });
+        while (this.pos < token.end) this.advance();
+        this.addToken(token.type, token.lexeme, startLine, startColumn, token.literal);
+      } else {
+        this.scanNativeToken(startLine, startColumn);
       }
       const last = this.tokens[this.tokens.length - 1];
       last.endLine = this.line;
@@ -186,15 +63,156 @@ export class Lexer {
     return this.tokens;
   }
 
+  /** Mantener exactamente el reconocimiento de lexemas nativos. */
+  private scanNativeToken(startLine: number, startColumn: number): void {
+    const char = this.advance();
+    switch (char) {
+      case '(': this.addToken(TokenType.LPAREN, '(', startLine, startColumn); break;
+      case ')': this.addToken(TokenType.RPAREN, ')', startLine, startColumn); break;
+      case '{': this.addToken(TokenType.LBRACE, '{', startLine, startColumn); break;
+      case '}': this.addToken(TokenType.RBRACE, '}', startLine, startColumn); break;
+      case '[': this.addToken(TokenType.LBRACKET, '[', startLine, startColumn); break;
+      case ']': this.addToken(TokenType.RBRACKET, ']', startLine, startColumn); break;
+      case ',': this.addToken(TokenType.COMMA, ',', startLine, startColumn); break;
+      case '?':
+        if (this.match('?')) {
+          if (this.match('=')) this.addToken(TokenType.NULLISH_ASSIGN, '??=', startLine, startColumn);
+          else this.addToken(TokenType.NULLISH, '??', startLine, startColumn);
+        }
+        else if (this.match('.')) this.addToken(TokenType.OPTIONAL_DOT, '?.', startLine, startColumn);
+        else this.addToken(TokenType.QUESTION, '?', startLine, startColumn);
+        break;
+      case ':': this.addToken(TokenType.COLON, ':', startLine, startColumn); break;
+      case ';': this.addToken(TokenType.SEMICOLON, ';', startLine, startColumn); break;
+      case '.':
+        if (this.peek() === '.' && this.peek(1) === '.') {
+          this.advance();
+          this.advance();
+          this.addToken(TokenType.SPREAD, '...', startLine, startColumn);
+        } else {
+          this.addToken(TokenType.DOT, '.', startLine, startColumn);
+        }
+        break;
+
+      case '+':
+        if (this.match('+')) {
+          this.addToken(TokenType.PLUS_PLUS, '++', startLine, startColumn);
+        } else if (this.match('=')) {
+          this.addToken(TokenType.PLUS_ASSIGN, '+=', startLine, startColumn);
+        } else {
+          this.addToken(TokenType.PLUS, '+', startLine, startColumn);
+        }
+        break;
+
+      case '-':
+        if (this.match('-')) {
+          this.addToken(TokenType.MINUS_MINUS, '--', startLine, startColumn);
+        } else if (this.match('=')) {
+          this.addToken(TokenType.MINUS_ASSIGN, '-=', startLine, startColumn);
+        } else {
+          this.addToken(TokenType.MINUS, '-', startLine, startColumn);
+        }
+        break;
+
+      case '*':
+        if (this.match('=')) {
+          this.addToken(TokenType.STAR_ASSIGN, '*=', startLine, startColumn);
+        } else {
+          this.addToken(TokenType.STAR, '*', startLine, startColumn);
+        }
+        break;
+
+      case '/':
+        if (this.match('=')) {
+          this.addToken(TokenType.SLASH_ASSIGN, '/=', startLine, startColumn);
+        } else {
+          this.addToken(TokenType.SLASH, '/', startLine, startColumn);
+        }
+        break;
+
+      case '=':
+        if (this.match('=')) {
+          this.addToken(TokenType.EQ, '==', startLine, startColumn);
+        } else if (this.match('>')) {
+          this.addToken(TokenType.ARROW, '=>', startLine, startColumn);
+        } else {
+          this.addToken(TokenType.ASSIGN, '=', startLine, startColumn);
+        }
+        break;
+
+      case '!':
+        if (this.match('=')) {
+          this.addToken(TokenType.NEQ, '!=', startLine, startColumn);
+        } else {
+          this.addToken(TokenType.BANG, '!', startLine, startColumn);
+        }
+        break;
+
+      case '<':
+        if (this.match('=')) {
+          this.addToken(TokenType.LTE, '<=', startLine, startColumn);
+        } else {
+          this.addToken(TokenType.LT, '<', startLine, startColumn);
+        }
+        break;
+
+      case '>':
+        if (this.match('=')) {
+          this.addToken(TokenType.GTE, '>=', startLine, startColumn);
+        } else {
+          this.addToken(TokenType.GT, '>', startLine, startColumn);
+        }
+        break;
+
+      case '&':
+        if (this.match('&')) {
+          this.addToken(TokenType.AND, '&&', startLine, startColumn);
+        } else {
+          this.addToken(TokenType.AMP, '&', startLine, startColumn);
+        }
+        break;
+
+      case '|':
+        if (this.match('|')) {
+          this.addToken(TokenType.OR, '||', startLine, startColumn);
+        } else {
+          this.addToken(TokenType.PIPE, '|', startLine, startColumn);
+        }
+        break;
+
+      case '"':
+      case "'":
+        this.scanString(char, startLine, startColumn);
+        break;
+
+      case '`':
+        this.scanTemplate(startLine, startColumn);
+        break;
+
+      default:
+        if (this.isDigit(char)) {
+          this.scanNumber(char, startLine, startColumn);
+        } else if (this.isAlpha(char)) {
+          this.scanIdentifier(char, startLine, startColumn);
+        } else {
+          throw new CraftError('Lexer', `Carácter inesperado: '${char}'`, startLine, startColumn);
+        }
+        break;
+    }
+  }
+
   private skipWhitespaceAndComments(): void {
     while (!this.isAtEnd()) {
       const char = this.peek();
 
-      if (char === ' ' || char === '\r' || char === '\t' || char === '\n') {
+      if (this.profile === 'compatible' ? isEcmaWhitespace(char) :
+          char === ' ' || char === '\r' || char === '\t' || char === '\n') {
         this.advance();
-      } else if (char === '/' && this.peek(1) === '/') {
+      } else if ((char === '/' && this.peek(1) === '/') ||
+          (this.profile === 'compatible' && this.pos === 0 && char === '#' && this.peek(1) === '!')) {
         const start = this.pos;
-        while (!this.isAtEnd() && this.peek() !== '\n') {
+        while (!this.isAtEnd() && !(this.profile === 'compatible' ?
+          isEcmaLineTerminator(this.peek()) : this.peek() === '\n')) {
           this.advance();
         }
         // CRLF pertenece al espacio entre tokens, no al comentario.
@@ -417,7 +435,11 @@ export class Lexer {
 
   private advance(): string {
     const char = this.source[this.pos++];
-    if (char === '\n') {
+    if (this.profile === 'compatible' && isEcmaLineTerminator(char)) {
+      // CRLF representa un solo salto; las columnas son unidades UTF-16.
+      if (!(char === '\n' && this.source[this.pos - 2] === '\r')) this.line++;
+      this.column = 1;
+    } else if (char === '\n') {
       this.line++;
       this.column = 1;
     } else {

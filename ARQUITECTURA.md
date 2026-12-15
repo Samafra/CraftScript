@@ -113,6 +113,34 @@ de dependencias de Vite en todos los casos.
 
 ---
 
+### 2.4 Scanner ECMAScript común (I.2.A)
+
+El `Lexer` comparte cursor, tokens, trivia, rangos de origen y errores
+entre dos conjuntos de reglas. El reconocimiento histórico se mantiene
+en el camino predeterminado `native`. El nuevo `lexer/ecmascript.ts`
+reconoce lexemas con reglas de módulo estricto: puntuación de longitud
+máxima, números (bases, separadores, exponente y bigint conservado como
+cadena decimal exacta), nombres Unicode/privados, palabras reservadas
+sin reservar extensiones nativas, y cadenas con escapes. Los saltos LF,
+CRLF/CR y Unicode mantienen rangos UTF-16; los comentarios y el hashbang
+inicial se descartan como trivia.
+
+`compiler/scan.ts` expone `scanSource` y `ScannedToken` en la API ESM.
+El texto bruto, los rangos y `lineBreakBefore` se conservan para futuras
+reglas dependientes del contexto de parser (ASI, cierre de genéricos,
+escapes de reservadas). Los valores de Unicode se validan con el motor
+Node. Esta API solo selecciona reglas léxicas: aún no se activa un
+compilador compatible y no se cambia el compilador nativo, el CLI, Vite,
+el formateador ni los análisis semánticos LSP. Los rescaneos contextuales
+(regexp, plantillas compatibles y JSX) se reservan para siguientes fases.
+
+Los tests comparan valores de literales fijos con JavaScript de referencia
+y rechazos léxicos en modo estricto; no se ejecuta la entrada del scanner.
+Se verifica también el consumo de la API tipada y de un ejemplo CSC nativo
+desde el tarball instalado. La auditoría I.0 permanece congelada.
+
+---
+
 ## 3. Estructura del Repositorio
 
 ```text

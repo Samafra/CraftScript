@@ -167,10 +167,16 @@ function smokeApi(install) {
   writeFileSync(script, `
 import assert from 'node:assert/strict';
 import { createCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
-  CompilerProfileError, CraftError, formatCraftScript } from 'craftscript';
+  CompilerProfileError, CraftError, formatCraftScript, scanSource, TokenType } from 'craftscript';
 import { resolve } from 'node:path';
 import { craftscriptVite } from 'craftscript/vite';
 assert.equal(craftscriptVite().name, 'craftscript');
+const scanned = scanSource('0x2A === 4_2; 9007199254740993n', 'virtual.ts', 'compatible');
+assert.deepEqual(scanned.slice(0, -1).map(t => t.type),
+  [TokenType.NUMBER, TokenType.STRICT_EQ, TokenType.NUMBER, TokenType.SEMICOLON, TokenType.BIGINT]);
+assert.equal(scanned[0].literal, 42);
+assert.equal(scanned[4].literal, '9007199254740993');
+assert.equal(scanned[4].raw, '9007199254740993n');
 const compiler = createCompiler({ profile: 'native' });
 const source = 'export const result: number = 6 * 7;';
 const mod = compiler.compileSource(source, 'virtual.csc');
@@ -199,9 +205,15 @@ process.stdout.write('API OK');
   const typed = join(install, 'api-check.mts');
   writeFileSync(typed, `
 import { createCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
+  scanSource, TokenType, type ScannedToken,
   type CompilerHost, type CompilerOptions, type CompiledModule, type CompilerDiagnostic, type ProjectConfig, type TransformedModule } from 'craftscript';
 const host: CompilerHost = { fileExists: () => false, readFile: () => { throw Error('missing'); } };
 const options: CompilerOptions = { profile: 'native', host };
+const tokens: ScannedToken[] = scanSource('0x2a', 'virtual.ts', 'compatible');
+const tokenKind: TokenType = tokens[0].type;
+const offset: number = tokens[0].start;
+// @ts-expect-error: perfiles léxicos desconocidos se rechazan.
+scanSource('x', 'virtual.ts', 'otro');
 const mod: CompiledModule = createCompiler(options).compileSource('export const result=42;', 'virtual.csc');
 const js: string = mod.jsCode;
 const version: 3 = mod.sourceMap.version;
@@ -215,7 +227,13 @@ createCompiler({ profile: 'otro' });
   const tsc = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
   successful(node([tsc, '--noEmit', '--strict', '--module', 'NodeNext', '--target', 'ES2022',
     '--pretty', 'false', typed], install), 'Tipos de API instalada');
-  console.log('API ESM y declaraciones TypeScript del paquete instalado correctas.');
+  const example = join(install, 'scanner_ecmascript.csc');
+  writeFileSync(example, readFileSync(join(root, 'examples', 'scanner-ecmascript', 'main.csc')));
+  const cli = join(install, 'node_modules', manifest.name, manifest.bin.craftc);
+  assert.deepEqual(successful(node([cli, 'run', example], install), 'Ejemplo CSC del scanner instalado').trim().split(/\r?\n/),
+    ['CONST: const', 'IDENTIFIER: café', 'ASSIGN: =', 'NUMBER: 0x2A', 'SEMICOLON: ;',
+      'IDENTIFIER: café', 'STRICT_EQ: ===', 'NUMBER: 4_2', 'SEMICOLON: ;', 'BIGINT: 9007199254740993n']);
+  console.log('API ESM, declaraciones TypeScript y ejemplo CSC del scanner instalado correctos.');
 }
 
 // Probar el subpath publicado con Vite real. Vite se carga desde las

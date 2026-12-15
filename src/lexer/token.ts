@@ -87,6 +87,30 @@ export enum TokenType {
   SEMICOLON = 'SEMICOLON', // ;
   DOT = 'DOT',           // .
 
+  // Tokens adicionales del scanner ECMAScript (no habilitan el parser nativo).
+  KEYWORD = 'KEYWORD',           // reservadas aún sin nodo propio
+  PRIVATE_IDENTIFIER = 'PRIVATE_IDENTIFIER',
+  BIGINT = 'BIGINT',             // literal exacto como cadena decimal
+  STRICT_EQ = 'STRICT_EQ',       // ===
+  STRICT_NEQ = 'STRICT_NEQ',     // !==
+  PERCENT = 'PERCENT',
+  PERCENT_ASSIGN = 'PERCENT_ASSIGN',
+  POWER = 'POWER',
+  POWER_ASSIGN = 'POWER_ASSIGN',
+  AND_ASSIGN = 'AND_ASSIGN',
+  OR_ASSIGN = 'OR_ASSIGN',
+  AMP_ASSIGN = 'AMP_ASSIGN',
+  PIPE_ASSIGN = 'PIPE_ASSIGN',
+  XOR = 'XOR',
+  XOR_ASSIGN = 'XOR_ASSIGN',
+  TILDE = 'TILDE',
+  SHIFT_LEFT = 'SHIFT_LEFT',
+  SHIFT_RIGHT = 'SHIFT_RIGHT',
+  SHIFT_UNSIGNED = 'SHIFT_UNSIGNED',
+  SHIFT_LEFT_ASSIGN = 'SHIFT_LEFT_ASSIGN',
+  SHIFT_RIGHT_ASSIGN = 'SHIFT_RIGHT_ASSIGN',
+  SHIFT_UNSIGNED_ASSIGN = 'SHIFT_UNSIGNED_ASSIGN',
+
   EOF = 'EOF'
 }
 

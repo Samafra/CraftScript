@@ -146,3 +146,18 @@ La estrategia propia se mantiene mientras los hitos de conformidad y rendimiento
 
 La prueba React tipada dependerá de I.4 e I.5. Las modificaciones grandes
 se subdividen en entregas pequeñas y revisables.
+
+### Entregas de I.2
+
+- **I.2.A — Scanner ECMAScript y separación de reglas léxicas:** cursor,
+  tokens, trivia y diagnóstico compartidos; puntuación de longitud máxima,
+  literales con bases/separadores/exponente/bigint, nombres Unicode/privados,
+  reservadas/contextuales, cadenas estrictas y rangos para ASI. API
+  `scanSource` experimental, sin habilitar el perfil compatible del
+  compilador. Pruebas de valores y rechazos mediante JavaScript de
+  referencia, aislamiento nativo y consumo del tarball instalado.
+  El corpus I.0 no cambia.
+- **Siguientes entregas I.2:** rescaneo dependiente de contexto (regexp,
+  plantillas, cierres genéricos e inserción de punto y coma), parser y
+  emisión de ECMAScript, y diferencias semánticas por perfil. La prueba
+  léxica no implica soporte de programas TypeScript ni de React.

@@ -58,6 +58,55 @@ comprobación de tipos. I.1.C añade la integración experimental nativa
 con Vite, no compatibilidad TypeScript/React. El ejemplo usa un módulo sin imports; para varios módulos,
 el consumidor debe gestionar las rutas de salida y la resolución del JS.
 
+## Scanner ECMAScript experimental (I.2.A)
+
+I.2 comienza con la infraestructura léxica, sin cambiar el significado de
+los programas nativos. `scanSource(source, filePath, profile?)` es una
+API de análisis **solo léxico**; no lee archivos ni descubre configuración.
+El valor predeterminado es `native`. Seleccionar `compatible` aquí solo
+activa las nuevas reglas léxicas, no el compilador compatible.
+
+```js
+import { scanSource, TokenType } from 'craftscript';
+
+const tokens = scanSource('0x2A === 4_2; 9007199254740993n', 'virtual.ts', 'compatible');
+console.log(tokens.filter(t => t.type !== TokenType.EOF).map(t => t.raw));
+// ['0x2A', '===', '4_2', ';', '9007199254740993n']
+```
+
+- Distingue igualdad estricta y no estricta, potencia, resto, operadores
+  de bits/desplazamientos y asignaciones lógicas. Se conserva el lexema
+  más largo; el futuro parser contextual debe separar cierres genéricos.
+- Reconoce números decimales (incluido exponente), binarios, octales,
+  hexadecimales, separadores y bigint. Para un token `BIGINT`, `literal`
+  es la cadena decimal exacta, no un number ni un bigint nativo del checker.
+- Reconoce identificadores Unicode (incluidos escapes y privados),
+  reservadas del modo módulo y palabras contextuales como identificadores.
+  Usa las propiedades Unicode del motor Node, sin normalización de nombres.
+- Cadenas con escapes de ECMAScript estricto, espacios Unicode, hashbang
+  inicial y terminadores de línea incluso dentro de comentarios.
+- `ScannedToken.raw` preserva el texto exacto; `start/end` son rangos
+  UTF-16 de base 0 (fin exclusivo); `line/column/endLine/endColumn`
+  son de base 1. `lineBreakBefore` registra saltos entre tokens, también
+  a través de trivia, para la futura inserción automática de punto y coma.
+
+La tokenización no certifica que un programa sea sintáctica o semánticamente
+válido. Regexp, template strings compatibles, JSX, rescaneo de genéricos
+y ASI del parser se desarrollarán en fases posteriores; en I.2.A `/` se
+trata como puntuación (o comentario) y las plantillas compatibles se
+rechazan explícitamente. `createCompiler({ profile: 'compatible' })`,
+CLI, Vite y LSP continúan rechazando ese perfil como compilador. No hay
+fallback a TypeScript ni al parser nativo.
+
+Ejemplo ejecutable con el compilador nativo que consume la nueva API. Se
+agrupa en su propio directorio porque importa el paquete CraftScript (no
+es un ejemplo JS autónomo):
+
+```sh
+npm run build
+node build/cli.js run examples/scanner-ecmascript/main.csc
+```
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

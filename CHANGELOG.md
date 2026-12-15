@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.2.A: scanner ECMAScript experimental con reglas léxicas por perfil, operadores, números/bigint, identificadores Unicode, cadenas estrictas y rangos originales; API `scanSource`, ejemplo CSC y pruebas contra referencia JS. No habilita todavía la compilación compatible.
+
 - I.1.C: API `transformSource` con mapas y enlaces CSC; primera integración experimental `craftscript/vite` (Vite 7.3.8 como dependencia de desarrollo), servidor y build, módulos CSC/JS/npm ESM declarados, recarga completa y diagnósticos. Ejemplo HTML con cálculo y callback CraftScript; no incluye todavía compatibilidad React/TSX ni HMR granular.
 
 - I.1.B: configuración JSON de proyecto, detección desde el archivo de entrada, selección mediante `--project` y API configurada; diagnóstico común con códigos y salida `check --diagnostics-json`. VS Code usa la misma selección también para formatear y revalida configuraciones guardadas. Se rechazan configuraciones inválidas y perfiles no implementados sin fallback.

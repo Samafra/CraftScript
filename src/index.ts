@@ -13,3 +13,8 @@ export { formatCraftScript } from './formatter/formatter.js';
 export type { RawSourceMap } from './codegen/sourcemap.js';
 export type { Program, Position, Expression } from './parser/ast.js';
 export type { CraftType } from './checker/types.js';
+// El scanner compatible es experimental e independiente del compilador.
+export { scanSource } from './compiler/scan.js';
+export type { ScannedToken } from './compiler/scan.js';
+export { TokenType } from './lexer/token.js';
+export type { Token, TemplateTokenPart } from './lexer/token.js';

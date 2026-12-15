@@ -14,7 +14,11 @@ interface Piece extends SourceSpan {
 function binaryPositions(node: unknown, positions: Set<string>): void {
   if (!node || typeof node !== 'object') return;
   const obj = node as Record<string, unknown>;
-  if (obj.kind === 'Binary') positions.add(`${obj.line}:${obj.column}`);
+  if (obj.kind === 'Binary' || obj.kind === 'Conditional') positions.add(`${obj.line}:${obj.column}`);
+  if (obj.kind === 'Conditional') {
+    const colon = obj.colonPosition as { line: number; column: number };
+    positions.add(`${colon.line}:${colon.column}`);
+  }
   for (const child of Object.values(obj)) binaryPositions(child, positions);
 }
 

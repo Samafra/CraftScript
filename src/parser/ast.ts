@@ -311,6 +311,7 @@ export type Expression =
   | AssignExpr
   | UpdateExpr
   | BinaryExpr
+  | ConditionalExpr
   | UnaryExpr
   | AwaitExpr
   | OptionalChainExpr
@@ -449,6 +450,15 @@ export interface BinaryExpr extends Position {
   operator: BinaryOp;
   left: Expression;
   right: Expression;
+}
+
+// El separador ':' tiene posición propia para no confundirlo con tipos.
+export interface ConditionalExpr extends Position {
+  kind: 'Conditional';
+  condition: Expression;
+  whenTrue: Expression;
+  whenFalse: Expression;
+  colonPosition: Position;
 }
 
 export type UnaryOp = '!' | '-';

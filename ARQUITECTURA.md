@@ -893,3 +893,45 @@ Se añaden regresiones de integración CLI/ESM: callbacks alternativos,
 propagación de tipos precisa, evaluación diferida sin efectos,
 diagnósticos por ramas no ejecutadas, accesores JS, await/defaults,
 mapas de origen y hover del VSIX. La candidata permanece en 1.2.0.
+
+
+## 27. Fase H.4.A — operador condicional ternario
+
+El lexer reutiliza QUESTION y COLON; no altera OPTIONAL_DOT, NULLISH
+ni NULLISH_ASSIGN. El parser añade conditional entre coalescence y
+assignment. Cada rama consume una asignación completa, por lo que
+la asociación es a la derecha. El AST Conditional conserva los
+tres operandos y las posiciones del signo de interrogación y dos
+puntos. La detección de una flecha con anotación de retorno comprueba
+que el tipo posterior a COLON termine en ARROW, sin consumir tokens
+durante la prueba; un paréntesis seguido del separador ternario no
+se interpreta automáticamente como flecha.
+
+El checker exige un selector boolean, calcula los guards antes de
+comprobar ambas ramas en ámbitos independientes y contextualiza
+cada resultado con el contrato exterior. Normaliza la unión de
+resultados, incluso si el selector es literal, y rechaza void en
+cualquiera de las ramas. Un array vacío puede tomar el tipo de la
+otra rama si esta proporciona un array concreto. No se combinan
+hechos al salir ni se deducen guards adicionales a partir del
+resultado booleano de un ternario. La pérdida de hechos mutables
+sigue siendo conservadora.
+
+Los callbacks de cada rama reciben el contrato contextual. Una
+elección pura de flechas con selector booleano literal puede
+diferirse en la deducción genérica. Un selector dinámico permanece
+en orden de evaluación; si ya se resolvieron las entradas de sus
+callbacks, recibe el contrato parcial y el retorno puede seguir
+siendo una incógnita. No se reorganizan argumentos para deducir
+los tipos de un selector con efectos. Si faltan entradas se
+requieren anotaciones o argumentos de tipo explícitos.
+
+El emitter usa el ternario JavaScript agrupando la expresión y sus
+ramas: no crea una función auxiliar ni duplica el selector; await,
+asignaciones, getters y llamadas conservan el orden y cortocircuito.
+Los mapas de origen incluyen los signos del operador, el analizador
+semántico visita selector y ramas, y el formateador distingue el
+COLON ternario de anotaciones y campos. La gramática TextMate ya
+resalta QUESTION junto a los operadores opcionales. Se verifica
+CLI/ESM, formateador y diagnósticos/hover del VSIX aislado.
+La candidata se mantiene en 1.2.0.

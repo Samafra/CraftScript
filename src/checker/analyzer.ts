@@ -550,6 +550,11 @@ export class SemanticAnalyzer {
           checkExpr(expr.callee);
           expr.args.forEach(checkExpr);
           break;
+        case 'Conditional':
+          checkExpr(expr.condition);
+          checkExpr(expr.whenTrue);
+          checkExpr(expr.whenFalse);
+          break;
         case 'Binary':
           checkExpr(expr.left);
           checkExpr(expr.right);

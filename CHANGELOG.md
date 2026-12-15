@@ -19,6 +19,7 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 - Ejemplo integrado de las cinco ampliaciones.
 - Coalescencia nula `??` con evaluación perezosa, inferencia de uniones, interoperabilidad JS y soporte CLI/VSIX (H.3.A).
 - Asignación por coalescencia nula `??=` en variables, propiedades e índices, con cortocircuito y refinamiento local (H.3.B).
+- Operador condicional ternario `? :`: precedencia, evaluación exclusiva, unión de resultados, narrowing, contexto de callbacks y soporte CLI/VSIX (H.4.A).
 - Preparación local de la pareja de paquetes CLI y VSIX, instalación aislada,
   verificación de contenido y sumas SHA-256.
 

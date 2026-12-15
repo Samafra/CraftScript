@@ -946,7 +946,7 @@ export class Parser {
   }
 
   private assignment(): Expression {
-    const expr = this.coalescence();
+    const expr = this.conditional();
 
     if (
       this.match(
@@ -976,6 +976,22 @@ export class Parser {
     }
 
     return expr;
+  }
+
+  // Entre coalescencia y asignación. Ambas ramas aceptan una asignación
+  // completa; al consumirlas recursivamente el ternario asocia a la derecha.
+  private conditional(): Expression {
+    const condition = this.coalescence();
+    if (!this.match(TokenType.QUESTION)) return condition;
+    const question = this.previous();
+    const whenTrue = this.assignment();
+    const colon = this.consume(TokenType.COLON, "Se esperaba ':' en la expresión condicional");
+    const whenFalse = this.assignment();
+    return {
+      kind: 'Conditional', condition, whenTrue, whenFalse,
+      colonPosition: { line: colon.line, column: colon.column },
+      line: question.line, column: question.column,
+    };
   }
 
   // Como en JavaScript, ?? es asociativo a la izquierda y no admite
@@ -1913,10 +1929,21 @@ export class Parser {
         depth--;
         if (depth === 0) {
           const next = this.tokens[this.current + offset + 1];
-          return (
-            next !== undefined &&
-            (next.type === TokenType.ARROW || next.type === TokenType.COLON)
-          );
+          if (next?.type === TokenType.ARROW) return true;
+          if (next?.type !== TokenType.COLON) return false;
+          // En b ? (x) : y el ':' no es una anotación de retorno.
+          // Probar únicamente la gramática de tipos y exigir '=>';
+          // nunca consumir tokens ni registrar nodos de una prueba.
+          const saved = this.current;
+          try {
+            this.current = saved + offset + 2;
+            this.parseType();
+            return this.check(TokenType.ARROW);
+          } catch {
+            return false;
+          } finally {
+            this.current = saved;
+          }
         }
       }
       offset++;

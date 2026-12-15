@@ -654,6 +654,19 @@ export class Emitter {
         }
         break;
 
+      case 'Conditional':
+        // El ternario nativo evalúa la condición una vez y solo una rama.
+        // No introducir una IIFE: await, asignaciones y flechas conservan
+        // su propio contexto. Agrupar también protege las precedencias JS.
+        this.write('(');
+        this.emitExpression(expr.condition);
+        this.write(' ? (', expr);
+        this.emitExpression(expr.whenTrue);
+        this.write(') : (', expr.colonPosition);
+        this.emitExpression(expr.whenFalse);
+        this.write('))');
+        break;
+
       case 'Binary': {
         let op: string = expr.operator;
         if (op === '==') op = '===';

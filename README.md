@@ -464,6 +464,41 @@ if (nombre != null) {
 
 Ejemplo: `craftc run examples/integracion_h3.csc`.
 
+### Operador condicional ternario (H.4.A)
+
+La expresión `condición ? valorSiVerdadero : valorSiFalso` evalúa primero
+una condición de tipo `boolean` y después únicamente la rama elegida.
+Se puede utilizar en inicializadores, retornos, argumentos, plantillas
+y valores por defecto, también con `await`, `?.`, `??` y `??=`.
+
+```typescript
+let edad = 21;
+let mensaje = edad >= 18 ? "Adulto" : "Menor";
+
+fn longitud(texto?: string): number {
+  return texto != null ? texto.length : 0;
+}
+
+let valores = [1, 2, 3];
+let resultado = valores.map(edad >= 18 ? (n) => n * 2 : (n) => n + 1);
+```
+
+- El ternario tiene menor precedencia que `??`, `||` y `&&`, y mayor
+  que la asignación; los ternarios anidados asocian a la derecha.
+- Ambas ramas se comprueban aunque una nunca se ejecute. El resultado
+  es la unión normalizada de sus tipos; las ramas de tipo `void` no
+  se admiten como valores.
+- Los guards refinan cada rama localmente. Los nuevos hechos no se
+  propagan fuera del ternario; las posibles mutaciones sí invalidan
+  refinamientos.
+- El contexto de destino alcanza ambas ramas (literales, tuplas y
+  callbacks). En argumentos genéricos se pueden diferir selecciones
+  puras con condición booleana literal; un selector dinámico se
+  comprueba en orden, utilizando los tipos ya deducidos. Si aún
+  faltan tipos de entrada, anota las flechas o los argumentos genéricos.
+
+Ejemplo: `craftc run examples/condicional_ternario.csc`.
+
 ### Composición de tipos avanzados
 
 `examples/tipos_avanzados.csc` combina alias genéricos, literales,

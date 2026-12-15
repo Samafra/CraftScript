@@ -52,9 +52,12 @@ it('G.5: sintaxis, formato y distinción entre opcional y obligatorio anulable',
   assert.equal(formatCraftScript(formatted), formatted);
   assert.doesNotThrow(() => check(formatted));
   for (const bad of ['struct A { a??: number; }', 'fn f(a?: number,b:number): void {}',
-    'interface A { fn f?(): void; }', 'let x=1; print(x ? 2 : 3);']) {
+    'interface A { fn f?(): void; }', 'let x=1; print(x ? 2);']) {
     assert.throws(() => parse(bad), (err: unknown) => err instanceof CraftError && err.phase === 'Parser', bad);
   }
+  // H.4.A admite la sintaxis ternaria pero mantiene el requisito boolean.
+  assert.doesNotThrow(() => parse('let x=1; print(x ? 2 : 3);'));
+  invalid('let x=1; print(x ? 2 : 3);', /boolean/);
   invalid('struct A { x?:void; }', /void/);
   invalid('struct A { x?:number; x:number; }', /duplicado/);
   invalid('struct A { x?:string; y:string|null; } let a=A{};', /obligatorio 'y'/);

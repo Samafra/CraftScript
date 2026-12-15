@@ -2310,6 +2310,15 @@ export class TypeChecker {
       while (value.kind === 'Grouping') value = value.expression;
       if (value.kind === 'ArrowFn') return 'arrow';
       if (value.kind === 'Literal' && value.value === null) return 'null';
+      if (value.kind === 'Conditional') {
+        // Diferir solo un selector literal: comprobar lecturas/llamadas
+        // después de otros argumentos alteraría los hechos de flujo.
+        let condition = value.condition;
+        while (condition.kind === 'Grouping') condition = condition.expression;
+        if (condition.kind !== 'Literal' || condition.valueType !== 'boolean') return undefined;
+        const yes = classify(value.whenTrue), no = classify(value.whenFalse);
+        if (yes && no) return yes === 'arrow' || no === 'arrow' ? 'arrow' : 'null';
+      }
       if (value.kind === 'Binary' && value.operator === '??') {
         const left = classify(value.left), right = classify(value.right);
         if (left && right) return left === 'arrow' || right === 'arrow' ? 'arrow' : 'null';
@@ -2389,7 +2398,26 @@ export class TypeChecker {
       pending.set(index, { expression, pattern });
       return;
     }
-    const actual = this.checkExpression(expression, this.inferenceContext(pattern));
+    // Para una elección condicional dinámica no se difiere el selector.
+    // Si argumentos anteriores ya resolvieron las entradas de sus flechas,
+    // suministrar ese contrato parcial ahora (aunque falte el retorno R).
+    let selection = expression;
+    while (selection.kind === 'Grouping') selection = selection.expression;
+    const partial = selection.kind === 'Conditional' && this.getExpectedFunctionType(pattern)
+      ? this.validateResolvedType(substituteType(pattern, subst)) : undefined;
+    let actual: CraftType;
+    const unknowns = new Set([...this.contextualUnknowns, ...[...variables].filter(tp => !subst.has(tp))]);
+    if (partial && this.callbackReady(expression, partial, unknowns)) {
+      const previous = this.contextualUnknowns;
+      this.contextualUnknowns = unknowns;
+      try {
+        actual = this.checkExpression(expression, partial);
+      } finally {
+        this.contextualUnknowns = previous;
+      }
+    } else {
+      actual = this.checkExpression(expression, this.inferenceContext(pattern));
+    }
     checked.set(index, actual);
     if (actual.kind === 'function' && actual.typeParams?.length && this.getExpectedFunctionType(pattern)) {
       pending.set(index, { expression, pattern });
@@ -2404,6 +2432,10 @@ export class TypeChecker {
   private callbackReady(expression: Expression, expected: CraftType | undefined,
       unknowns: ReadonlySet<TypeVarType>): boolean {
     while (expression.kind === 'Grouping') expression = expression.expression;
+    if (expression.kind === 'Conditional') {
+      return this.callbackReady(expression.whenTrue, expected, unknowns) &&
+        this.callbackReady(expression.whenFalse, expected, unknowns);
+    }
     if (expression.kind === 'MatchExpr') {
       return expression.arms.every(arm => this.callbackReady(arm.value, expected, unknowns));
     }
@@ -3220,6 +3252,29 @@ export class TypeChecker {
         }
         const exact = hasLiteralConstraint(expectedType) ? literalExpressionType(expr) : undefined;
         return exact ?? NUMBER_TYPE;
+      }
+
+      case 'Conditional': {
+        const condition = this.checkExpression(expr.condition);
+        if (!isAssignable(BOOLEAN_TYPE, condition)) {
+          throw new CraftError('TypeChecker',
+            `La condición de '?:' debe ser 'boolean', se encontró '${typeToString(condition)}'`,
+            expr.line, expr.column);
+        }
+        // Deducir los dos caminos ANTES de comprobar una rama; los efectos
+        // de una no pueden instalar hechos de la otra ni del padre.
+        const { whenTrue, whenFalse } = this.analyzeCondition(expr.condition);
+        let yes = this.withNarrowing(whenTrue, () => this.checkExpression(expr.whenTrue, expectedType));
+        let no = this.withNarrowing(whenFalse, () => this.checkExpression(expr.whenFalse, expectedType));
+        if (areTypesEqual(yes, VOID_TYPE) || areTypesEqual(no, VOID_TYPE)) {
+          throw new CraftError('TypeChecker', "Una rama de la expresión condicional no puede ser de tipo 'void'",
+            expr.line, expr.column);
+        }
+        // Un array vacío no aporta evidencia; el otro camino sí puede
+        // proporcionar un tipo de array sin repetir ninguna expresión.
+        if (yes.kind === 'emptyArray' && no.kind === 'array') yes = no;
+        if (no.kind === 'emptyArray' && yes.kind === 'array') no = yes;
+        return makeUnion([yes, no]);
       }
 
       case 'Binary': {

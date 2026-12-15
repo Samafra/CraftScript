@@ -178,6 +178,7 @@ function smokeCli(install, workspace, installedManifest) {
   const badNullish = join(workspace, 'bad-nullish.csc');
   const badAssign = join(workspace, 'bad-assign.csc');
   const badFlow = join(workspace, 'bad-flow.csc');
+  const badConditional = join(workspace, 'bad-conditional.csc');
   writeFileSync(lib, `export type State = ("ok" | "other" | 1) & string;
 export interface Payload<T>{ row?:[State,T]; transform?:(T?)=>T|null; }
 export interface Id { id:number; }
@@ -224,6 +225,9 @@ print(box.n??=9);
 print(aplicar(10,null??((n)=>n+2)));
 let alternate = nums.map(null??((n)=>n*3));
 print(alternate[1]);
+let ternary = nums.map(true?(n)=>n+4:(n)=>n-4);
+print(ternary[1]);
+print(empty!=null?1:0);
 async fn main():Promise<void>{let tasks=nums.map(async(n)=>n+1);print(await tasks[1]);}
 main();\n`);
   writeFileSync(bad, 'struct A { n:number; value?:string; } let a=A{};\n');
@@ -232,12 +236,13 @@ main();\n`);
   writeFileSync(badNullish, 'let x:number|null=null; let y:number=x??"bad";\n');
   writeFileSync(badAssign, 'const x:number|null=null; x??=1;\n');
   writeFileSync(badFlow, 'let x:string|null=null; match(1){0=>x??="a",_=>{print("skip");}} print(x.length);\n');
+  writeFileSync(badConditional, 'let x=1?2:3;\n');
   successful(run('check', main), 'check instalado');
-  assert.equal(successful(run('run', main), 'run instalado').trim(), '42\nnull\n7\nnull\n0\nnull\n42\n21\n2\n3\n42\n0\n43\n42\n7\n7\n12\n6\n3');
+  assert.equal(successful(run('run', main), 'run instalado').trim(), '42\nnull\n7\nnull\n0\nnull\n42\n21\n2\n3\n42\n0\n43\n42\n7\n7\n12\n6\n6\n0\n3');
   const output = join(workspace, 'compiled');
   successful(run('build', main, '-o', output), 'build instalado');
   assert.ok(readFileSync(join(output, 'main.js'), 'utf8').startsWith(`// Generado automáticamente por CraftScript v${manifest.version}`));
-  assert.equal(successful(node([join(output, 'main.js')], workspace), 'JS ESM generado').trim(), '42\nnull\n7\nnull\n0\nnull\n42\n21\n2\n3\n42\n0\n43\n42\n7\n7\n12\n6\n3');
+  assert.equal(successful(node([join(output, 'main.js')], workspace), 'JS ESM generado').trim(), '42\nnull\n7\nnull\n0\nnull\n42\n21\n2\n3\n42\n0\n43\n42\n7\n7\n12\n6\n6\n0\n3');
   assert.equal(run('fmt', main, '--check').status, 1);
   successful(run('fmt', main), 'fmt instalado');
   successful(run('fmt', main, '--check'), 'fmt --check instalado');
@@ -257,7 +262,10 @@ main();\n`);
   const rejectedFlow = run('check', badFlow);
   assert.equal(rejectedFlow.status, 1, 'El CLI no debe propagar un refinamiento de una rama omitida');
   assert.match(rejectedFlow.stderr, /null/);
-  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow };
+  const rejectedConditional = run('check', badConditional);
+  assert.equal(rejectedConditional.status, 1, 'El CLI debe exigir condición boolean');
+  assert.match(rejectedConditional.stderr, /boolean/);
+  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional };
 }
 
 function smokeVsix(extensionRoot, workspace, fixture) {
@@ -272,6 +280,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const badNullishUri = pathToFileURL(fixture.badNullish).href;
   const badAssignUri = pathToFileURL(fixture.badAssign).href;
   const badFlowUri = pathToFileURL(fixture.badFlow).href;
+  const badConditionalUri = pathToFileURL(fixture.badConditional).href;
   const goodText = readFileSync(fixture.main, 'utf8');
   const lines = goodText.split('\n');
   const mapLine = lines.findIndex(line => line.includes('let mapped'));
@@ -286,6 +295,9 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const alternateLine = lines.findIndex(line => line.includes('let alternate'));
   assert.ok(alternateLine >= 0);
   const alternateCharacter = lines[alternateLine].indexOf('alternate');
+  const ternaryLine = lines.findIndex(line => line.includes('let ternary'));
+  assert.ok(ternaryLine >= 0);
+  const ternaryCharacter = lines[ternaryLine].indexOf('ternary');
   const open = (uri, text) => ({ jsonrpc: '2.0', method: 'textDocument/didOpen',
     params: { textDocument: { uri, languageId: 'craftscript', version: 1, text } } });
   // Un archivo deliberadamente roto en el workspace no se debe cargar.
@@ -301,6 +313,10 @@ function smokeVsix(extensionRoot, workspace, fixture) {
       open(badNullishUri, readFileSync(fixture.badNullish, 'utf8')),
       open(badAssignUri, readFileSync(fixture.badAssign, 'utf8')),
       open(badFlowUri, readFileSync(fixture.badFlow, 'utf8')),
+      open(badConditionalUri, readFileSync(fixture.badConditional, 'utf8')),
+      { jsonrpc: '2.0', id: 8, method: 'textDocument/hover', params: {
+        textDocument: { uri: goodUri }, position: { line: ternaryLine, character: ternaryCharacter },
+      } },
       { jsonrpc: '2.0', id: 7, method: 'textDocument/hover', params: {
         textDocument: { uri: goodUri }, position: { line: alternateLine, character: alternateCharacter },
       } },
@@ -338,15 +354,17 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   assert.match(diagnostics(badNullishUri)?.[0]?.message ?? '', /asignar/);
   assert.match(diagnostics(badAssignUri)?.[0]?.message ?? '', /constante/);
   assert.match(diagnostics(badFlowUri)?.[0]?.message ?? '', /null/);
+  assert.match(diagnostics(badConditionalUri)?.[0]?.message ?? '', /boolean/);
+  assert.match(responses.find(r => r.id === 8)?.result?.contents?.value ?? '', /ternary: number\[\]/);
   assert.match(responses.find(r => r.id === 7)?.result?.contents?.value ?? '', /alternate: number\[\]/);
   assert.match(responses.find(r => r.id === 6)?.result?.contents?.value ?? '', /assigned: number/);
   assert.match(responses.find(r => r.id === 5)?.result?.contents?.value ?? '', /resolved: number/);
   assert.match(responses.find(r => r.id === 4)?.result?.contents?.value ?? '',
     /\(method\) map: \(\(number\) => number\) => number\[\]/);
   const formatted = successful(node(['--input-type=module', '-e',
-    `import {formatCraftScript} from ${JSON.stringify(pathToFileURL(formatter).href)}; process.stdout.write(formatCraftScript('let x=null??1;x??=2;'));`], workspace, {}, executable),
+    `import {formatCraftScript} from ${JSON.stringify(pathToFileURL(formatter).href)}; process.stdout.write(formatCraftScript('let x=null??1;x??=2;let y=true?x:0;'));`], workspace, {}, executable),
     'formateador extraído del VSIX');
-  assert.equal(formatted, 'let x = null ?? 1; x ??= 2;\n');
+  assert.equal(formatted, 'let x = null ?? 1; x ??= 2; let y = true ? x : 0;\n');
   console.log(`Servidor y formateador del VSIX comprobados con Node ${runtime}.`);
 }
 

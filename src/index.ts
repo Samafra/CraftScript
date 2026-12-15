@@ -18,3 +18,6 @@ export { scanSource } from './compiler/scan.js';
 export type { ScannedToken } from './compiler/scan.js';
 export { TokenType } from './lexer/token.js';
 export type { Token, TemplateTokenPart } from './lexer/token.js';
+export { createContextualScanner } from './compiler/contextual-scanner.js';
+export type { ContextualScanner, ScannerCheckpoint, EcmaLexicalGoal } from './compiler/contextual-scanner.js';
+export type { RegExpLexeme, EcmaTemplateSegment } from './lexer/token.js';

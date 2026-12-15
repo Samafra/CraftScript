@@ -19,7 +19,8 @@ export interface ScannedToken extends Token {
 }
 
 /**
- * Analiza únicamente lexemas, sin host, configuración, parser o checker.
+ * Analiza únicamente lexemas no contextuales, sin host, parser ni checker.
+ * Para seleccionar objetivos regexp/plantilla/tipo usa createContextualScanner.
  * A diferencia de createCompiler, permite ejercitar el scanner compatible
  * experimental antes de que su compilador esté habilitado.
  */

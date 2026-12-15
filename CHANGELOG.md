@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.2.B: scanner contextual incremental `createContextualScanner` para regexp/división, segmentos de plantilla, cierres genéricos, lookahead y restauración del cursor. Conserva los rangos y valores raw/cooked; no habilita todavía parser, ASI ni compilador compatible. Ejemplo CSC y verificación de la API instalada.
+
 - I.2.A: scanner ECMAScript experimental con reglas léxicas por perfil, operadores, números/bigint, identificadores Unicode, cadenas estrictas y rangos originales; API `scanSource`, ejemplo CSC y pruebas contra referencia JS. No habilita todavía la compilación compatible.
 
 - I.1.C: API `transformSource` con mapas y enlaces CSC; primera integración experimental `craftscript/vite` (Vite 7.3.8 como dependencia de desarrollo), servidor y build, módulos CSC/JS/npm ESM declarados, recarga completa y diagnósticos. Ejemplo HTML con cálculo y callback CraftScript; no incluye todavía compatibilidad React/TSX ni HMR granular.

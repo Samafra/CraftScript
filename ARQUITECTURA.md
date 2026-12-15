@@ -131,13 +131,47 @@ reglas dependientes del contexto de parser (ASI, cierre de genéricos,
 escapes de reservadas). Los valores de Unicode se validan con el motor
 Node. Esta API solo selecciona reglas léxicas: aún no se activa un
 compilador compatible y no se cambia el compilador nativo, el CLI, Vite,
-el formateador ni los análisis semánticos LSP. Los rescaneos contextuales
-(regexp, plantillas compatibles y JSX) se reservan para siguientes fases.
+el formateador ni los análisis semánticos LSP. Los rescaneos de regexp,
+plantillas y cierres genéricos se desarrollan en I.2.B; JSX queda pendiente.
 
 Los tests comparan valores de literales fijos con JavaScript de referencia
 y rechazos léxicos en modo estricto; no se ejecuta la entrada del scanner.
 Se verifica también el consumo de la API tipada y de un ejemplo CSC nativo
 desde el tarball instalado. La auditoría I.0 permanece congelada.
+
+---
+
+### 2.5 Objetivos léxicos contextuales (I.2.B)
+
+`compiler/contextual-scanner.ts` expone `createContextualScanner` con
+`next`, `peek`, `checkpoint` y `restore`. El analizador escoge el objetivo
+léxico antes del token, no una heurística basada en la puntuación previa.
+Reutiliza el cursor, trivia y reconocimiento de `Lexer` y
+`lexer/ecmascript.ts`; no acumula tokens por defecto. Un intento fallido
+restaura posición, coordenadas y salto anterior; las marcas opacas se
+vinculan a la instancia que las creó. `scanSource` sigue siendo el
+scanner no contextual de I.2.A.
+
+- **normal/regexp:** el primero consume puntuación de máxima longitud
+  (incluida división); el segundo permite literal regexp. El token
+  contiene patrón y flags, con validación léxica de fronteras y flags,
+  pero no interpreta la gramática interna ni lo ejecuta.
+- **plantilla:** la apertura, medio, final y caso sin sustituciones se
+  tokenizan por segmentos. El futuro parser decide qué llave cierra
+  una interpolación y pide `template-tail`. El valor raw del segmento
+  normaliza CR/CRLF, mientras el texto de archivo se preserva exacto.
+  Se comparte la decodificación de escapes con cadenas; un escape
+  inválido conserva raw y cooked nulo para la decisión de etiqueta.
+- **type-close:** se consume un solo `>` desde el origen, sin perder el
+  sufijo de un operador compuesto. El parser puede restaurar una marca
+  y reconocer la expresión alternativa.
+
+Los rangos y saltos de línea permanecen disponibles para inserción de
+punto y coma y errores de contexto posteriores. No se crea todavía un
+parser compatible, no se implementa JSX, no se altera el perfil nativo
+y no se llama a TypeScript como respaldo. Pruebas contra JavaScript de
+referencia, recorrido contextual explícito, errores, rollback de
+cursor y rangos, e instalación aislada del ejemplo CSC.
 
 ---
 
@@ -159,6 +193,8 @@ craftscript/
     ├── vite.ts            # Adaptador experimental craftscript/vite
     ├── compiler.ts        # API, selección de perfil y grafo por compilación
     ├── compiler/
+    │   ├── scan.ts        # API de análisis léxico por perfil
+    │   ├── contextual-scanner.ts # Objetivos léxicos y checkpoints
     │   ├── host.ts        # Contrato de lectura de fuentes y host Node
     │   ├── config.ts      # Descubrimiento y validación de configuración
     │   ├── diagnostics.ts # Diagnóstico común serializable
@@ -167,7 +203,8 @@ craftscript/
     ├── lsp.ts             # Servidor de lenguaje LSP (diagnósticos en tiempo real)
     ├── lexer/
     │   ├── token.ts       # Definición de TokenType y Token
-    │   └── lexer.ts       # Tokenizador
+    │   ├── lexer.ts       # Cursor y tokenizador compartidos
+    │   └── ecmascript.ts  # Reglas léxicas ECMAScript
     ├── parser/
     │   ├── ast.ts         # Nodos del AST (Expressions, Statements)
     │   └── parser.ts      # Generador del AST

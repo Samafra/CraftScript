@@ -1,18 +1,24 @@
-import { KEYWORDS, TokenType } from './token.js';
+import { KEYWORDS, TokenType, type RegExpLexeme, type EcmaTemplateSegment } from './token.js';
 
 /**
  * Reglas léxicas ECMAScript para código de módulo estricto. Comparten el
  * cursor, trivia, rangos y diagnósticos del Lexer; aquí se distinguen los
  * tokens cuyo significado o grafía no coincide con CraftScript nativo.
- * No son un parser: los rescaneos de regexp, template y JSX se aplazan.
+ * No son un parser: los objetivos contextuales se eligen explícitamente.
  */
 interface ScannedLexeme {
   type: TokenType;
   lexeme: string;
   literal?: number | string | boolean;
+  regexp?: RegExpLexeme;
+  templateSegment?: EcmaTemplateSegment;
   end: number;
 }
 type Fail = (message: string) => never;
+
+/** El parser selecciona el objetivo léxico antes de consumir el token. */
+export type EcmaLexicalGoal = 'normal' | 'regexp' | 'template-tail' | 'type-close';
+type LexicalGoal = EcmaLexicalGoal | 'plain';
 
 const T = TokenType;
 // Maximal munch: los cierres de genéricos (>>, >=, etc.) se deben separar
@@ -184,13 +190,35 @@ function scanNumber(source: string, start: number, fail: Fail): ScannedLexeme {
     : { type: T.NUMBER, lexeme, literal: Number(normalized), end: index };
 }
 
+const escapes: Record<string, string> = {
+  b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '0': '\0',
+};
+
+/** Consumir el escape tras la barra inversa; compartido por cadenas y plantillas. */
+function readEscape(source: string, start: number, fail: Fail): { value: string; end: number } {
+  let index = start;
+  if (index >= source.length) fail('Escape sin cerrar');
+  const escape = source[index++];
+  if (isEcmaLineTerminator(escape)) {
+    if (escape === '\r' && source[index] === '\n') index++;
+    return { value: '', end: index };
+  }
+  if (escape === 'u') return unicodeEscape(source, index, fail);
+  if (escape === 'x') {
+    const digits = source.slice(index, index + 2);
+    if (!/^[0-9a-fA-F]{2}$/.test(digits)) fail('Escape hexadecimal inválido');
+    return { value: String.fromCharCode(Number.parseInt(digits, 16)), end: index + 2 };
+  }
+  if (decimal(escape) && (escape !== '0' || decimal(source[index] ?? ''))) {
+    fail('Escape octal o decimal no permitido en cadena de módulo');
+  }
+  return { value: Object.hasOwn(escapes, escape) ? escapes[escape] : escape, end: index };
+}
+
 function scanString(source: string, start: number, fail: Fail): ScannedLexeme {
   const quote = source[start];
   let index = start + 1;
   let value = '';
-  const escapes: Record<string, string> = {
-    b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '0': '\0',
-  };
   while (index < source.length) {
     const char = source[index++];
     if (char === quote) return { type: T.STRING, lexeme: source.slice(start, index), literal: value, end: index };
@@ -200,34 +228,130 @@ function scanString(source: string, start: number, fail: Fail): ScannedLexeme {
       continue;
     }
     if (index === source.length) break;
-    const escape = source[index++];
-    if (isEcmaLineTerminator(escape)) {
-      if (escape === '\r' && source[index] === '\n') index++;
-    } else if (escape === 'u') {
-      const decoded = unicodeEscape(source, index, fail);
-      value += decoded.value;
-      index = decoded.end;
-    } else if (escape === 'x') {
-      const digits = source.slice(index, index + 2);
-      if (!/^[0-9a-fA-F]{2}$/.test(digits)) fail('Escape hexadecimal inválido');
-      value += String.fromCharCode(Number.parseInt(digits, 16));
-      index += 2;
-    } else if (decimal(escape) && (escape !== '0' || decimal(source[index] ?? ''))) {
-      fail('Escape octal o decimal no permitido en cadena de módulo');
-    } else {
-      value += Object.hasOwn(escapes, escape) ? escapes[escape] : escape;
-    }
+    const decoded = readEscape(source, index, fail);
+    value += decoded.value;
+    index = decoded.end;
   }
   return fail('Cadena de texto sin cerrar');
 }
 
+/**
+ * Localizar el cierre de un literal regexp sin ejecutar ni compilar el
+ * patrón. La gramática de grupos, clases y cuantificadores se validará
+ * después; aquí se validan delimitadores, saltos y flags.
+ */
+function scanRegExp(source: string, start: number, fail: Fail): ScannedLexeme {
+  let index = start + 1;
+  let inClass = false;
+  while (index < source.length) {
+    const char = source[index++];
+    if (isEcmaLineTerminator(char)) fail('Expresión regular sin cerrar antes del salto de línea');
+    if (char === '\\') {
+      if (index === source.length || isEcmaLineTerminator(source[index])) {
+        fail('Escape sin cerrar en expresión regular');
+      }
+      index++;
+    } else if (char === '[') {
+      inClass = true;
+    } else if (char === ']') {
+      inClass = false;
+    } else if (char === '/' && !inClass) {
+      const pattern = source.slice(start + 1, index - 1);
+      const flagStart = index;
+      while (index < source.length) {
+        const flag = codePointAt(source, index);
+        if (flag === '\\') fail('Escapes no permitidos en flags de expresión regular');
+        if (!idContinue(flag)) break;
+        index += flag.length;
+      }
+      const flags = source.slice(flagStart, index);
+      const seen = new Set<string>();
+      for (const flag of flags) {
+        if (!'dgimsuvy'.includes(flag)) fail(`Flag de expresión regular no válido: '${flag}'`);
+        if (seen.has(flag)) fail(`Flag de expresión regular duplicado: '${flag}'`);
+        seen.add(flag);
+      }
+      if (seen.has('u') && seen.has('v')) fail('Los flags u y v de expresión regular son excluyentes');
+      return { type: T.REGEXP, lexeme: source.slice(start, index), regexp: { pattern, flags }, end: index };
+    }
+  }
+  return fail('Expresión regular sin cerrar');
+}
+
+/** El valor cooked inválido no es error léxico de una plantilla etiquetada. */
+function cookTemplate(raw: string): string | null {
+  const invalidEscape = Symbol('invalid template escape');
+  let cooked = '';
+  try {
+    let index = 0;
+    while (index < raw.length) {
+      const char = raw[index++];
+      if (char !== '\\') {
+        cooked += char;
+      } else {
+        const decoded = readEscape(raw, index, () => { throw invalidEscape; });
+        cooked += decoded.value;
+        index = decoded.end;
+      }
+    }
+    return cooked;
+  } catch (error) {
+    if (error === invalidEscape) return null;
+    throw error;
+  }
+}
+
+/**
+ * Un segmento comienza en el backtick inicial o en la llave que cierra una
+ * interpolación. El parser decide cuándo esa llave no cierra un objeto.
+ * No recorrer expresiones interpoladas ni intentar adivinar sus límites.
+ */
+function scanTemplateSegment(source: string, start: number, continuation: boolean, fail: Fail): ScannedLexeme {
+  let index = start + 1;
+  while (index < source.length) {
+    const char = source[index++];
+    if (char === '\\') {
+      if (index < source.length) index++;
+      continue;
+    }
+    const substitution = char === '$' && source[index] === '{';
+    if (char !== '`' && !substitution) continue;
+    // TRV normaliza saltos CR/CRLF; lexeme y ScannedToken.raw mantienen
+    // intactos los caracteres del archivo para diagnósticos y sourcemaps.
+    const raw = source.slice(start + 1, index - 1).replace(/\r\n?/g, '\n');
+    const cooked = cookTemplate(raw);
+    if (substitution) index++;
+    const type = substitution
+      ? continuation ? T.TEMPLATE_MIDDLE : T.TEMPLATE_HEAD
+      : continuation ? T.TEMPLATE_TAIL : T.TEMPLATE_NO_SUBSTITUTION;
+    return {
+      type, lexeme: source.slice(start, index), end: index,
+      templateSegment: { raw, cooked },
+      ...(cooked === null ? {} : { literal: cooked }),
+    };
+  }
+  return fail('Plantilla ECMAScript sin cerrar');
+}
+
 /** Reconoce un lexema sin ejecutar código ni consultar archivos. */
-export function scanEcmaLexeme(source: string, start: number, fail: Fail): ScannedLexeme {
+export function scanEcmaLexeme(source: string, start: number, fail: Fail, goal: LexicalGoal = 'plain'): ScannedLexeme {
   const char = codePointAt(source, start);
+  if (goal === 'type-close') {
+    if (char !== '>') return fail("Se esperaba '>' para cerrar un argumento de tipo");
+    return { type: T.GT, lexeme: '>', end: start + 1 };
+  }
+  if (goal === 'template-tail') {
+    if (char !== '}') return fail("Se esperaba '}' al continuar la plantilla");
+    return scanTemplateSegment(source, start, true, fail);
+  }
+  if (goal === 'regexp' && char === '/') return scanRegExp(source, start, fail);
   if (decimal(char) || (char === '.' && decimal(source[start + 1] ?? ''))) return scanNumber(source, start, fail);
   if (idStart(char) || char === '\\' || char === '#') return scanIdentifier(source, start, fail);
   if (char === '"' || char === "'") return scanString(source, start, fail);
-  if (char === '`') return fail('El rescaneo contextual de template strings ECMAScript todavía no está implementado');
+  if (char === '`') {
+    if (goal === 'plain') return fail('El rescaneo contextual de template strings ECMAScript todavía no está implementado en scanSource; usa createContextualScanner');
+    return scanTemplateSegment(source, start, false, fail);
+  }
   for (let length = Math.min(4, source.length - start); length > 0; length--) {
     const lexeme = source.slice(start, start + length);
     // ?. seguido de un dígito es ? más un literal decimal (.5).

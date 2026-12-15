@@ -111,6 +111,13 @@ export enum TokenType {
   SHIFT_RIGHT_ASSIGN = 'SHIFT_RIGHT_ASSIGN',
   SHIFT_UNSIGNED_ASSIGN = 'SHIFT_UNSIGNED_ASSIGN',
 
+  // Lexemas cuyo objetivo léxico lo determina el parser ECMAScript.
+  REGEXP = 'REGEXP',
+  TEMPLATE_NO_SUBSTITUTION = 'TEMPLATE_NO_SUBSTITUTION',
+  TEMPLATE_HEAD = 'TEMPLATE_HEAD',
+  TEMPLATE_MIDDLE = 'TEMPLATE_MIDDLE',
+  TEMPLATE_TAIL = 'TEMPLATE_TAIL',
+
   EOF = 'EOF'
 }
 
@@ -118,11 +125,27 @@ export type TemplateTokenPart =
   | { kind: 'text'; value: string }
   | { kind: 'expr'; source: string; line: number; column: number };
 
+/** Descripción léxica, sin compilar ni ejecutar el patrón. */
+export interface RegExpLexeme {
+  pattern: string;
+  flags: string;
+}
+
+/** Valor de un segmento de plantilla ECMAScript sin sus delimitadores. */
+export interface EcmaTemplateSegment {
+  /** Valor raw de ECMAScript: CR y CRLF se normalizan a LF. */
+  raw: string;
+  /** null representa un escape inválido (admisible solo con etiqueta). */
+  cooked: string | null;
+}
+
 export interface Token {
   type: TokenType;
   lexeme: string;
   literal?: number | string | boolean;
   templateParts?: TemplateTokenPart[];
+  regexp?: RegExpLexeme;
+  templateSegment?: EcmaTemplateSegment;
   line: number;
   column: number;
   // Posición exclusiva: el lexeme de las cadenas puede estar decodificado.

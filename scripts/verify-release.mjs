@@ -167,7 +167,7 @@ function smokeApi(install) {
   writeFileSync(script, `
 import assert from 'node:assert/strict';
 import { createCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
-  CompilerProfileError, CraftError, formatCraftScript, scanSource, TokenType } from 'craftscript';
+  CompilerProfileError, CraftError, formatCraftScript, scanSource, createContextualScanner, TokenType } from 'craftscript';
 import { resolve } from 'node:path';
 import { craftscriptVite } from 'craftscript/vite';
 assert.equal(craftscriptVite().name, 'craftscript');
@@ -177,6 +177,16 @@ assert.deepEqual(scanned.slice(0, -1).map(t => t.type),
 assert.equal(scanned[0].literal, 42);
 assert.equal(scanned[4].literal, '9007199254740993');
 assert.equal(scanned[4].raw, '9007199254740993n');
+const contextual = createContextualScanner('/a[b/]c/gi >>=x', 'virtual.ts');
+const mark = contextual.checkpoint();
+assert.equal(contextual.peek().type, TokenType.SLASH);
+assert.deepEqual(contextual.next('regexp').regexp, { pattern: 'a[b/]c', flags: 'gi' });
+assert.equal(contextual.peek().type, TokenType.SHIFT_RIGHT_ASSIGN);
+assert.equal(contextual.next('type-close').raw, '>');
+assert.equal(contextual.next('type-close').raw, '>');
+assert.equal(contextual.next().raw, '=');
+contextual.restore(mark);
+assert.equal(contextual.next('regexp').type, TokenType.REGEXP);
 const compiler = createCompiler({ profile: 'native' });
 const source = 'export const result: number = 6 * 7;';
 const mod = compiler.compileSource(source, 'virtual.csc');
@@ -205,13 +215,23 @@ process.stdout.write('API OK');
   const typed = join(install, 'api-check.mts');
   writeFileSync(typed, `
 import { createCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
-  scanSource, TokenType, type ScannedToken,
+  scanSource, createContextualScanner, TokenType, type ScannedToken,
+  type ContextualScanner, type ScannerCheckpoint, type EcmaLexicalGoal,
+  type RegExpLexeme, type EcmaTemplateSegment,
   type CompilerHost, type CompilerOptions, type CompiledModule, type CompilerDiagnostic, type ProjectConfig, type TransformedModule } from 'craftscript';
 const host: CompilerHost = { fileExists: () => false, readFile: () => { throw Error('missing'); } };
 const options: CompilerOptions = { profile: 'native', host };
 const tokens: ScannedToken[] = scanSource('0x2a', 'virtual.ts', 'compatible');
 const tokenKind: TokenType = tokens[0].type;
 const offset: number = tokens[0].start;
+const contextual: ContextualScanner = createContextualScanner('/a/g', 'virtual.ts');
+const mark: ScannerCheckpoint = contextual.checkpoint();
+const goal: EcmaLexicalGoal = 'regexp';
+const re: RegExpLexeme | undefined = contextual.peek(goal).regexp;
+const segment: EcmaTemplateSegment | undefined = contextual.next().templateSegment;
+contextual.restore(mark);
+// @ts-expect-error: objetivo léxico no válido.
+contextual.next('otro');
 // @ts-expect-error: perfiles léxicos desconocidos se rechazan.
 scanSource('x', 'virtual.ts', 'otro');
 const mod: CompiledModule = createCompiler(options).compileSource('export const result=42;', 'virtual.csc');
@@ -233,7 +253,12 @@ createCompiler({ profile: 'otro' });
   assert.deepEqual(successful(node([cli, 'run', example], install), 'Ejemplo CSC del scanner instalado').trim().split(/\r?\n/),
     ['CONST: const', 'IDENTIFIER: café', 'ASSIGN: =', 'NUMBER: 0x2A', 'SEMICOLON: ;',
       'IDENTIFIER: café', 'STRICT_EQ: ===', 'NUMBER: 4_2', 'SEMICOLON: ;', 'BIGINT: 9007199254740993n']);
-  console.log('API ESM, declaraciones TypeScript y ejemplo CSC del scanner instalado correctos.');
+  const contextualExample = join(install, 'scanner_contextual.csc');
+  writeFileSync(contextualExample, readFileSync(join(root, 'examples', 'scanner-contextual', 'main.csc')));
+  assert.deepEqual(successful(node([cli, 'run', contextualExample], install), 'Ejemplo CSC del scanner contextual instalado').trim().split(/\r?\n/),
+    ['REGEXP: /a[b/]c/gi', 'SLASH: /', 'NUMBER: 2', 'TEMPLATE_HEAD: `Hola ${', 'IDENTIFIER: nombre',
+      'TEMPLATE_MIDDLE: } / ${', 'IDENTIFIER: edad', 'TEMPLATE_TAIL: }!`', 'GT: >', 'GT: >', 'ASSIGN: =', 'IDENTIFIER: x']);
+  console.log('API ESM, declaraciones TypeScript y ejemplos CSC de scanners instalados correctos.');
 }
 
 // Probar el subpath publicado con Vite real. Vite se carga desde las

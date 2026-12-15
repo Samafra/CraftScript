@@ -1,6 +1,6 @@
 import { CraftError } from '../utils/errors.js';
 import { KEYWORDS, TemplateTokenPart, Token, TokenType } from './token.js';
-import { isEcmaLineTerminator, isEcmaWhitespace, scanEcmaLexeme } from './ecmascript.js';
+import { isEcmaLineTerminator, isEcmaWhitespace, scanEcmaLexeme, type EcmaLexicalGoal } from './ecmascript.js';
 import type { CompilerProfile } from '../compiler/config.js';
 
 // Rangos UTF-16 de texto original; los comentarios son trivia, no tokens del parser.
@@ -8,6 +8,13 @@ export interface SourceSpan {
   type: TokenType | 'comment';
   start: number;
   end: number;
+}
+
+/** Estado interno del cursor en el límite de un token. */
+export interface LexerCursor {
+  pos: number;
+  line: number;
+  column: number;
 }
 
 export class Lexer {
@@ -37,11 +44,7 @@ export class Lexer {
       const startLine = this.line;
       const startColumn = this.column;
       if (this.profile === 'compatible') {
-        const token = scanEcmaLexeme(this.source, start, message => {
-          throw new CraftError('Lexer', message, startLine, startColumn);
-        });
-        while (this.pos < token.end) this.advance();
-        this.addToken(token.type, token.lexeme, startLine, startColumn, token.literal);
+        this.tokens.push(this.readEcmaToken());
       } else {
         this.scanNativeToken(startLine, startColumn);
       }
@@ -61,6 +64,42 @@ export class Lexer {
     });
 
     return this.tokens;
+  }
+
+  /** Consumir exactamente un lexema con las reglas compartidas. */
+  private readEcmaToken(goal?: EcmaLexicalGoal): Token {
+    const line = this.line;
+    const column = this.column;
+    const { end, ...token } = scanEcmaLexeme(this.source, this.pos, message => {
+      throw new CraftError('Lexer', message, line, column);
+    }, goal);
+    while (this.pos < end) this.advance();
+    return { ...token, literal: token.literal, line, column, endLine: this.line, endColumn: this.column };
+  }
+
+  // El scanner incremental utiliza el mismo cursor y trivia pero no
+  // acumula tokens ni sourceSpans. Solo se llama con captureSpans=false.
+  public cursor(): LexerCursor {
+    return { pos: this.pos, line: this.line, column: this.column };
+  }
+
+  public restoreCursor(cursor: LexerCursor): void {
+    this.pos = cursor.pos;
+    this.line = cursor.line;
+    this.column = cursor.column;
+  }
+
+  public readContextual(goal: EcmaLexicalGoal): { token: Token; start: number; end: number } {
+    if (this.profile !== 'compatible' || this.captureSpans) {
+      throw new Error('El scanner contextual requiere un cursor compatible sin acumulación de rangos');
+    }
+    this.skipWhitespaceAndComments();
+    const start = this.pos;
+    const token = this.isAtEnd() && (goal === 'normal' || goal === 'regexp')
+      ? { type: TokenType.EOF, lexeme: '', line: this.line, column: this.column,
+          endLine: this.line, endColumn: this.column }
+      : this.readEcmaToken(goal);
+    return { token, start, end: this.pos };
   }
 
   /** Mantener exactamente el reconocimiento de lexemas nativos. */

@@ -91,10 +91,9 @@ console.log(tokens.filter(t => t.type !== TokenType.EOF).map(t => t.raw));
   a través de trivia, para la futura inserción automática de punto y coma.
 
 La tokenización no certifica que un programa sea sintáctica o semánticamente
-válido. Regexp, template strings compatibles, JSX, rescaneo de genéricos
-y ASI del parser se desarrollarán en fases posteriores; en I.2.A `/` se
-trata como puntuación (o comentario) y las plantillas compatibles se
-rechazan explícitamente. `createCompiler({ profile: 'compatible' })`,
+válido. `scanSource` conserva su contrato no contextual: `/` se trata como
+puntuación (o comentario) y las plantillas compatibles requieren el
+scanner incremental de I.2.B. `createCompiler({ profile: 'compatible' })`,
 CLI, Vite y LSP continúan rechazando ese perfil como compilador. No hay
 fallback a TypeScript ni al parser nativo.
 
@@ -105,6 +104,63 @@ es un ejemplo JS autónomo):
 ```sh
 npm run build
 node build/cli.js run examples/scanner-ecmascript/main.csc
+```
+
+## Scanner contextual ECMAScript (I.2.B)
+
+`createContextualScanner(source, filePath)` comparte el cursor y las reglas
+de I.2.A, pero consume un token a la vez. El llamante (futuro parser)
+selecciona el objetivo léxico, sin inferirlo mediante heurísticas del
+token anterior:
+
+| Objetivo de `next(goal)` | Tratamiento |
+| --- | --- |
+| `normal` (por defecto) | Puntuación de máxima longitud, división y segmento inicial de plantilla. |
+| `regexp` | Si el siguiente lexema comienza con `/`, reconoce un literal regexp en vez de división. |
+| `template-tail` | Consume el siguiente segmento de plantilla empezando por `}`, una vez cerrada la expresión interpolada. |
+| `type-close` | Consume exactamente un `>`, incluso dentro de `>>=` o `>>>=`; el resto queda para la siguiente lectura. |
+
+```js
+import { createContextualScanner } from 'craftscript';
+
+const lexical = createContextualScanner('/a[b/]c/gi / 2', 'virtual.ts');
+console.log(lexical.peek().type);          // SLASH
+console.log(lexical.next('regexp').regexp); // { pattern: 'a[b/]c', flags: 'gi' }
+console.log(lexical.next().type);          // SLASH
+
+const types = createContextualScanner('>>=x', 'virtual.ts');
+const checkpoint = types.checkpoint();
+console.log(types.peek().type);            // SHIFT_RIGHT_ASSIGN
+console.log(types.next('type-close').raw); // >
+console.log(types.next('type-close').raw); // >
+console.log(types.next().raw);            // =
+types.restore(checkpoint);
+console.log(types.next().raw);            // >>=
+```
+
+- `peek(goal)` no consume el token. `checkpoint()` y `restore(mark)`
+  permiten análisis especulativo; las marcas pertenecen a la instancia que
+  las crea. Si una lectura falla se restaura también la trivia.
+- `REGEXP.regexp` conserva el patrón y los flags tal como aparecen.
+  Se verifican delimitadores, escapes, saltos y flags (incluyendo
+  duplicados y la exclusión de `u` y `v`). No se compila, ejecuta ni
+  valida todavía la gramática interna del patrón.
+- `TEMPLATE_NO_SUBSTITUTION`, `TEMPLATE_HEAD`, `TEMPLATE_MIDDLE` y
+  `TEMPLATE_TAIL` conservan límites y valores en `templateSegment`.
+  El valor `raw` del segmento normaliza CR/CRLF a LF como ECMAScript;
+  `ScannedToken.raw` preserva los caracteres originales. `cooked: null`
+  representa un escape inválido, cuya aceptación en una plantilla
+  etiquetada y rechazo sin etiqueta corresponden al futuro parser.
+- Se preservan posiciones UTF-16 y `lineBreakBefore` tras comentarios,
+  restauración y lookahead, como base para ASI (todavía no se insertan
+  puntos y coma). La elección del objetivo, los nodos AST compatibles,
+  JSX, el checker y la emisión compatible siguen pendientes.
+
+El ejemplo nativo consume la API, no ejecuta el texto que analiza:
+
+```sh
+npm run build
+node build/cli.js run examples/scanner-contextual/main.csc
 ```
 
 ## Configuración de proyectos y diagnósticos (I.1.B)

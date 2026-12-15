@@ -157,7 +157,16 @@ se subdividen en entregas pequeñas y revisables.
   compilador. Pruebas de valores y rechazos mediante JavaScript de
   referencia, aislamiento nativo y consumo del tarball instalado.
   El corpus I.0 no cambia.
-- **Siguientes entregas I.2:** rescaneo dependiente de contexto (regexp,
-  plantillas, cierres genéricos e inserción de punto y coma), parser y
-  emisión de ECMAScript, y diferencias semánticas por perfil. La prueba
+- **I.2.B — Scanner contextual ECMAScript:** API incremental
+  `createContextualScanner`, objetivos explícitos normal/regexp,
+  continuación de plantilla y cierre de tipo; patrón y flags de regexp
+  (fronteras y flags, no su gramática interna), segmentos de plantilla con
+  raw/cooked y escapes inválidos preservados, separación de cierres
+  genéricos, lookahead y checkpoints propios. Rango UTF-16 e información
+  de salto entre tokens conservados; pruebas contra JavaScript de
+  referencia y consumo del tarball instalado. No modifica `scanSource`
+  no contextual ni habilita el compilador compatible.
+- **Siguientes entregas I.2:** parser ECMAScript y construcción de AST,
+  selección de objetivos léxicos e inserción de punto y coma, emisión
+  de ECMAScript, y diferencias semánticas por perfil. La prueba
   léxica no implica soporte de programas TypeScript ni de React.

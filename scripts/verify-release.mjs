@@ -167,7 +167,7 @@ function smokeApi(install) {
   writeFileSync(script, `
 import assert from 'node:assert/strict';
 import { createCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
-  CompilerProfileError, CraftError, formatCraftScript, scanSource, createContextualScanner, TokenType } from 'craftscript';
+  CompilerProfileError, CraftError, formatCraftScript, scanSource, createContextualScanner, parseEcmaSource, TokenType } from 'craftscript';
 import { resolve } from 'node:path';
 import { craftscriptVite } from 'craftscript/vite';
 assert.equal(craftscriptVite().name, 'craftscript');
@@ -187,6 +187,16 @@ assert.equal(contextual.next('type-close').raw, '>');
 assert.equal(contextual.next().raw, '=');
 contextual.restore(mark);
 assert.equal(contextual.next('regexp').type, TokenType.REGEXP);
+const ast = parseEcmaSource('export const result=2 ** 3 ** 2; if(result) /a/.test("a");', 'virtual.ts');
+assert.deepEqual(ast.body.map(n => n.kind), ['ExportNamedDeclaration', 'IfStatement']);
+const power = ast.body[0].declaration.declarations[0].init;
+assert.equal(power.operator, '**');
+assert.equal(power.right.operator, '**');
+assert.equal(ast.body[1].consequent.expression.callee.object.literalKind, 'regexp');
+assert.throws(() => parseEcmaSource('const x=1 ?? 2 || 3;', 'virtual.ts'), error => {
+  const diagnostic = toCompilerDiagnostic(error);
+  return diagnostic.code === 'PARSER_ERROR' && diagnostic.filePath === resolve('virtual.ts');
+});
 const compiler = createCompiler({ profile: 'native' });
 const source = 'export const result: number = 6 * 7;';
 const mod = compiler.compileSource(source, 'virtual.csc');
@@ -215,7 +225,8 @@ process.stdout.write('API OK');
   const typed = join(install, 'api-check.mts');
   writeFileSync(typed, `
 import { createCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
-  scanSource, createContextualScanner, TokenType, type ScannedToken,
+  scanSource, createContextualScanner, parseEcmaSource, TokenType, type ScannedToken,
+  type EcmaProgram, type EcmaExpression, type EcmaBinaryOperator,
   type ContextualScanner, type ScannerCheckpoint, type EcmaLexicalGoal,
   type RegExpLexeme, type EcmaTemplateSegment,
   type CompilerHost, type CompilerOptions, type CompiledModule, type CompilerDiagnostic, type ProjectConfig, type TransformedModule } from 'craftscript';
@@ -224,6 +235,17 @@ const options: CompilerOptions = { profile: 'native', host };
 const tokens: ScannedToken[] = scanSource('0x2a', 'virtual.ts', 'compatible');
 const tokenKind: TokenType = tokens[0].type;
 const offset: number = tokens[0].start;
+const ast: EcmaProgram = parseEcmaSource('const n=2 ** 3;', 'virtual.ts');
+const first = ast.body[0];
+if (first.kind === 'VariableDeclaration') {
+  const value: EcmaExpression | null = first.declarations[0].init;
+  if (value?.kind === 'BinaryExpression') {
+    const operator: EcmaBinaryOperator = value.operator;
+    const origin: number = value.start;
+  }
+}
+// @ts-expect-error: AST compatible es sintáctico, no un módulo compilado.
+const invalidJs: string = ast.jsCode;
 const contextual: ContextualScanner = createContextualScanner('/a/g', 'virtual.ts');
 const mark: ScannerCheckpoint = contextual.checkpoint();
 const goal: EcmaLexicalGoal = 'regexp';
@@ -258,7 +280,12 @@ createCompiler({ profile: 'otro' });
   assert.deepEqual(successful(node([cli, 'run', contextualExample], install), 'Ejemplo CSC del scanner contextual instalado').trim().split(/\r?\n/),
     ['REGEXP: /a[b/]c/gi', 'SLASH: /', 'NUMBER: 2', 'TEMPLATE_HEAD: `Hola ${', 'IDENTIFIER: nombre',
       'TEMPLATE_MIDDLE: } / ${', 'IDENTIFIER: edad', 'TEMPLATE_TAIL: }!`', 'GT: >', 'GT: >', 'ASSIGN: =', 'IDENTIFIER: x']);
-  console.log('API ESM, declaraciones TypeScript y ejemplos CSC de scanners instalados correctos.');
+  const parserExample = join(install, 'parser_ecmascript.csc');
+  writeFileSync(parserExample, readFileSync(join(root, 'examples', 'parser-ecmascript', 'main.csc')));
+  assert.deepEqual(successful(node([cli, 'run', parserExample], install), 'Ejemplo CSC del parser ECMAScript instalado').trim().split(/\r?\n/),
+    ['AST: Program', 'VariableDeclaration', 'VariableDeclaration', 'VariableDeclaration', 'IfStatement',
+      'Potencia: ** / **', 'Texto: TemplateLiteral', 'Doble: ArrowFunctionExpression']);
+  console.log('API ESM, declaraciones TypeScript y ejemplos CSC de scanners/parser instalados correctos.');
 }
 
 // Probar el subpath publicado con Vite real. Vite se carga desde las

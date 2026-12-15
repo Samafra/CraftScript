@@ -150,17 +150,87 @@ console.log(types.next().raw);            // >>=
   El valor `raw` del segmento normaliza CR/CRLF a LF como ECMAScript;
   `ScannedToken.raw` preserva los caracteres originales. `cooked: null`
   representa un escape inválido, cuya aceptación en una plantilla
-  etiquetada y rechazo sin etiqueta corresponden al futuro parser.
+  etiquetada y rechazo sin etiqueta se comprueban en el parser de I.2.C.
 - Se preservan posiciones UTF-16 y `lineBreakBefore` tras comentarios,
-  restauración y lookahead, como base para ASI (todavía no se insertan
-  puntos y coma). La elección del objetivo, los nodos AST compatibles,
-  JSX, el checker y la emisión compatible siguen pendientes.
+  restauración y lookahead. I.2.C usa estos datos para ASI en las
+  sentencias de su subconjunto y selecciona los objetivos de regexp y
+  plantilla. JSX, el checker y la emisión compatible siguen pendientes.
 
 El ejemplo nativo consume la API, no ejecuta el texto que analiza:
 
 ```sh
 npm run build
 node build/cli.js run examples/scanner-contextual/main.csc
+```
+
+## Primer parser ECMAScript y AST compatible (I.2.C)
+
+`parseEcmaSource(source, filePath)` analiza un primer subconjunto de sintaxis
+ECMAScript de módulo estricto con el scanner contextual de I.2.B y devuelve
+un `EcmaProgram` tipado. No lee archivos, no comprueba tipos, no genera JS
+ni ejecuta la entrada. El AST es sintáctico y conserva las diferencias de
+los dos perfiles: no convierte `==` en `===`, `undefined` en `null`, ni
+los operadores lógicos en resultados exclusivamente booleanos.
+
+```js
+import { parseEcmaSource } from 'craftscript';
+
+const ast = parseEcmaSource('export const result = 2 ** 3 ** 2;', 'virtual.ts');
+console.log(ast.body[0].kind); // ExportNamedDeclaration
+const exported = ast.body[0];
+if (exported.kind === 'ExportNamedDeclaration' &&
+    exported.declaration.kind === 'VariableDeclaration') {
+  const expr = exported.declaration.declarations[0].init;
+  if (expr?.kind === 'BinaryExpression') {
+    console.log(expr.operator);  // **
+    console.log(expr.right.kind); // BinaryExpression (3 ** 2)
+  }
+}
+```
+
+**Subconjunto implementado en I.2.C:**
+
+- Declaraciones simples `let`, `const` y `var` (varios identificadores),
+  declaraciones `function` con parámetros identificadores y sus
+  exportaciones nombradas directas.
+- Bloques, sentencia vacía, expresión, `if/else`, `while`, `break`,
+  `continue`, `return` y `throw`; ASI en límites de estas sentencias.
+- Literales numéricos, bigint, booleanos, null, cadenas, regexp (patrón y
+  flags sin interpretación interna), plantillas y plantillas etiquetadas.
+- Precedencia y asociatividad de operadores, asignación, actualización,
+  secuencia, ternario y coalescencia. Rechaza mezclas no parentetizadas
+  de `??` con `&&`/ `||` y bases unarias de potencia sin paréntesis.
+- Arrays con huecos y spread, objetos con claves simples/calculadas,
+  shorthand y spread, acceso, llamadas, encadenamiento opcional,
+  expresiones bien delimitadas por paréntesis.
+- Funciones regulares (declaraciones y expresiones) y flechas con parámetros
+  identificadores simples. La especulación de flechas conserva el cursor.
+- Rangos UTF-16 y coordenadas originales para cada nodo; los paréntesis
+  permanecen como nodos explícitos. Bigint mantiene la cadena decimal
+  exacta y regexp conserva patrón/flags en el valor del literal.
+
+El parser elige el objetivo de regexp al comenzar una expresión y el de
+división para continuarla; consume las llaves de interpolación mediante
+`template-tail`. No adivina esos contextos a partir del token anterior.
+Emite `PARSER_ERROR` para fallos sintácticos de su subconjunto y conserva
+los diagnósticos `LEXER_ERROR` del scanner.
+
+**Límites:** todavía no se admiten declaraciones import, export default
+ni reexportaciones, for, try, switch, etiquetas, clases, new, métodos de
+objetos, async/generadores, desestructuración, parámetros por defecto/rest,
+sintaxis de tipos TypeScript o JSX. Los errores tempranos dependientes de
+bindings (p. ej. colisiones de declaraciones/exportaciones), la gramática
+interna de regexp y la comprobación de tipos se reservan. Por tanto no es
+un validador completo de programas ECMAScript. El compilador
+`createCompiler({ profile: 'compatible' })`, CLI, Vite y LSP mantienen el
+rechazo explícito del perfil compatible. El AST nativo y su checker siguen
+intactos.
+
+El ejemplo nativo analiza y muestra la forma del nuevo AST:
+
+```sh
+npm run build
+node build/cli.js run examples/parser-ecmascript/main.csc
 ```
 
 ## Configuración de proyectos y diagnósticos (I.1.B)

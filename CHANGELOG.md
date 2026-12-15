@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.2.C: primer parser ECMAScript de módulo estricto con AST sintáctico y API `parseEcmaSource`; declaraciones, control de flujo, precedencia, funciones simples/flechas, colecciones, llamadas, opcionales, regexp/plantillas y ASI del subconjunto. Rangos y diagnósticos, tests de AST y ejemplo CSC instalado; todavía sin compilación del perfil compatible.
+
 - I.2.B: scanner contextual incremental `createContextualScanner` para regexp/división, segmentos de plantilla, cierres genéricos, lookahead y restauración del cursor. Conserva los rangos y valores raw/cooked; no habilita todavía parser, ASI ni compilador compatible. Ejemplo CSC y verificación de la API instalada.
 
 - I.2.A: scanner ECMAScript experimental con reglas léxicas por perfil, operadores, números/bigint, identificadores Unicode, cadenas estrictas y rangos originales; API `scanSource`, ejemplo CSC y pruebas contra referencia JS. No habilita todavía la compilación compatible.

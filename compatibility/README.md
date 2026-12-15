@@ -166,7 +166,16 @@ se subdividen en entregas pequeñas y revisables.
   de salto entre tokens conservados; pruebas contra JavaScript de
   referencia y consumo del tarball instalado. No modifica `scanSource`
   no contextual ni habilita el compilador compatible.
-- **Siguientes entregas I.2:** parser ECMAScript y construcción de AST,
-  selección de objetivos léxicos e inserción de punto y coma, emisión
-  de ECMAScript, y diferencias semánticas por perfil. La prueba
-  léxica no implica soporte de programas TypeScript ni de React.
+- **I.2.C — Primer parser ECMAScript y AST compatible:** descenso
+  recursivo sobre el scanner contextual; declaraciones variables y
+  function/export directas, bloques, if/while/control de flujo, expresiones
+  con precedencia, funciones simples/flechas, arrays/objetos, llamadas,
+  miembros, opcionales, regexp y plantillas. API `parseEcmaSource`,
+  rangos UTF-16, ASI del subconjunto y diagnósticos localizados. Pruebas
+  contra JavaScript de referencia y formas AST sin ejecución; el AST
+  sintáctico se distingue del nativo para no imponer su semántica.
+  El compilador compatible aún se rechaza; el corpus I.0 no cambia.
+- **Siguientes entregas I.2:** ampliar las sentencias, funciones y
+  sintaxis de módulos ECMAScript, conectar la emisión y las diferencias
+  semánticas por perfil. El parser de I.2.C no implica soporte de
+  programas TypeScript, de JSX ni de React.

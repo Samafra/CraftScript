@@ -21,3 +21,5 @@ export type { Token, TemplateTokenPart } from './lexer/token.js';
 export { createContextualScanner } from './compiler/contextual-scanner.js';
 export type { ContextualScanner, ScannerCheckpoint, EcmaLexicalGoal } from './compiler/contextual-scanner.js';
 export type { RegExpLexeme, EcmaTemplateSegment } from './lexer/token.js';
+export { parseEcmaSource } from './parser/ecmascript-parser.js';
+export type * from './parser/ecmascript-ast.js';

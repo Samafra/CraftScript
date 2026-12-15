@@ -167,11 +167,57 @@ scanner no contextual de I.2.A.
   y reconocer la expresión alternativa.
 
 Los rangos y saltos de línea permanecen disponibles para inserción de
-punto y coma y errores de contexto posteriores. No se crea todavía un
-parser compatible, no se implementa JSX, no se altera el perfil nativo
-y no se llama a TypeScript como respaldo. Pruebas contra JavaScript de
+punto y coma y errores de contexto posteriores. I.2.B no crea el parser
+compatible (se inicia en I.2.C), no implementa JSX, no altera el perfil
+nativo y no llama a TypeScript como respaldo. Pruebas contra JavaScript de
 referencia, recorrido contextual explícito, errores, rollback de
 cursor y rangos, e instalación aislada del ejemplo CSC.
+
+---
+
+### 2.6 Primer parser ECMAScript y AST compatible (I.2.C)
+
+`parser/ecmascript-parser.ts` consume el scanner incremental de I.2.B y
+exporta `parseEcmaSource` como API de análisis sintáctico experimental.
+El descenso recursivo delimita sentencias, declaraciones, expresiones y
+llamadas; una tabla de precedencia con asociación derecha para potencia
+construye operadores binarios/lógicos. El objetivo regexp se selecciona
+al comenzar una expresión; normal para continuarla; y template-tail al
+cerrar una expresión interpolada. El lookahead por objetivo se invalida
+tras consumo o restauración. Se prueba la lista simple de parámetros
+de una flecha con una marca del scanner sin recorrer dos veces las
+expresiones completas.
+
+El contrato `parser/ecmascript-ast.ts` usa nodos discriminados por `kind`
+y rangos UTF-16 comunes a los diagnósticos. Conserva literales exactos,
+operadores ECMAScript, paréntesis, huecos de arrays, segmentos de plantilla
+y un límite explícito de cadena opcional. Se mantiene una representación
+sintáctica compatible diferenciada del AST histórico de CraftScript para
+no aplicar accidentalmente sus reglas semánticas (igualdad, ausencia,
+operadores lógicos). Se reutilizan las fases comunes y la futura
+normalización/IR podrá compartir estructuras semánticas donde sean
+equivalentes; no se duplica un compilador completo. El parser nativo,
+checker, emitter, CLI, Vite y LSP no se conectan todavía a este AST.
+
+El subconjunto cubre declaraciones simples let/const/var, function y
+exportaciones directas de esas declaraciones, bloques, if, while,
+return/throw/break/continue y expresiones/sentencia vacía, funciones
+simples y flechas, arrays/objetos, llamadas/accesos, opcionales,
+plantillas y operadores. ASI usa el salto del scanner al terminar una
+sentencia: no interrumpe una expresión que todavía puede continuar;
+respeta las restricciones de return/throw, postfix y flecha. Se
+comprueban objetivos de asignación, algunos errores estrictos
+(parámetros duplicados, eval/arguments, delete de identificador,
+reservadas escapadas) y mezclas incompatibles de operadores sin agrupar.
+
+No se admiten aún parámetros por defecto/rest, patrones de binding,
+for/try/switch, etiquetas, clases, new, import/export general,
+async/generadores ni tipos TS/JSX; no se validan aún colisiones de
+bindings/exportaciones ni gramática interna de regexp. Es un AST
+sintáctico parcial, no un chequeo de conformidad ni ejecución. El error
+de perfil no implementado sigue siendo necesario hasta conectar el
+pipeline compatible. Pruebas contra JavaScript estricto, formas del AST,
+rangos, errores, ausencia de ejecución y ejemplo CSC contra el tarball.
 
 ---
 
@@ -207,7 +253,9 @@ craftscript/
     │   └── ecmascript.ts  # Reglas léxicas ECMAScript
     ├── parser/
     │   ├── ast.ts         # Nodos del AST (Expressions, Statements)
-    │   └── parser.ts      # Generador del AST
+    │   ├── parser.ts      # Parser nativo histórico
+    │   ├── ecmascript-ast.ts # AST sintáctico compatible y rangos
+    │   └── ecmascript-parser.ts # Descenso recursivo compatible
     ├── checker/
     │   ├── types.ts       # Sistema de tipos internos
     │   └── checker.ts     # Validador semántico y de tipos

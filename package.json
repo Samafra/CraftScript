@@ -5,6 +5,13 @@
   "bin": {
     "craftc": "./build/cli.js"
   },
+  "types": "./build/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./build/index.d.ts",
+      "import": "./build/index.js"
+    }
+  },
   "scripts": {
     "dev": "tsx src/cli.ts",
     "typecheck": "tsc --noEmit && tsc -p tests/tsconfig.json --noEmit",
@@ -41,6 +48,7 @@
   },
   "files": [
     "build/**/*.js",
+    "build/**/*.d.ts",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",

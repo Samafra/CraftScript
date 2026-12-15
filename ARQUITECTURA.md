@@ -25,6 +25,30 @@ El flujo de transformación de código fuente `.csc` a `.js` sigue 4 fases bien 
 
 ---
 
+### 2.1 API y perfiles (I.1.A)
+
+`src/index.ts` es la superficie pública ESM. `createCompiler(options)` fija
+el perfil y el host de fuentes para una instancia. La opción `native` es
+el valor predeterminado; `compatible` está reservada y se rechaza con un
+código de configuración propio, sin delegar en TypeScript ni en el motor nativo.
+La CLI y el LSP siguen pasando por `compileProject`, que delega en la misma
+API nativa y conserva los errores y todas las opciones anteriores.
+
+`compiler/native.ts` recibe texto y un resolvedor de imports; no lee
+archivos ni conoce el grafo global. El orquestador mantiene la resolución
+relativa de .csc, la detección de ciclos y la caché por llamada. El host
+inyectable opera con rutas absolutas normalizadas; cada overlay tiene
+prioridad sobre él. Las declaraciones emitidas por tsc describen la API
+del compilador, no son declaraciones de los programas CraftScript
+compilados (esa capacidad corresponde a I.4).
+
+La separación permite probar el parser de forma independiente y compilar
+módulos a partir de texto sin emitir al disco. La fase no añade todavía
+un transformador de módulos independiente del checker, cambios en sintaxis,
+opciones de perfil del CLI/LSP ni integración Vite.
+
+---
+
 ## 3. Estructura del Repositorio
 
 ```text
@@ -39,7 +63,12 @@ craftscript/
 ├── build/                 # Compilador craftc compilado
 └── src/
     ├── cli.ts             # Punto de entrada CLI (craftc run archivo.csc)
-    ├── compiler.ts        # Orquestador multiarchivo (módulos, ciclos y caché)
+    ├── index.ts           # Punto de entrada público ESM y tipos
+    ├── compiler.ts        # API, selección de perfil y grafo por compilación
+    ├── compiler/
+    │   ├── host.ts        # Contrato de lectura de fuentes y host Node
+    │   ├── model.ts       # Resultados de parser, módulo y proyecto
+    │   └── native.ts      # Pipeline nativo sin acceso al sistema de archivos
     ├── lsp.ts             # Servidor de lenguaje LSP (diagnósticos en tiempo real)
     ├── lexer/
     │   ├── token.ts       # Definición de TokenType y Token

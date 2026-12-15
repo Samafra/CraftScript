@@ -18,6 +18,46 @@ viven en el directorio `compatibility/` del repositorio. La auditoría
 distingue aceptación, rechazo y diferencias de ejecución; no certifica
 compatibilidad total ni modifica la semántica actual.
 
+## API programática (I.1.A)
+
+Después de `npm run build` (o desde el paquete npm instalado localmente),
+la API pública ESM se importa por el nombre del paquete. Incluye sus
+declaraciones TypeScript y no requiere TypeScript para ejecutar el compilador:
+
+```js
+import { createCompiler } from 'craftscript';
+
+const compiler = createCompiler({ profile: 'native' });
+const mod = compiler.compileSource('export const result = 6 * 7;', 'virtual.csc');
+const result = await import('data:text/javascript,' + encodeURIComponent(mod.jsCode));
+console.log(result.result); // 42
+```
+
+- `createCompiler()` conserva el perfil nativo; solicitar `compatible`
+  lanza `CompilerProfileError` con código `PROFILE_NOT_IMPLEMENTED`. Los
+  valores desconocidos se rechazan con `INVALID_PROFILE`. El perfil se fija
+  al crear la instancia; no se selecciona por extensión de archivo.
+- `parseSource(source, filePath)` devuelve AST y posiciones de acceso sin
+  consultar el sistema de archivos ni comprobar tipos.
+- `compileSource(source, filePath)` compila en memoria, valida las dependencias
+  y devuelve el módulo de entrada con JavaScript, Source Map y datos semánticos.
+- `compileProject(entryFile, overrides?)` devuelve el grafo completo.
+  Las fuentes virtuales de `overrides` se identifican mediante rutas absolutas
+  normalizadas; prevalecen sobre el host, incluso si están vacías.
+- El host opcional `{ fileExists(path), readFile(path) }` es síncrono y
+  sustituye completamente el acceso a las fuentes del disco. Las rutas que
+  recibe son absolutas según el sistema operativo; las lecturas fallidas
+  deben lanzar un error.
+- Los errores de código conservan `CraftError`, fase, ruta, línea y columna;
+  los fallos de lectura se propagan. No se escriben archivos, no se ejecuta
+  el JS emitido y no se conserva caché entre compilaciones.
+
+También se exportan `compileProject` (firma anterior), `formatCraftScript`,
+los tipos del contrato y `CraftError`. Esta API es ESM para Node; no implementa
+todavía transformación aislada de módulos sin comprobación ni compatibilidad
+con React/Vite. El ejemplo usa un módulo sin imports; para varios módulos,
+el consumidor debe gestionar las rutas de salida y la resolución del JS.
+
 ## Requisitos
 
 - Node.js **22 o superior** y npm **10 o superior** para el CLI y el desarrollo.

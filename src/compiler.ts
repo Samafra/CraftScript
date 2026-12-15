@@ -1,33 +1,74 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { basename, dirname, resolve, sep } from 'node:path';
-import { CraftType, FunctionType } from './checker/types.js';
-import { AliasOccurrence, ExportedSymbol, TypeChecker } from './checker/checker.js';
-import { Emitter } from './codegen/emitter.js';
-import { RawSourceMap } from './codegen/sourcemap.js';
-import { Lexer } from './lexer/lexer.js';
-import { Expression, Program, VarDeclStmt, DestructureDeclStmt, ForInStmt, StructField, Param, ArrowParam, FnDeclStmt, DeclareFnStmt, Position } from './parser/ast.js';
-import { Parser } from './parser/parser.js';
+import { dirname, resolve, sep } from 'node:path';
 import { CraftError } from './utils/errors.js';
+import { nodeCompilerHost, type CompilerHost } from './compiler/host.js';
+import { compileNativeModule, parseNativeSource } from './compiler/native.js';
+import type { CompiledModule, CompiledProject, ParsedSource } from './compiler/model.js';
 
-export interface CompiledModule {
-  filePath: string;
-  ast: Program;
-  jsCode: string;
-  sourceMap: RawSourceMap;
-  exports: Map<string, ExportedSymbol>;
-  nodeTypes: Map<Expression, CraftType>;
-  postfixEnds: Map<Expression, Position>;
-  fieldTypes: Map<StructField, CraftType>;
-  parameterTypes: Map<Param | ArrowParam, CraftType>;
-  functionTypes: Map<FnDeclStmt | DeclareFnStmt, FunctionType>;
-  declarationTypes: Map<VarDeclStmt | DestructureDeclStmt | ForInStmt, CraftType>;
-  aliasOccurrences: AliasOccurrence[];
+// Conserva los imports existentes del CLI, LSP y pruebas.
+export type { CompiledModule, CompiledProject, ParsedSource } from './compiler/model.js';
+export type { CompilerHost } from './compiler/host.js';
+
+export type CompilerProfile = 'native' | 'compatible';
+
+export interface CompilerOptions {
+  /** El perfil compatible está reservado; todavía no está implementado. */
+  profile?: CompilerProfile;
+  host?: CompilerHost;
 }
 
-export interface CompiledProject {
-  entryPath: string;
-  commonRoot: string;
-  modules: Map<string, CompiledModule>;
+/** Fallos de configuración distintos de los errores del código fuente. */
+export class CompilerProfileError extends Error {
+  constructor(public readonly code: 'PROFILE_NOT_IMPLEMENTED' | 'INVALID_PROFILE', message: string) {
+    super(message);
+    this.name = 'CompilerProfileError';
+  }
+}
+
+export interface Compiler {
+  readonly profile: CompilerProfile;
+  /** Analiza solo la sintaxis de una fuente; no verifica los tipos. */
+  parseSource(source: string, filePath: string): ParsedSource;
+  /** Compila el grafo, priorizando las fuentes en memoria de rutas absolutas. */
+  compileProject(entryFile: string, fileOverrides?: ReadonlyMap<string, string>): CompiledProject;
+  /** Compila una fuente en memoria y comprueba sus dependencias mediante el host. */
+  compileSource(source: string, filePath: string): CompiledModule;
+}
+
+/**
+ * Punto de entrada común. No se aplica el motor nativo como sustituto
+ * silencioso de un perfil todavía inexistente.
+ */
+export function createCompiler(options: CompilerOptions = {}): Compiler {
+  const profile = options.profile === undefined ? 'native' : options.profile;
+  if (profile === 'compatible') {
+    throw new CompilerProfileError('PROFILE_NOT_IMPLEMENTED',
+      "El perfil 'compatible' todavía no está implementado");
+  }
+  if (profile !== 'native') {
+    throw new CompilerProfileError('INVALID_PROFILE',
+      `Perfil de compilador no válido: '${String(profile)}'`);
+  }
+
+  const host = options.host ?? nodeCompilerHost;
+  const compiler: Compiler = {
+    profile,
+    parseSource: (source, filePath) => parseNativeSource(source, resolve(filePath)),
+    compileProject: (entryFile, overrides) => compileNativeProject(entryFile, host, overrides),
+    compileSource(source, filePath) {
+      const entryPath = resolve(filePath);
+      const project = compileNativeProject(entryPath, host, new Map([[entryPath, source]]));
+      return project.modules.get(entryPath)!;
+    },
+  };
+  return Object.freeze(compiler);
+}
+
+/** API histórica: CLI y LSP mantienen el mismo perfil y contrato. */
+export function compileProject(
+  entryFile: string,
+  fileOverrides?: ReadonlyMap<string, string>
+): CompiledProject {
+  return createCompiler().compileProject(entryFile, fileOverrides);
 }
 
 function getCommonRoot(paths: string[]): string {
@@ -48,12 +89,14 @@ function getCommonRoot(paths: string[]): string {
   return commonParts.join(sep) || sep;
 }
 
-export function compileProject(
+// La caché y los ciclos pertenecen a una única compilación del grafo.
+function compileNativeProject(
   entryFile: string,
-  fileOverrides?: Map<string, string>
+  host: CompilerHost,
+  fileOverrides?: ReadonlyMap<string, string>
 ): CompiledProject {
   const entryPath = resolve(entryFile);
-  if (!existsSync(entryPath) && !fileOverrides?.has(entryPath)) {
+  if (!fileOverrides?.has(entryPath) && !host.fileExists(entryPath)) {
     throw new Error(`No se encontró el archivo: '${entryFile}'`);
   }
 
@@ -71,14 +114,8 @@ export function compileProject(
     visiting.add(absPath);
 
     try {
-      const source = fileOverrides?.get(absPath) ?? readFileSync(absPath, 'utf-8');
-      const lexer = new Lexer(source);
-      const tokens = lexer.tokenize();
-
-      const parser = new Parser(tokens);
-      const ast = parser.parse();
-
-      const checker = new TypeChecker((importSource, line, column) => {
+      const source = fileOverrides?.get(absPath) ?? host.readFile(absPath);
+      const compiled = compileNativeModule(source, absPath, (importSource, line, column) => {
         if (!importSource.startsWith('./') && !importSource.startsWith('../')) {
           throw new CraftError(
             'TypeChecker',
@@ -91,7 +128,7 @@ export function compileProject(
         const withExt = importSource.endsWith('.csc') ? importSource : `${importSource}.csc`;
         const depAbsPath = resolve(dirname(absPath), withExt);
 
-        if (!existsSync(depAbsPath) && !fileOverrides?.has(depAbsPath)) {
+        if (!fileOverrides?.has(depAbsPath) && !host.fileExists(depAbsPath)) {
           throw new CraftError(
             'TypeChecker',
             `No se encontró el módulo importado: '${importSource}'`,
@@ -111,30 +148,7 @@ export function compileProject(
 
         const depModule = compileFile(depAbsPath);
         return depModule.exports;
-      }, absPath);
-
-      const exports = checker.check(ast);
-      const emitter = new Emitter(checker.nodeTypes, checker.declarationTypes);
-      const { code: jsCode, map: sourceMap } = emitter.emitWithSourceMap(ast, {
-        file: basename(absPath, '.csc') + '.js',
-        sourceFile: absPath,
-        sourceContent: source,
       });
-
-      const compiled: CompiledModule = {
-        filePath: absPath,
-        ast,
-        jsCode,
-        sourceMap,
-        exports,
-        nodeTypes: checker.nodeTypes,
-        postfixEnds: parser.postfixEnds,
-        declarationTypes: checker.declarationTypes,
-        fieldTypes: checker.fieldTypes,
-        parameterTypes: checker.parameterTypes,
-        functionTypes: checker.functionTypes,
-        aliasOccurrences: checker.aliasOccurrences,
-      };
       modules.set(absPath, compiled);
       return compiled;
     } catch (error) {

@@ -160,6 +160,45 @@ function decodeFrames(output) {
   return responses;
 }
 
+// Consumir el paquete por su nombre desde fuera del repositorio. La API
+// no puede iniciar el CLI, depender de tsx ni delegar en TypeScript.
+function smokeApi(install) {
+  const script = join(install, 'api-check.mjs');
+  writeFileSync(script, `
+import assert from 'node:assert/strict';
+import { createCompiler, CompilerProfileError, CraftError, formatCraftScript } from 'craftscript';
+const compiler = createCompiler({ profile: 'native' });
+const source = 'export const result: number = 6 * 7;';
+const mod = compiler.compileSource(source, 'virtual.csc');
+assert.equal(mod.sourceMap.sourcesContent[0], source);
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(mod.jsCode))).result, 42);
+assert.equal(compiler.parseSource(source, 'virtual.csc').ast.kind, 'Program');
+assert.throws(() => compiler.compileSource('const x:number="x";', 'virtual.csc'), CraftError);
+assert.throws(() => createCompiler({ profile: 'compatible' }), CompilerProfileError);
+assert.equal(formatCraftScript('let x=1;'), 'let x = 1;\\n');
+process.stdout.write('API OK');
+`);
+  assert.equal(successful(node([script], install), 'API instalada'), 'API OK');
+
+  // tsc solo verifica las definiciones públicas durante la preparación
+  // y verificación del paquete; no está instalado en el prefijo aislado.
+  const typed = join(install, 'api-check.mts');
+  writeFileSync(typed, `
+import { createCompiler, type CompilerHost, type CompilerOptions, type CompiledModule } from 'craftscript';
+const host: CompilerHost = { fileExists: () => false, readFile: () => { throw Error('missing'); } };
+const options: CompilerOptions = { profile: 'native', host };
+const mod: CompiledModule = createCompiler(options).compileSource('export const result=42;', 'virtual.csc');
+const js: string = mod.jsCode;
+const version: 3 = mod.sourceMap.version;
+// @ts-expect-error: perfiles desconocidos no forman parte del contrato.
+createCompiler({ profile: 'otro' });
+`);
+  const tsc = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
+  successful(node([tsc, '--noEmit', '--strict', '--module', 'NodeNext', '--target', 'ES2022',
+    '--pretty', 'false', typed], install), 'Tipos de API instalada');
+  console.log('API ESM y declaraciones TypeScript del paquete instalado correctas.');
+}
+
 function smokeCli(install, workspace, installedManifest) {
   const cli = join(install, 'node_modules', manifest.name, installedManifest.bin.craftc);
   // Verificar el launcher npm real además de la ejecución JS absoluta desde
@@ -386,8 +425,13 @@ export async function verifyArtifactPair(paths, { compareBuild = false } = {}) {
     assert.equal(Object.keys(installedManifest.dependencies ?? {}).length, 0);
     assert.equal(Object.keys(installedManifest.optionalDependencies ?? {}).length, 0);
     assert.equal(Object.keys(installedManifest.peerDependencies ?? {}).length, 0);
-    const compiled = [...cliFiles.keys()].filter(name => /^build\/.+\.js$/.test(name));
-    for (const name of ['build/cli.js', 'build/lsp.js', 'build/compiler.js', 'build/checker/checker.js', 'build/formatter/formatter.js']) {
+    assert.deepEqual(installedManifest.exports, manifest.exports);
+    assert.equal(installedManifest.types, './build/index.d.ts');
+    const compiled = [...cliFiles.keys()].filter(name => /^build\/.+\.(?:js|d\.ts)$/.test(name));
+    for (const name of compiled.filter(name => name.endsWith('.js'))) {
+      assert.ok(compiled.includes(name.replace(/\.js$/, '.d.ts')), `Faltan declaraciones de ${name}`);
+    }
+    for (const name of ['build/index.js', 'build/index.d.ts', 'build/cli.js', 'build/lsp.js', 'build/compiler.js', 'build/checker/checker.js', 'build/formatter/formatter.js']) {
       assert.ok(compiled.includes(name), `Falta ${name} en CLI`);
     }
     exactNames(cliFiles.keys(), ['package.json', 'README.md', 'LICENSE', 'CHANGELOG.md', 'ARQUITECTURA.md', ...compiled], 'Contenido inesperado del tarball');
@@ -440,6 +484,7 @@ export async function verifyArtifactPair(paths, { compareBuild = false } = {}) {
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, bytes);
     }
+    smokeApi(install);
     const fixture = smokeCli(install, workspace, installedManifest);
     smokeVsix(extRoot, workspace, fixture);
     console.log(`Paquetes ${manifest.version}: instalación aislada, CLI, ESM, LSP y formateador correctos.`);

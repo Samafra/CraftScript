@@ -117,4 +117,21 @@ La estrategia propia se mantiene mientras los hitos de conformidad y rendimiento
 | I.8 | Compatibilidad y herramientas avanzadas, rendimiento incremental, biblioteca estándar, métodos de extensión y capacidades originales. |
 | I.9 | Conformidad amplia con corpus de referencia y proyectos representativos, regresión nativa, rendimiento y auditoría del alcance explícito. |
 
-I.1 empezará sin cambiar los resultados actuales de compilación; se realizará una prueba vertical de integración pronto, sin esperar a completar todo el sistema de tipos. La prueba React tipada dependerá de I.4 e I.5. Las modificaciones grandes se subdividirán en entregas pequeñas y revisables.
+### Entregas de I.1
+
+- **I.1.A — API y aislamiento del acceso a fuentes:** API ESM tipada,
+  host inyectable, parser de texto, compilación de fuente en memoria,
+  selección explícita de perfil y conservación de `compileProject`.
+  El perfil compatible está reservado y se rechaza explícitamente.
+  No cambia la semántica nativa, los mapas ni las sondas I.0.
+  El tarball verifica la API consumida desde un prefijo aislado y sus
+  definiciones públicas; el VSIX conserva el mismo motor compilado.
+- **I.1.B — Configuración y diagnósticos compartidos:** contrato de
+  configuración y diagnósticos estable para CLI, LSP y consumidores;
+  seguir rechazando los perfiles no implementados.
+- **I.1.C — Primera integración Vite experimental:** separar los
+  contratos de transformación y comprobación, y prueba vertical con
+  el subconjunto nativo soportado. No certifica TypeScript ni React.
+
+La prueba React tipada dependerá de I.4 e I.5. Las modificaciones grandes
+se subdividen en entregas pequeñas y revisables.

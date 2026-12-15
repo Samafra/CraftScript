@@ -7,6 +7,9 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.1.A: API ESM pública tipada, host de fuentes inyectable, parser de texto y compilación en memoria; selección de perfil explícita (compatible reservado y rechazado). CLI y LSP mantienen el motor nativo y la resolución anterior.
+- Verificación de la API y de sus declaraciones desde el tarball instalado sin dependencias de ejecución.
+
 - Auditoría I.0: referencia TypeScript 7.0.2, sondas diferenciales reproducibles y hoja de ruta hacia perfiles nativo/compatible, JSX, React y Vite; no cambia el compilador actual.
 
 - Alias de tipos genéricos, exportables e importables.

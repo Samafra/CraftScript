@@ -9,6 +9,9 @@ import type {
   EcmaFunctionDeclaration, EcmaFunctionExpression, EcmaArrow, EcmaArray, EcmaObject,
   EcmaProperty, EcmaSpread, EcmaTemplate, EcmaTemplateElement, EcmaMember, EcmaCall,
   EcmaBinaryOperator, EcmaLogicalOperator, EcmaAssignmentOperator, EcmaUnaryOperator,
+  EcmaParameter, EcmaDefaultFunctionDeclaration, EcmaImportDeclaration, EcmaImportBinding,
+  EcmaImportAttribute, EcmaModuleName, EcmaStringLiteral, EcmaExportSpecifier,
+  EcmaImportExpression, EcmaImportMeta, EcmaYield,
 } from './ecmascript-ast.js';
 
 type Operator = EcmaBinaryOperator | EcmaLogicalOperator;
@@ -56,7 +59,7 @@ function unparenthesize(expression: EcmaExpression): EcmaExpression {
 }
 
 /**
- * Parser descendente del subconjunto ECMAScript de I.2.C. El objetivo
+ * Parser descendente del subconjunto ECMAScript de I.2.D. El objetivo
  * regexp se elige al iniciar una expresión, normal al continuarla;
  * template-tail solo al cerrar la expresión interpolada. No utiliza
  * TypeScript/V8 como parser ni traduce los nodos al AST nativo.
@@ -68,6 +71,10 @@ export class EcmaParser {
   private lookahead = new Map<EcmaLexicalGoal, ScannedToken>();
   private functionDepth = 0;
   private loopDepth = 0;
+  // El módulo admite await de nivel superior; una función regular lo deshabilita.
+  private allowAwait = true;
+  private allowYield = false;
+  private inParameters = false;
 
   constructor(source: string, filePath: string) {
     this.path = resolve(filePath);
@@ -106,6 +113,20 @@ export class EcmaParser {
     this.lookahead.clear();
     this.last = token;
     return token;
+  }
+
+  /** Lookahead de dos tokens sin consumir ni contaminar el objetivo léxico. */
+  private following(): ScannedToken {
+    const saved = this.scanner.checkpoint();
+    try { this.scanner.next(); return this.scanner.peek(); }
+    finally { this.scanner.restore(saved); }
+  }
+
+  private isAsyncFunction(): boolean {
+    const first = this.peek();
+    if (first.raw !== 'async') return false;
+    const next = this.following();
+    return next.raw === 'function' && !next.lineBreakBefore;
   }
 
   private at(type: T): boolean { return this.peek().type === type; }
@@ -159,18 +180,20 @@ export class EcmaParser {
       }
       return this.variableDeclaration();
     }
-    if (this.isWord('function')) {
+    if (this.isWord('function') || this.isAsyncFunction()) {
       if (!declarationsAllowed) this.error(first, 'La declaración function necesita un bloque en un módulo');
       return this.functionDeclaration();
     }
+    if (this.isWord('import')) {
+      const next = this.following();
+      if (next.type !== T.LPAREN && next.type !== T.DOT) {
+        if (!topLevel) this.error(first, 'import estático solo se admite en el nivel superior del módulo');
+        return this.importDeclaration();
+      }
+    }
     if (this.isWord('export')) {
       if (!topLevel) this.error(first, 'export solo se admite en el nivel superior del módulo');
-      this.word('export');
-      let declaration: EcmaVariableDeclaration | EcmaFunctionDeclaration;
-      if (this.isWord('let') || this.isWord('const') || this.isWord('var')) declaration = this.variableDeclaration();
-      else if (this.isWord('function')) declaration = this.functionDeclaration();
-      else this.error(this.peek(), 'En I.2.C export requiere una declaración variable o function');
-      return this.node('ExportNamedDeclaration', first, { declaration });
+      return this.exportDeclaration();
     }
     if (this.optionalWord('if')) {
       this.expect(T.LPAREN, "Se esperaba '(' después de if");
@@ -215,6 +238,135 @@ export class EcmaParser {
     return this.node('ExpressionStatement', first, { expression });
   }
 
+  private stringLiteral(): EcmaStringLiteral {
+    return this.literal(this.expect(T.STRING, 'Se esperaba un literal de cadena')) as EcmaStringLiteral;
+  }
+
+  private moduleName(): EcmaModuleName {
+    if (!this.at(T.STRING)) return this.identifierName();
+    const name = this.stringLiteral();
+    // Con /u una pareja surrogate válida se interpreta como un único
+    // carácter suplementario; solo coinciden los surrogates aislados.
+    if (/[\uD800-\uDFFF]/u.test(name.value)) {
+      this.error(name, 'Nombre de exportación/importación con surrogate Unicode aislado');
+    }
+    return name;
+  }
+
+  /** Un nombre importado sin alias debe ser además un binding local válido. */
+  private importLocal(token: ScannedToken): EcmaIdentifier {
+    if (token.type !== T.IDENTIFIER) this.error(token, 'Este nombre importado requiere un alias de binding');
+    return this.validateBinding(token);
+  }
+
+  private importAttributes(): EcmaImportAttribute[] {
+    const attributes: EcmaImportAttribute[] = [];
+    if (!this.optionalWord('with')) return attributes;
+    this.expect(T.LBRACE, "Se esperaba '{' después de with");
+    const keys = new Set<string>();
+    while (!this.at(T.RBRACE)) {
+      const key = this.at(T.STRING) ? this.stringLiteral() : this.identifierName();
+      const name = key.kind === 'Identifier' ? key.name : key.value;
+      if (keys.has(name)) this.error(key, 'Atributo de importación duplicado');
+      keys.add(name);
+      this.expect(T.COLON, "Se esperaba ':' después del atributo");
+      const value = this.stringLiteral();
+      attributes.push(this.node('ImportAttribute', key, { key, value }));
+      if (!this.match(T.COMMA)) break;
+    }
+    this.expect(T.RBRACE, "Se esperaba '}' después de los atributos");
+    return attributes;
+  }
+
+  private importDeclaration(): EcmaImportDeclaration {
+    const first = this.word('import');
+    const specifiers: EcmaImportBinding[] = [];
+    if (!this.at(T.STRING)) {
+      let named = true;
+      if (this.at(T.IDENTIFIER)) {
+        const local = this.bindingIdentifier();
+        specifiers.push(this.node('ImportDefaultSpecifier', local, { local }));
+        named = this.match(T.COMMA);
+      }
+      if (named) {
+        const start = this.peek();
+        if (this.match(T.STAR)) {
+          this.word('as');
+          const local = this.bindingIdentifier();
+          specifiers.push(this.node('ImportNamespaceSpecifier', start, { local }));
+        } else {
+          this.expect(T.LBRACE, "Se esperaba '{' o '*' en import");
+          while (!this.at(T.RBRACE)) {
+            const token = this.peek();
+            const imported = this.moduleName();
+            const local = this.optionalWord('as') ? this.bindingIdentifier() : this.importLocal(token);
+            specifiers.push(this.node('ImportSpecifier', imported, { imported, local }));
+            if (!this.match(T.COMMA)) break;
+          }
+          this.expect(T.RBRACE, "Se esperaba '}' en import");
+        }
+      }
+      this.word('from');
+    }
+    const source = this.stringLiteral();
+    const attributes = this.importAttributes();
+    this.semicolon();
+    // Colisiones entre declaraciones distintas se reservan al binder.
+    const names = new Set<string>();
+    for (const specifier of specifiers) {
+      if (names.has(specifier.local.name)) this.error(specifier.local, 'Binding importado duplicado');
+      names.add(specifier.local.name);
+    }
+    return this.node('ImportDeclaration', first, { specifiers, source, attributes });
+  }
+
+  private exportDeclaration(): EcmaStatement {
+    const first = this.word('export');
+    if (this.optionalWord('default')) {
+      if (this.isWord('function') || this.isAsyncFunction()) {
+        const declaration = this.functionDeclaration(true);
+        return this.node('ExportDefaultDeclaration', first, { declaration });
+      }
+      const declaration = this.assignment();
+      this.semicolon();
+      return this.node('ExportDefaultDeclaration', first, { declaration });
+    }
+    if (this.match(T.STAR)) {
+      const exported = this.optionalWord('as') ? this.moduleName() : null;
+      this.word('from');
+      const source = this.stringLiteral();
+      const attributes = this.importAttributes();
+      this.semicolon();
+      return this.node('ExportAllDeclaration', first, { exported, source, attributes });
+    }
+    if (this.match(T.LBRACE)) {
+      const specifiers: EcmaExportSpecifier[] = [];
+      const localTokens: ScannedToken[] = [];
+      while (!this.at(T.RBRACE)) {
+        localTokens.push(this.peek());
+        const local = this.moduleName();
+        const exported = this.optionalWord('as') ? this.moduleName() : local;
+        specifiers.push(this.node('ExportSpecifier', local, { local, exported }));
+        if (!this.match(T.COMMA)) break;
+      }
+      this.expect(T.RBRACE, "Se esperaba '}' en export");
+      const source = this.optionalWord('from') ? this.stringLiteral() : null;
+      const attributes = source ? this.importAttributes() : [];
+      if (!source) {
+        for (const token of localTokens) {
+          if (token.type !== T.IDENTIFIER) this.error(token, 'Una exportación local requiere un identificador');
+        }
+      }
+      this.semicolon();
+      return this.node('ExportNamedDeclaration', first, { declaration: null, specifiers, source, attributes });
+    }
+    let declaration: EcmaVariableDeclaration | EcmaFunctionDeclaration;
+    if (this.isWord('let') || this.isWord('const') || this.isWord('var')) declaration = this.variableDeclaration();
+    else if (this.isWord('function') || this.isAsyncFunction()) declaration = this.functionDeclaration();
+    else this.error(this.peek(), 'Se esperaba una declaración o cláusula de exportación');
+    return this.node('ExportNamedDeclaration', first, { declaration, specifiers: [], source: null, attributes: [] });
+  }
+
   private block(): EcmaBlock {
     const first = this.expect(T.LBRACE, "Se esperaba '{'");
     const body: EcmaStatement[] = [];
@@ -256,48 +408,93 @@ export class EcmaParser {
     return this.identifier(token);
   }
 
-  private validateParams(params: EcmaIdentifier[]): void {
+  private parameterName(param: EcmaParameter): EcmaIdentifier {
+    return param.kind === 'RestElement' ? param.argument : param.kind === 'AssignmentPattern' ? param.left : param;
+  }
+
+  private validateParams(params: EcmaParameter[]): void {
     const names = new Set<string>();
     for (const param of params) {
-      if (names.has(param.name)) this.error(param, 'Parámetro duplicado en un módulo estricto');
-      names.add(param.name);
+      const id = this.parameterName(param);
+      if (id.name === 'eval' || id.name === 'arguments') this.error(id, 'Binding no permitido en modo estricto');
+      if (names.has(id.name)) this.error(id, 'Parámetro duplicado en un módulo estricto');
+      names.add(id.name);
     }
   }
 
-  private parameters(): EcmaIdentifier[] {
+  private parameters(): EcmaParameter[] {
     this.expect(T.LPAREN, "Se esperaba '(' para la lista de parámetros");
-    const params: EcmaIdentifier[] = [];
+    const params: EcmaParameter[] = [];
     while (!this.at(T.RPAREN)) {
-      params.push(this.bindingIdentifier());
+      const first = this.peek();
+      if (this.match(T.SPREAD)) {
+        const argument = this.bindingIdentifier();
+        params.push(this.node('RestElement', first, { argument }));
+        if (!this.at(T.RPAREN)) this.error(this.peek(), 'El parámetro rest debe ser el último, sin coma ni inicializador');
+        break;
+      }
+      const left = this.bindingIdentifier();
+      params.push(this.match(T.ASSIGN)
+        ? this.node('AssignmentPattern', left, { left, right: this.assignment() }) : left);
       if (!this.match(T.COMMA)) break;
     }
-    this.expect(T.RPAREN, "Se esperaba ')' (I.2.C solo admite parámetros identificadores)");
+    this.expect(T.RPAREN, "Se esperaba ')' después de los parámetros");
     this.validateParams(params);
     return params;
   }
 
-  private functionBody<B>(parseBody: () => B): B {
-    const previousLoop = this.loopDepth;
+  private functionScope<B>(async: boolean, generator: boolean, parseBody: () => B): B {
+    const previous = [this.loopDepth, this.allowAwait, this.allowYield, this.inParameters] as const;
     this.loopDepth = 0;
+    this.allowAwait = async;
+    this.allowYield = generator;
+    this.inParameters = false;
     this.functionDepth++;
     try { return parseBody(); }
-    finally { this.functionDepth--; this.loopDepth = previousLoop; }
+    finally {
+      this.functionDepth--;
+      [this.loopDepth, this.allowAwait, this.allowYield, this.inParameters] = previous;
+    }
   }
 
-  private functionDeclaration(): EcmaFunctionDeclaration {
-    const first = this.word('function');
-    const id = this.bindingIdentifier();
-    const params = this.parameters();
-    const body = this.functionBody(() => this.block());
-    return this.node('FunctionDeclaration', first, { id, params, body });
+  private checkDirective(params: EcmaParameter[], body: EcmaBlock): void {
+    if (params.every(p => p.kind === 'Identifier')) return;
+    for (const stmt of body.body) {
+      if (stmt.kind !== 'ExpressionStatement' || stmt.expression.kind !== 'Literal' ||
+          stmt.expression.literalKind !== 'string') break;
+      if (stmt.expression.raw === '"use strict"' || stmt.expression.raw === "'use strict'") {
+        this.error(stmt, 'Directiva use strict no permitida con parámetros no simples');
+      }
+    }
+  }
+
+  private functionParts(allowAnonymous: boolean) {
+    const first = this.peek();
+    const async = this.optionalWord('async');
+    this.word('function');
+    const generator = this.match(T.STAR);
+    const id = allowAnonymous && !this.at(T.IDENTIFIER) ? null : this.bindingIdentifier();
+    const { params, body } = this.functionScope(async, generator, () => {
+      this.inParameters = true;
+      const params = this.parameters();
+      this.inParameters = false;
+      const body = this.block();
+      this.checkDirective(params, body);
+      return { params, body };
+    });
+    return { first, fields: { id, async, generator, params, body } };
+  }
+
+  private functionDeclaration(): EcmaFunctionDeclaration;
+  private functionDeclaration(allowAnonymous: true): EcmaDefaultFunctionDeclaration;
+  private functionDeclaration(allowAnonymous = false): EcmaDefaultFunctionDeclaration {
+    const { first, fields } = this.functionParts(allowAnonymous);
+    return this.node('FunctionDeclaration', first, fields);
   }
 
   private functionExpression(): EcmaFunctionExpression {
-    const first = this.word('function');
-    const id = this.at(T.IDENTIFIER) ? this.bindingIdentifier() : null;
-    const params = this.parameters();
-    const body = this.functionBody(() => this.block());
-    return this.node('FunctionExpression', first, { id, params, body });
+    const { first, fields } = this.functionParts(true);
+    return this.node('FunctionExpression', first, fields);
   }
 
   private expression(): EcmaExpression {
@@ -308,44 +505,82 @@ export class EcmaParser {
     return this.node('SequenceExpression', first, { expressions });
   }
 
-  /**
-   * La lista de parámetros simple de flecha compite con una expresión
-   * agrupada. Solo se especula con identificadores y separadores; no se
-   * duplican recursivamente expresiones completas. Si no hay => se restaura.
-   */
+  /** Detectar flechas sin paréntesis. Las listas con paréntesis se leen una sola vez. */
   private tryArrow(): EcmaArrow | null {
     const first = this.peek();
-    if (first.type !== T.IDENTIFIER && first.type !== T.LPAREN) return null;
-    const saved = this.scanner.checkpoint();
+    if (first.type !== T.IDENTIFIER) return null;
+    const mark = this.scanner.checkpoint();
     const last = this.last;
-    const tokens: ScannedToken[] = [];
-    const restore = () => {
-      this.scanner.restore(saved);
+    let token = this.take();
+    let async = false;
+    if (token.raw === 'async' && this.at(T.IDENTIFIER) && !this.peek().lineBreakBefore) {
+      async = true;
+      token = this.take();
+    }
+    if (!this.at(T.ARROW) || this.peek().lineBreakBefore) {
+      this.scanner.restore(mark);
       this.last = last;
       this.lookahead.clear();
-    };
-    if (first.type === T.LPAREN) {
-      this.take();
-      while (!this.at(T.RPAREN)) {
-        if (!this.at(T.IDENTIFIER)) { restore(); return null; }
-        tokens.push(this.take());
-        if (!this.match(T.COMMA)) break;
+      return null;
+    }
+    return this.arrow(first, [this.validateBinding(token)], async);
+  }
+
+  /** La gramática de cobertura permite leer expresiones/argumentos y convertir
+   * la lista a parámetros únicamente si aparece =>, sin reanalizar subárboles. */
+  private coverParams(items: (EcmaExpression | EcmaSpread)[], trailing: boolean): EcmaParameter[] {
+    const params: EcmaParameter[] = items.map((item, index) => {
+      if (item.kind === 'Identifier') return item;
+      if (item.kind === 'AssignmentExpression' && item.operator === '=' && item.left.kind === 'Identifier') {
+        // Await/yield del contexto exterior no pueden pertenecer a los parámetros
+        // de una flecha. Las funciones anidadas establecen su propio contexto.
+        const containsSuspension = (value: unknown): boolean => {
+          if (!value || typeof value !== 'object') return false;
+          if (Array.isArray(value)) return value.some(containsSuspension);
+          if ('kind' in value) {
+            if (value.kind === 'AwaitExpression' || value.kind === 'YieldExpression') return true;
+            if (value.kind === 'FunctionExpression' || value.kind === 'ArrowFunctionExpression') return false;
+          }
+          return Object.values(value).some(containsSuspension);
+        };
+        if (containsSuspension(item.right)) this.error(item.right, 'await/yield no permitido en parámetros de flecha');
+        return this.node('AssignmentPattern', item, { left: item.left, right: item.right }, item);
       }
-      if (!this.match(T.RPAREN)) { restore(); return null; }
-    } else tokens.push(this.take());
-    if (!this.at(T.ARROW) || this.peek().lineBreakBefore) { restore(); return null; }
-    this.take();
-    const params = tokens.map(token => this.validateBinding(token));
+      if (item.kind === 'SpreadElement' && item.argument.kind === 'Identifier') {
+        if (index !== items.length - 1 || trailing) this.error(item, 'Rest debe ser el último parámetro, sin coma final');
+        return this.node('RestElement', item, { argument: item.argument }, item);
+      }
+      return this.error(item, 'Parámetro de flecha no válido en este subconjunto');
+    });
+    this.validateParams(params);
+    return params;
+  }
+
+  private arrow(first: EcmaRange, params: EcmaParameter[], async: boolean): EcmaArrow {
+    this.expect(T.ARROW, "Se esperaba '=>'");
     this.validateParams(params);
     const expression = !this.at(T.LBRACE);
-    const body = this.functionBody(() => expression ? this.assignment() : this.block());
-    return this.node('ArrowFunctionExpression', first, { params, body, expression });
+    const body = this.functionScope(async, false, () => expression ? this.assignment() : this.block());
+    if (body.kind === 'BlockStatement') this.checkDirective(params, body);
+    return this.node('ArrowFunctionExpression', first, { params, async, body, expression });
+  }
+
+  private yieldExpression(): EcmaYield {
+    const first = this.word('yield');
+    if (!this.allowYield || this.inParameters) this.error(first, 'yield solo se admite en el cuerpo de una función generadora');
+    const next = this.peek();
+    const delegate = !next.lineBreakBefore && this.match(T.STAR);
+    const absent = next.lineBreakBefore || [T.EOF, T.SEMICOLON, T.RBRACE, T.RBRACKET, T.RPAREN, T.COMMA, T.COLON].includes(next.type);
+    const argument = delegate || !absent ? this.assignment() : null;
+    return this.node('YieldExpression', first, { delegate, argument });
   }
 
   private assignment(): EcmaExpression {
+    if (this.isWord('yield')) return this.yieldExpression();
     const arrow = this.tryArrow();
     if (arrow) return arrow;
     const left = this.conditional();
+    if (left.kind === 'ArrowFunctionExpression') return left;
     const next = this.peek();
     if (!assignmentTokens.has(next.type) || !assignmentOperators.has(next.raw as EcmaAssignmentOperator)) return left;
     const operator = this.take().raw as EcmaAssignmentOperator;
@@ -354,7 +589,8 @@ export class EcmaParser {
   }
 
   private conditional(): EcmaExpression {
-    const test = this.binary(1);
+    const test = this.binary(1, true);
+    if (test.kind === 'ArrowFunctionExpression') return test;
     if (!this.match(T.QUESTION)) return test;
     const consequent = this.assignment();
     this.expect(T.COLON, "Se esperaba ':' en la expresión condicional");
@@ -362,8 +598,9 @@ export class EcmaParser {
     return this.node('ConditionalExpression', test, { test, consequent, alternate });
   }
 
-  private binary(minimum: number): EcmaExpression {
-    let left = this.unary();
+  private binary(minimum: number, allowArrow = false): EcmaExpression {
+    let left = this.unary(allowArrow);
+    if (left.kind === 'ArrowFunctionExpression') return left;
     while (true) {
       const token = this.peek();
       if (!binaryTokens.has(token.type)) break;
@@ -373,7 +610,7 @@ export class EcmaParser {
       const precedence = binaryPrecedence[operator]!;
       if (precedence < minimum) break;
       this.assertWord(this.take());
-      if (operator === '**' && left.kind === 'UnaryExpression') {
+      if (operator === '**' && (left.kind === 'UnaryExpression' || left.kind === 'AwaitExpression')) {
         this.error(left, 'La base unaria de una potencia requiere paréntesis');
       }
       const right = this.binary(operator === '**' ? precedence : precedence + 1);
@@ -401,8 +638,13 @@ export class EcmaParser {
     }
   }
 
-  private unary(): EcmaExpression {
+  private unary(allowArrow = false): EcmaExpression {
     const first = this.peek();
+    if (this.isWord('await')) {
+      this.word('await');
+      if (!this.allowAwait || this.inParameters) this.error(first, 'await no permitido en este contexto');
+      return this.node('AwaitExpression', first, { argument: this.unary() });
+    }
     if (unaryTokens.has(first.type) && unaryOperators.has(first.lexeme as EcmaUnaryOperator)) {
       this.assertWord(this.take());
       const operator = first.lexeme as EcmaUnaryOperator;
@@ -418,7 +660,8 @@ export class EcmaParser {
       this.assertAssignmentTarget(argument);
       return this.node('UpdateExpression', first, { operator, argument, prefix: true });
     }
-    const argument = this.chain();
+    const argument = this.chain(allowArrow);
+    if (argument.kind === 'ArrowFunctionExpression') return argument;
     const next = this.peek();
     if (!next.lineBreakBefore && (next.type === T.PLUS_PLUS || next.type === T.MINUS_MINUS)) {
       const operator = this.take().raw as '++' | '--';
@@ -428,8 +671,9 @@ export class EcmaParser {
     return argument;
   }
 
-  private chain(): EcmaExpression {
-    let expression = this.primary();
+  private chain(allowArrow: boolean): EcmaExpression {
+    let expression = this.primary(allowArrow);
+    if (expression.kind === 'ArrowFunctionExpression') return expression;
     let optional = false;
     while (true) {
       if (this.match(T.OPTIONAL_DOT)) {
@@ -438,7 +682,13 @@ export class EcmaParser {
         else if (this.at(T.LBRACKET)) expression = this.member(expression, true, true);
         else expression = this.member(expression, false, true);
       } else if (this.at(T.LPAREN)) {
-        expression = this.call(expression, false);
+        if (allowArrow && expression.kind === 'Identifier' && expression.raw === 'async' && !this.peek().lineBreakBefore) {
+          const { items, trailing } = this.argumentList();
+          if (this.at(T.ARROW) && !this.peek().lineBreakBefore) {
+            return this.arrow(expression, this.coverParams(items, trailing), true);
+          }
+          expression = this.node('CallExpression', expression, { callee: expression, arguments: items, optional: false });
+        } else expression = this.call(expression, false);
       } else if (this.match(T.DOT)) {
         expression = this.member(expression, false, false);
       } else if (this.at(T.LBRACKET)) {
@@ -464,15 +714,38 @@ export class EcmaParser {
     return this.node('MemberExpression', object, { object, property, computed, optional });
   }
 
-  private call(callee: EcmaExpression, optional: boolean): EcmaCall {
+  private argumentList(): { items: (EcmaExpression | EcmaSpread)[]; trailing: boolean } {
     this.expect(T.LPAREN, "Se esperaba '('");
-    const args: (EcmaExpression | EcmaSpread)[] = [];
+    const items: (EcmaExpression | EcmaSpread)[] = [];
+    let trailing = false;
     while (!this.at(T.RPAREN)) {
-      args.push(this.at(T.SPREAD) ? this.spread() : this.assignment());
+      items.push(this.at(T.SPREAD) ? this.spread() : this.assignment());
       if (!this.match(T.COMMA)) break;
+      trailing = this.at(T.RPAREN);
     }
-    this.expect(T.RPAREN, "Se esperaba ')' después de los argumentos");
-    return this.node('CallExpression', callee, { callee, arguments: args, optional });
+    this.expect(T.RPAREN, "Se esperaba ')' después de la lista");
+    return { items, trailing };
+  }
+
+  private call(callee: EcmaExpression, optional: boolean): EcmaCall {
+    const { items } = this.argumentList();
+    return this.node('CallExpression', callee, { callee, arguments: items, optional });
+  }
+
+  private grouping(allowArrow: boolean): EcmaExpression {
+    const first = this.peek();
+    const { items, trailing } = this.argumentList();
+    const close = this.last!;
+    if (allowArrow && this.at(T.ARROW) && !this.peek().lineBreakBefore) {
+      return this.arrow(first, this.coverParams(items, trailing), false);
+    }
+    if (!items.length || trailing || items.some(item => item.kind === 'SpreadElement')) {
+      this.error(close, 'Agrupación inválida: esta lista requiere una flecha');
+    }
+    const expressions = items as EcmaExpression[];
+    const expression = expressions.length === 1 ? expressions[0] :
+      this.node('SequenceExpression', expressions[0], { expressions }, expressions[expressions.length - 1]);
+    return this.node('ParenthesizedExpression', first, { expression }, close);
   }
 
   private spread(): EcmaSpread {
@@ -588,8 +861,24 @@ export class EcmaParser {
     if (!this.at(T.RBRACE)) this.error(this.peek(), "Se esperaba '}' para cerrar la interpolación");
   }
 
-  private primary(): EcmaExpression {
+  private importExpression(): EcmaImportExpression | EcmaImportMeta {
+    const first = this.word('import');
+    if (this.match(T.DOT)) {
+      const token = this.word('meta');
+      return this.node('MetaProperty', first, { meta: this.identifier(first), property: this.identifier(token) });
+    }
+    const { items } = this.argumentList();
+    if (items.length < 1 || items.length > 2 || items.some(item => item.kind === 'SpreadElement')) {
+      this.error(first, 'import() requiere uno o dos argumentos, sin spread');
+    }
+    const expressions = items as EcmaExpression[];
+    return this.node('ImportExpression', first, { source: expressions[0], options: expressions[1] ?? null });
+  }
+
+  private primary(allowArrow: boolean): EcmaExpression {
     const token = this.peek('regexp');
+    if (this.isWord('import', token)) return this.importExpression();
+    if (this.isAsyncFunction()) return this.functionExpression();
     switch (token.type) {
       case T.IDENTIFIER: return this.identifier(this.take('regexp'));
       case T.NUMBER: case T.STRING: case T.BIGINT: case T.TRUE: case T.FALSE: case T.NULL: case T.REGEXP:
@@ -597,12 +886,7 @@ export class EcmaParser {
       case T.THIS:
         this.assertWord(this.take());
         return this.node('ThisExpression', token, {});
-      case T.LPAREN: {
-        this.take();
-        const expression = this.expression();
-        this.expect(T.RPAREN, "Se esperaba ')' después de la expresión");
-        return this.node('ParenthesizedExpression', token, { expression });
-      }
+      case T.LPAREN: return this.grouping(allowArrow);
       case T.LBRACKET: return this.array();
       case T.LBRACE: return this.object();
       case T.TEMPLATE_NO_SUBSTITUTION: case T.TEMPLATE_HEAD: return this.template(false);
@@ -610,7 +894,7 @@ export class EcmaParser {
         if (this.isWord('function', token)) return this.functionExpression();
         break;
     }
-    return this.error(token, `Expresión no admitida en I.2.C: '${token.raw || 'EOF'}'`);
+    return this.error(token, `Expresión no admitida en el subconjunto ECMAScript: '${token.raw || 'EOF'}'`);
   }
 }
 

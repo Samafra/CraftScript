@@ -179,7 +179,7 @@ const ast = parseEcmaSource('export const result = 2 ** 3 ** 2;', 'virtual.ts');
 console.log(ast.body[0].kind); // ExportNamedDeclaration
 const exported = ast.body[0];
 if (exported.kind === 'ExportNamedDeclaration' &&
-    exported.declaration.kind === 'VariableDeclaration') {
+    exported.declaration?.kind === 'VariableDeclaration') {
   const expr = exported.declaration.declarations[0].init;
   if (expr?.kind === 'BinaryExpression') {
     console.log(expr.operator);  // **
@@ -215,10 +215,9 @@ división para continuarla; consume las llaves de interpolación mediante
 Emite `PARSER_ERROR` para fallos sintácticos de su subconjunto y conserva
 los diagnósticos `LEXER_ERROR` del scanner.
 
-**Límites:** todavía no se admiten declaraciones import, export default
-ni reexportaciones, for, try, switch, etiquetas, clases, new, métodos de
-objetos, async/generadores, desestructuración, parámetros por defecto/rest,
-sintaxis de tipos TypeScript o JSX. Los errores tempranos dependientes de
+**Límites tras I.2.D:** todavía no se admiten for, try, switch, etiquetas,
+clases, new, métodos de objetos, desestructuración ni sintaxis de tipos
+TypeScript o JSX. Los errores tempranos dependientes de
 bindings (p. ej. colisiones de declaraciones/exportaciones), la gramática
 interna de regexp y la comprobación de tipos se reservan. Por tanto no es
 un validador completo de programas ECMAScript. El compilador
@@ -231,6 +230,57 @@ El ejemplo nativo analiza y muestra la forma del nuevo AST:
 ```sh
 npm run build
 node build/cli.js run examples/parser-ecmascript/main.csc
+```
+
+## Módulos ECMAScript y funciones avanzadas (I.2.D)
+
+La API experimental `parseEcmaSource` se amplía con:
+
+- Importaciones de efecto lateral, default, namespace y nombradas, con
+  alias y nombres de exportación en cadenas. Exportaciones locales,
+  directas, default (expresión o función, incluso anónima), reexportaciones
+  y `export * as nombre`. Atributos estáticos `with { type: "json" }`.
+- `import(source, options)` e `import.meta` como expresiones distintas:
+  no se resuelven ni cargan módulos.
+- Funciones regulares, async, generadoras y async-generadoras; flechas
+  regulares y async. Parámetros identificadores simples, con inicializador
+  (incluidos callbacks) y rest. Await en el módulo o cuerpo async,
+  yield/yield* en cuerpos generadores.
+- Gramática de cobertura para distinguir listas de parámetros y expresiones
+  agrupadas/argumentos de `async(...)`, sin reanalizar subexpresiones. Los
+  saltos de línea, los contextos de suspensión y los errores tempranos de
+  parámetros se comprueban; los nodos conservan rangos y grafías.
+
+```js
+import { parseEcmaSource } from 'craftscript';
+
+const ast = parseEcmaSource(
+  'import load from "pkg"; export default async (n=2, ...xs)=>await load(n);',
+  'virtual.mjs'
+);
+const exported = ast.body[1];
+if (exported.kind === 'ExportDefaultDeclaration' &&
+    exported.declaration.kind === 'ArrowFunctionExpression') {
+  console.log(exported.declaration.async); // true
+  console.log(exported.declaration.params.map(p => p.kind));
+  // ['AssignmentPattern', 'RestElement']
+}
+```
+
+**Evolución del contrato experimental:** `EcmaParameter` es ahora una
+unión discriminada de Identifier, AssignmentPattern y RestElement;
+`ExportNamedDeclaration.declaration` puede ser null para cláusulas de
+exportación. Las funciones incorporan `async` y `generator` (las flechas
+no son generadoras). No cambia el AST ni el compilador nativo.
+
+La resolución de módulos, la comprobación de exportaciones duplicadas o
+inexistentes y otras colisiones entre declaraciones quedan para el binder.
+Todavía no se admiten patrones de desestructuración, métodos, clases,
+el resto de sentencias, tipos TS ni JSX. El parser no ejecuta ni emite JS.
+
+```sh
+npm run build
+node build/cli.js run examples/parser-modulos-funciones/main.csc
 ```
 
 ## Configuración de proyectos y diagnósticos (I.1.B)

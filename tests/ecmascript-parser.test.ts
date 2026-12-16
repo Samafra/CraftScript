@@ -85,7 +85,7 @@ it('I.2.C: declaraciones variables múltiples, exportaciones y funciones conserv
   assert.deepEqual(program.body.map(n => n.kind),
     ['ExportNamedDeclaration', 'VariableDeclaration', 'VariableDeclaration', 'ExportNamedDeclaration']);
   const first = program.body[0];
-  assert.ok(first.kind === 'ExportNamedDeclaration' && first.declaration.kind === 'VariableDeclaration');
+  assert.ok(first.kind === 'ExportNamedDeclaration' && first.declaration?.kind === 'VariableDeclaration');
   assert.equal(first.declaration.declarationKind, 'const');
   assert.deepEqual(first.declaration.declarations.map(d => d.id.name), ['n', 'text']);
   assert.deepEqual(first.declaration.declarations.map(d => d.init && shape(d.init)), [2, 'a']);
@@ -94,7 +94,7 @@ it('I.2.C: declaraciones variables múltiples, exportaciones y funciones conserv
   assert.equal(second.declarationKind, 'let');
   assert.equal(second.declarations[0].init, null);
   const fourth = program.body[3];
-  assert.ok(fourth.kind === 'ExportNamedDeclaration' && fourth.declaration.kind === 'FunctionDeclaration');
+  assert.ok(fourth.kind === 'ExportNamedDeclaration' && fourth.declaration?.kind === 'FunctionDeclaration');
   assert.equal(fourth.declaration.id.name, 'doble');
   const ret = fourth.declaration.body.body[0];
   assert.ok(ret.kind === 'ReturnStatement' && ret.argument);
@@ -112,7 +112,7 @@ it('I.2.C: funciones simples, flechas y agrupaciones no se confunden durante la 
   }
   const arrow = initializer('(x,y)=>x+y');
   assert.ok(arrow.kind === 'ArrowFunctionExpression' && arrow.body.kind === 'BinaryExpression');
-  assert.deepEqual(arrow.params.map(p => p.name), ['x', 'y']);
+  assert.deepEqual(arrow.params.map(p => p.kind === 'Identifier' ? p.name : p.kind), ['x', 'y']);
   assert.deepEqual(shape(arrow.body), ['+', 'x', 'y']);
   assert.deepEqual(shape(expr('(a,b)+c')), ['+', ['()', [',', 'a', 'b']], 'c']);
   assert.deepEqual(shape(expr('(a=2)')), ['()', ['=', 'a', 2]]);
@@ -271,8 +271,7 @@ it('I.2.C: rechaza errores de sintaxis del subconjunto con diagnóstico localiza
 it('I.2.C: delimitación explícita de capacidades pendientes y no ejecución del texto fuente', () => {
   for (const source of [
     'class Box {}', 'for(let i=0;i<3;i++){}', 'const x = new Date();',
-    'const f=async x=>x;', 'function f(a=2){}', 'const f=(...args)=>args;',
-    'let {x}=obj;', 'import x from "x";', 'let x: number=1;',
+    'let {x}=obj;', 'let x: number=1;',
   ]) {
     if (!source.startsWith('import') && !source.includes(': number')) strictSyntax(source);
     assert.throws(() => parse(source), error => toCompilerDiagnostic(error).code === 'PARSER_ERROR', source);

@@ -142,14 +142,49 @@ export interface EcmaSequence extends EcmaNode<'SequenceExpression'> {
   expressions: EcmaExpression[];
 }
 
+/** Parámetros simples o con inicializador/rest; los patrones se añadirán después. */
+export interface EcmaAssignmentPattern extends EcmaNode<'AssignmentPattern'> {
+  left: EcmaIdentifier;
+  right: EcmaExpression;
+}
+
+export interface EcmaRestElement extends EcmaNode<'RestElement'> {
+  argument: EcmaIdentifier;
+}
+
+export type EcmaParameter = EcmaIdentifier | EcmaAssignmentPattern | EcmaRestElement;
+
+export interface EcmaAwait extends EcmaNode<'AwaitExpression'> {
+  argument: EcmaExpression;
+}
+export interface EcmaYield extends EcmaNode<'YieldExpression'> {
+  argument: EcmaExpression | null;
+  delegate: boolean;
+}
+
+export type EcmaStringLiteral = EcmaLiteral & { literalKind: 'string'; value: string };
+export type EcmaModuleName = EcmaIdentifier | EcmaStringLiteral;
+
+export interface EcmaImportExpression extends EcmaNode<'ImportExpression'> {
+  source: EcmaExpression;
+  options: EcmaExpression | null;
+}
+export interface EcmaImportMeta extends EcmaNode<'MetaProperty'> {
+  meta: EcmaIdentifier;
+  property: EcmaIdentifier;
+}
+
 export interface EcmaFunctionExpression extends EcmaNode<'FunctionExpression'> {
   id: EcmaIdentifier | null;
-  params: EcmaIdentifier[];
+  async: boolean;
+  generator: boolean;
+  params: EcmaParameter[];
   body: EcmaBlock;
 }
 
 export interface EcmaArrow extends EcmaNode<'ArrowFunctionExpression'> {
-  params: EcmaIdentifier[];
+  async: boolean;
+  params: EcmaParameter[];
   body: EcmaBlock | EcmaExpression;
   expression: boolean;
 }
@@ -158,7 +193,8 @@ export type EcmaExpression =
   | EcmaIdentifier | EcmaLiteral | EcmaThis | EcmaParenthesized | EcmaArray | EcmaObject
   | EcmaTemplate | EcmaTaggedTemplate | EcmaMember | EcmaCall | EcmaChain
   | EcmaUnary | EcmaUpdate | EcmaBinary | EcmaLogical | EcmaConditional | EcmaAssignment
-  | EcmaSequence | EcmaFunctionExpression | EcmaArrow;
+  | EcmaSequence | EcmaFunctionExpression | EcmaArrow | EcmaAwait | EcmaYield
+  | EcmaImportExpression | EcmaImportMeta;
 
 export interface EcmaVariableDeclarator extends EcmaNode<'VariableDeclarator'> {
   id: EcmaIdentifier;
@@ -170,14 +206,59 @@ export interface EcmaVariableDeclaration extends EcmaNode<'VariableDeclaration'>
   declarations: EcmaVariableDeclarator[];
 }
 
-export interface EcmaFunctionDeclaration extends EcmaNode<'FunctionDeclaration'> {
-  id: EcmaIdentifier;
-  params: EcmaIdentifier[];
+export interface EcmaDefaultFunctionDeclaration extends EcmaNode<'FunctionDeclaration'> {
+  id: EcmaIdentifier | null;
+  async: boolean;
+  generator: boolean;
+  params: EcmaParameter[];
   body: EcmaBlock;
 }
 
+export interface EcmaFunctionDeclaration extends EcmaDefaultFunctionDeclaration {
+  id: EcmaIdentifier;
+}
+
+export interface EcmaImportDefaultSpecifier extends EcmaNode<'ImportDefaultSpecifier'> {
+  local: EcmaIdentifier;
+}
+export interface EcmaImportNamespaceSpecifier extends EcmaNode<'ImportNamespaceSpecifier'> {
+  local: EcmaIdentifier;
+}
+export interface EcmaImportSpecifier extends EcmaNode<'ImportSpecifier'> {
+  imported: EcmaModuleName;
+  local: EcmaIdentifier;
+}
+export type EcmaImportBinding = EcmaImportDefaultSpecifier | EcmaImportNamespaceSpecifier | EcmaImportSpecifier;
+
+export interface EcmaImportAttribute extends EcmaNode<'ImportAttribute'> {
+  key: EcmaModuleName;
+  value: EcmaStringLiteral;
+}
+
+export interface EcmaImportDeclaration extends EcmaNode<'ImportDeclaration'> {
+  specifiers: EcmaImportBinding[];
+  source: EcmaStringLiteral;
+  attributes: EcmaImportAttribute[];
+}
+
+export interface EcmaExportSpecifier extends EcmaNode<'ExportSpecifier'> {
+  local: EcmaModuleName;
+  exported: EcmaModuleName;
+}
+
 export interface EcmaExportDeclaration extends EcmaNode<'ExportNamedDeclaration'> {
-  declaration: EcmaVariableDeclaration | EcmaFunctionDeclaration;
+  declaration: EcmaVariableDeclaration | EcmaFunctionDeclaration | null;
+  specifiers: EcmaExportSpecifier[];
+  source: EcmaStringLiteral | null;
+  attributes: EcmaImportAttribute[];
+}
+export interface EcmaExportDefaultDeclaration extends EcmaNode<'ExportDefaultDeclaration'> {
+  declaration: EcmaDefaultFunctionDeclaration | EcmaExpression;
+}
+export interface EcmaExportAllDeclaration extends EcmaNode<'ExportAllDeclaration'> {
+  exported: EcmaModuleName | null;
+  source: EcmaStringLiteral;
+  attributes: EcmaImportAttribute[];
 }
 
 export interface EcmaBlock extends EcmaNode<'BlockStatement'> {
@@ -215,5 +296,6 @@ export interface EcmaContinue extends EcmaNode<'ContinueStatement'> {}
 
 export type EcmaStatement =
   | EcmaVariableDeclaration | EcmaFunctionDeclaration | EcmaExportDeclaration
+  | EcmaImportDeclaration | EcmaExportDefaultDeclaration | EcmaExportAllDeclaration
   | EcmaBlock | EcmaEmpty | EcmaExpressionStatement | EcmaIf | EcmaWhile
   | EcmaReturn | EcmaThrow | EcmaBreak | EcmaContinue;

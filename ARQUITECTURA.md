@@ -210,7 +210,7 @@ comprueban objetivos de asignación, algunos errores estrictos
 (parámetros duplicados, eval/arguments, delete de identificador,
 reservadas escapadas) y mezclas incompatibles de operadores sin agrupar.
 
-No se admiten aún parámetros por defecto/rest, patrones de binding,
+En I.2.C aún no se admitían parámetros por defecto/rest, patrones de binding,
 for/try/switch, etiquetas, clases, new, import/export general,
 async/generadores ni tipos TS/JSX; no se validan aún colisiones de
 bindings/exportaciones ni gramática interna de regexp. Es un AST
@@ -218,6 +218,45 @@ sintáctico parcial, no un chequeo de conformidad ni ejecución. El error
 de perfil no implementado sigue siendo necesario hasta conectar el
 pipeline compatible. Pruebas contra JavaScript estricto, formas del AST,
 rangos, errores, ausencia de ejecución y ejemplo CSC contra el tarball.
+
+---
+
+### 2.7 Módulos y funciones avanzadas ECMAScript (I.2.D)
+
+Las producciones estáticas de módulo solo se aceptan al nivel superior.
+El parser distingue importaciones laterales/default/namespaces/nombradas,
+exportaciones directas, locales, default y reexportaciones (también
+estrella con alias). Preserva specifiers, cadenas de módulo y atributos
+`with` sin resolver rutas, evaluar atributos ni cargar archivos.
+`import()` e `import.meta` son expresiones con nodos propios.
+
+El AST experimental crece: `EcmaParameter` permite identificadores,
+`AssignmentPattern` y `RestElement`; `ExportNamedDeclaration` admite
+`declaration: null` además de las cláusulas de specifiers/source. Las
+funciones conservan flags async/generator y la declaración default puede
+carecer de identificador. Se conservan rangos de cada nodo. Las funciones
+regulares y generadoras se analizan con contexto propio para parámetros,
+cuerpo, return, bucles y suspensión, restaurándolo al salir. Await se
+admite en el módulo y funciones async; yield/yield* en generadoras;
+ninguno se permite directamente en inicializadores de parámetros.
+Se validan duplicados, rest final sin coma, directiva strict en listas
+no simples y restricciones de salto de línea.
+
+Se reemplaza la especulación de lista simple de I.2.C por una gramática
+de cobertura: las listas parentetizadas y llamadas potencialmente async
+se leen una vez; solo si hay => sin salto de línea se convierten los
+nodos a bindings. En otro caso permanecen agrupaciones o argumentos.
+El parser limita la producción de flecha a la posición de asignación
+(la precedencia de binarios/unarios no puede absorber una flecha).
+Para la forma sin paréntesis queda un lookahead corto con checkpoint.
+
+La API no se conecta aún al compilador compatible. El binder resolverá
+módulos, colisiones de bindings entre declaraciones y exportaciones
+duplicadas/inexistentes. Se dejan para fases siguientes la
+desestructuración, métodos, clases, new, otras sentencias y la gramática
+TS/JSX; no se valida la gramática interna de regexp. Pruebas de estructura,
+rangos, no ejecución, sintaxis positiva/negativa contra Node y consumo
+del ejemplo CSC desde el paquete instalado.
 
 ---
 

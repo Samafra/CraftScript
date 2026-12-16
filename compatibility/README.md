@@ -175,7 +175,14 @@ se subdividen en entregas pequeñas y revisables.
   contra JavaScript de referencia y formas AST sin ejecución; el AST
   sintáctico se distingue del nativo para no imponer su semántica.
   El compilador compatible aún se rechaza; el corpus I.0 no cambia.
-- **Siguientes entregas I.2:** ampliar las sentencias, funciones y
-  sintaxis de módulos ECMAScript, conectar la emisión y las diferencias
-  semánticas por perfil. El parser de I.2.C no implica soporte de
-  programas TypeScript, de JSX ni de React.
+- **I.2.D — Módulos y funciones avanzadas ECMAScript:** formas estáticas
+  import/export/reexport, atributos with, import dinámico e import.meta;
+  funciones y flechas async, generadores, await/yield y parámetros simples,
+  default/rest. Gramática de cobertura de flechas, contexto y diagnósticos
+  de errores de sintaxis; nodos y tipos públicos experimentales con
+  pruebas contra Node y tarball instalado. Sin resolución ni ejecución;
+  compilador compatible aún reservado, corpus I.0 sin cambios.
+- **Siguientes entregas I.2:** ampliar sentencias, patrones de binding,
+  métodos y clases, conectar emisión y diferencias semánticas por
+  perfil. Este parser no implica soporte de programas TypeScript, JSX
+  ni React.

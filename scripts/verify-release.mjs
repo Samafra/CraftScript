@@ -197,6 +197,19 @@ assert.throws(() => parseEcmaSource('const x=1 ?? 2 || 3;', 'virtual.ts'), error
   const diagnostic = toCompilerDiagnostic(error);
   return diagnostic.code === 'PARSER_ERROR' && diagnostic.filePath === resolve('virtual.ts');
 });
+const moduleAst = parseEcmaSource('import d,{x as y} from "inexistente"; export default async (a=2,...xs)=>await import(d); function* g(){yield* [1];}', 'modulo.mjs');
+assert.deepEqual(moduleAst.body.map(n => n.kind), ['ImportDeclaration', 'ExportDefaultDeclaration', 'FunctionDeclaration']);
+assert.equal(moduleAst.body[0].specifiers[1].local.name, 'y');
+const arrow = moduleAst.body[1].declaration;
+assert.equal(arrow.kind, 'ArrowFunctionExpression');
+assert.equal(arrow.async, true);
+assert.deepEqual(arrow.params.map(p => p.kind), ['AssignmentPattern', 'RestElement']);
+assert.equal(arrow.body.argument.kind, 'ImportExpression');
+assert.equal(moduleAst.body[2].body.body[0].expression.delegate, true);
+assert.throws(() => parseEcmaSource('function f(){await x;}', 'modulo.mjs'), error => {
+  const d = toCompilerDiagnostic(error);
+  return d.code === 'PARSER_ERROR' && d.filePath === resolve('modulo.mjs');
+});
 const compiler = createCompiler({ profile: 'native' });
 const source = 'export const result: number = 6 * 7;';
 const mod = compiler.compileSource(source, 'virtual.csc');
@@ -227,6 +240,7 @@ process.stdout.write('API OK');
 import { createCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
   scanSource, createContextualScanner, parseEcmaSource, TokenType, type ScannedToken,
   type EcmaProgram, type EcmaExpression, type EcmaBinaryOperator,
+  type EcmaParameter, type EcmaImportDeclaration, type EcmaImportBinding, type EcmaExportDeclaration,
   type ContextualScanner, type ScannerCheckpoint, type EcmaLexicalGoal,
   type RegExpLexeme, type EcmaTemplateSegment,
   type CompilerHost, type CompilerOptions, type CompiledModule, type CompilerDiagnostic, type ProjectConfig, type TransformedModule } from 'craftscript';
@@ -242,6 +256,24 @@ if (first.kind === 'VariableDeclaration') {
   if (value?.kind === 'BinaryExpression') {
     const operator: EcmaBinaryOperator = value.operator;
     const origin: number = value.start;
+  }
+}
+const modAst: EcmaProgram = parseEcmaSource('import d from "pkg"; export async function f(x=1,...a){return await x;}', 'virtual.mjs');
+const imp = modAst.body[0];
+if (imp.kind === 'ImportDeclaration') {
+  const declaration: EcmaImportDeclaration = imp;
+  const binding: EcmaImportBinding = declaration.specifiers[0];
+  const source: string = declaration.source.value;
+}
+const exp = modAst.body[1];
+if (exp.kind === 'ExportNamedDeclaration') {
+  const declaration: EcmaExportDeclaration = exp;
+  if (declaration.declaration?.kind === 'FunctionDeclaration') {
+    const p: EcmaParameter = declaration.declaration.params[0];
+    if (p.kind === 'AssignmentPattern') {
+      const binding: string = p.left.name;
+      const defaultValue: EcmaExpression = p.right;
+    }
   }
 }
 // @ts-expect-error: AST compatible es sintáctico, no un módulo compilado.
@@ -285,6 +317,13 @@ createCompiler({ profile: 'otro' });
   assert.deepEqual(successful(node([cli, 'run', parserExample], install), 'Ejemplo CSC del parser ECMAScript instalado').trim().split(/\r?\n/),
     ['AST: Program', 'VariableDeclaration', 'VariableDeclaration', 'VariableDeclaration', 'IfStatement',
       'Potencia: ** / **', 'Texto: TemplateLiteral', 'Doble: ArrowFunctionExpression']);
+  const moduleExample = join(install, 'parser_modulos_funciones.csc');
+  writeFileSync(moduleExample, readFileSync(join(root, 'examples', 'parser-modulos-funciones', 'main.csc')));
+  assert.deepEqual(successful(node([cli, 'run', moduleExample], install), 'Ejemplo CSC de módulos y funciones instalado').trim().split(/\r?\n/),
+    ['AST: Program', 'ImportDeclaration', 'ExportAllDeclaration', 'ExportNamedDeclaration',
+      'FunctionDeclaration', 'VariableDeclaration', 'VariableDeclaration', 'ExportDefaultDeclaration',
+      'Import: datos / ImportSpecifier', 'Parametros: AssignmentPattern / AssignmentPattern / RestElement',
+      'Await: AwaitExpression', 'Generador: si', 'Dinamico: ImportExpression', 'Flecha: ArrowFunctionExpression']);
   console.log('API ESM, declaraciones TypeScript y ejemplos CSC de scanners/parser instalados correctos.');
 }
 

@@ -189,6 +189,14 @@ se subdividen en entregas pequeñas y revisables.
   Gramática de cobertura y contexto NoIn, rangos y diagnósticos; pruebas
   sintácticas contra Node, integración tarball y AST propio. Sin binder,
   ni emisión compatible; corpus I.0 sin cambios.
-- **Siguientes entregas I.2:** métodos, clases y expresiones pendientes,
-  conectar emisión y diferencias semánticas por perfil. Este parser no implica soporte de programas TypeScript, JSX
+- **I.2.F — Clases, métodos y construcción ECMAScript:** declaraciones y
+  expresiones de clase, extends, constructores, campos públicos/privados,
+  miembros y bloques estáticos, métodos y accesores de clase/objeto,
+  new, super, new.target y private-in. Ámbitos privados y contextos
+  léxicos, precedencia, rangos, diagnósticos y pruebas contra Node y el
+  paquete instalado. Sin ejecución ni compilación compatible; el corpus
+  I.0 permanece fijo.
+- **Siguientes entregas I.2:** auditoría y consolidación de la gramática,
+  expresiones/errores tempranos pendientes, conectar emisión y diferencias
+  semánticas por perfil. Este parser no implica soporte de programas TypeScript, JSX
   ni React.

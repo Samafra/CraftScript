@@ -300,9 +300,38 @@ nodos y se conservan los objetivos léxicos del scanner.
 Se prueban AST, sintaxis de referencia contra Node, contextos,
 NoIn, errores de cobertura, ausencia de ejecución y el consumo de
 la API desde el tarball. El binder, checker y emisión compatible
-siguen pendientes; también la sintaxis de métodos, clases, new,
-otras expresiones, tipos TS/JSX y gramática interna de regexp.
+siguen pendientes. Métodos, clases y new se amplían en I.2.F; quedan
+pendientes tipos TS/JSX y la gramática interna de regexp.
 No se modifica el compilador nativo.
+
+---
+
+### 2.9 Clases, objetos y expresiones de construcción (I.2.F)
+
+El parser incorpora ClassDeclaration/ClassExpression con superClass,
+ClassBody y elementos discriminados: MethodDefinition, PropertyDefinition
+y StaticBlock. Los métodos conservan su FunctionExpression y el tipo
+constructor/method/get/set; ObjectMethod diferencia los métodos de objetos
+de las propiedades ordinarias. NewExpression conserva callee, arguments y
+hasArguments, incluso cuando se omiten los paréntesis. MetaProperty
+representa import.meta y new.target. PrivateIdentifier conserva el
+nombre sin almohadilla y el raw original.
+
+Los nombres privados tienen ámbitos de clase anidados: se registran
+declaraciones y usos durante el análisis y se validan al terminar, para
+permitir referencias adelantadas y respetar el ámbito externo durante
+extends. Se verifican constructores, accesores, duplicados privados y
+restricciones de campos, super y new.target. Las flechas heredan el
+contexto léxico de super/new.target, las funciones ordinarias lo
+reinician y los inicializadores/bloques estáticos aíslan el flujo.
+La precedencia de new distingue la construcción de las llamadas,
+miembros y cadenas opcionales que la rodean.
+
+Las pruebas contrastan sintaxis de módulo estricto con Node, verifican
+rangos y nodos, y comprueban el ejemplo CSC y los tipos públicos desde
+el paquete instalado. No se resuelven ni ejecutan las clases del AST
+experimental: binder, checker, semántica y emisión compatible quedan
+pendientes. El compilador nativo permanece sin cambios.
 
 ---
 

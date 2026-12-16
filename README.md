@@ -215,8 +215,8 @@ división para continuarla; consume las llaves de interpolación mediante
 Emite `PARSER_ERROR` para fallos sintácticos de su subconjunto y conserva
 los diagnósticos `LEXER_ERROR` del scanner.
 
-**Límites tras I.2.E:** todavía no se admiten clases, new, métodos de
-objetos ni sintaxis de tipos TypeScript o JSX. Los errores tempranos dependientes de
+**Límites tras I.2.F:** todavía no se admite sintaxis de tipos TypeScript,
+JSX ni decoradores. Los errores tempranos dependientes de
 bindings (p. ej. colisiones de declaraciones/exportaciones), la gramática
 interna de regexp y la comprobación de tipos se reservan. Por tanto no es
 un validador completo de programas ECMAScript. El compilador
@@ -275,7 +275,8 @@ no son generadoras). No cambia el AST ni el compilador nativo.
 La resolución de módulos, la comprobación de exportaciones duplicadas o
 inexistentes y otras colisiones entre declaraciones quedan para el binder.
 Los patrones de desestructuración y estructuras de control se amplían
-en I.2.E. Métodos, clases, new, tipos TS y JSX siguen pendientes.
+en I.2.E. Los métodos, clases y new se amplían en I.2.F; tipos TS y JSX
+siguen pendientes.
 El parser no ejecuta ni emite JS.
 
 ```sh
@@ -332,6 +333,45 @@ ejecutan programas en este perfil experimental.
 ```sh
 npm run build
 node build/cli.js run examples/parser-patrones-control/main.csc
+```
+
+## Clases, métodos y construcción ECMAScript (I.2.F)
+
+`parseEcmaSource` analiza declaraciones y expresiones de clase,
+incluida la exportación por defecto anónima, herencia con extends,
+constructores, campos públicos y privados, miembros y bloques estáticos,
+claves calculadas, métodos, accesores get/set y métodos async/generadores.
+También reconoce métodos concisos y accesores de objetos, new (con o sin
+argumentos), super y new.target.
+
+```js
+import { parseEcmaSource } from 'craftscript';
+const ast = parseEcmaSource(
+  'class Caja extends Base { #valor=1; constructor(){super();} get valor(){return this.#valor;} } const caja=new Caja();',
+  'virtual.mjs'
+);
+console.log(ast.body[0].kind); // ClassDeclaration
+console.log(ast.body[1].kind); // VariableDeclaration
+```
+
+El AST experimental expone ClassBody, MethodDefinition, PropertyDefinition,
+StaticBlock, PrivateIdentifier, ObjectMethod, NewExpression, Super y
+MetaProperty; los métodos concisos tienen su propio nodo ObjectMethod,
+y el tipo EcmaImportMeta se conserva como alias de EcmaMetaProperty.
+Los nombres privados se comprueban en sus ámbitos de clase, incluso antes
+de la declaración; se detectan duplicados (salvo pares válidos get/set),
+constructores y accesores inválidos y usos prohibidos de super/new.target.
+Los contextos de funciones ordinarias y flechas se distinguen, y los
+inicializadores de campos y bloques estáticos aíslan el control de flujo.
+
+Esta entrega es sintáctica: no verifica tipos, existencia de la clase base,
+accesos privados en ejecución ni semántica de construcción. No habilita
+el compilador compatible ni cambia el compilador nativo. Decoradores,
+modificadores TypeScript y JSX se reservan para entregas posteriores.
+
+```sh
+npm run build
+node build/cli.js run examples/parser-clases/main.csc
 ```
 
 ## Configuración de proyectos y diagnósticos (I.1.B)

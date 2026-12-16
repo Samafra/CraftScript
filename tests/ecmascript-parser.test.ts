@@ -270,10 +270,9 @@ it('I.2.C: rechaza errores de sintaxis del subconjunto con diagnóstico localiza
 
 it('I.2.C: delimitación explícita de capacidades pendientes y no ejecución del texto fuente', () => {
   for (const source of [
-    'class Box {}', 'const x = new Date();',
-    'const x = { method(){} };', 'let x: number=1;',
+    'let x: number=1;', 'interface Box { value: number; }',
+    'const x = <div />;', 'const f = <T>(x: T) => x;',
   ]) {
-    if (!source.startsWith('import') && !source.includes(': number')) strictSyntax(source);
     assert.throws(() => parse(source), error => toCompilerDiagnostic(error).code === 'PARSER_ERROR', source);
   }
   assert.throws(() => createCompiler({ profile: 'compatible' }), error => toCompilerDiagnostic(error).code === 'PROFILE_NOT_IMPLEMENTED');

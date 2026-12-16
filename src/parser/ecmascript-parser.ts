@@ -13,11 +13,26 @@ import type {
   EcmaImportAttribute, EcmaModuleName, EcmaStringLiteral, EcmaExportSpecifier,
   EcmaImportExpression, EcmaImportMeta, EcmaYield, EcmaBindingTarget, EcmaPatternTarget,
   EcmaPatternElement, EcmaArrayPattern, EcmaObjectPattern, EcmaParenthesized, EcmaSwitchCase,
-  EcmaRestElement,
+  EcmaRestElement, EcmaClassDeclaration, EcmaDefaultClassDeclaration, EcmaClassExpression,
+  EcmaClassBody, EcmaClassElement, EcmaMethodKind,
+  EcmaPrivateIdentifier, EcmaNewExpression, EcmaMetaProperty, EcmaSuper,
   EcmaCatchClause,
 } from './ecmascript-ast.js';
 
 type Operator = EcmaBinaryOperator | EcmaLogicalOperator;
+interface PrivateScope {
+  parent: PrivateScope | null;
+  declarations: Map<string, { static: boolean; kinds: Set<EcmaMethodKind | 'field'> }>;
+}
+interface MetaContext {
+  superProperty: boolean;
+  superCall: boolean;
+  newTarget: boolean;
+  forbidArguments: boolean;
+}
+const moduleMeta: MetaContext = { superProperty: false, superCall: false, newTarget: false, forbidArguments: false };
+const functionMeta: MetaContext = { ...moduleMeta, newTarget: true };
+
 // De menor a mayor precedencia. Potencia es asociativa por la derecha.
 const binaryPrecedence: Readonly<Partial<Record<Operator, number>>> = Object.freeze({
   '??': 1, '||': 1, '&&': 2, '|': 3, '^': 4, '&': 5,
@@ -62,7 +77,7 @@ function unparenthesize(expression: EcmaExpression): EcmaExpression {
 }
 
 /**
- * Parser descendente del subconjunto ECMAScript de I.2.E. El objetivo
+ * Parser descendente del subconjunto ECMAScript de I.2.F. El objetivo
  * regexp se elige al iniciar una expresión, normal al continuarla;
  * template-tail solo al cerrar la expresión interpolada. No utiliza
  * TypeScript/V8 como parser ni traduce los nodos al AST nativo.
@@ -84,6 +99,11 @@ export class EcmaParser {
   private allowAwait = true;
   private allowYield = false;
   private inParameters = false;
+  private meta: MetaContext = moduleMeta;
+  private privateScope: PrivateScope | null = null;
+  // Los usos se comprueban al terminar: una declaración privada puede
+  // aparecer después del método que la usa, incluso en una clase exterior.
+  private privateUses: { id: EcmaPrivateIdentifier; scope: PrivateScope | null }[] = [];
 
   constructor(source: string, filePath: string) {
     this.path = resolve(filePath);
@@ -97,6 +117,7 @@ export class EcmaParser {
     // Un objeto de cobertura puede contener una abreviatura con default
     // o dos __proto__. Solo son legales si se convirtió a ObjectPattern.
     this.validateCover(body);
+    this.validatePrivateUses();
     return this.node('Program', { start: 0, end: 0, line: 1, column: 1, endLine: 1, endColumn: 1 },
       { sourceType: 'module' as const, body }, eof);
   }
@@ -109,6 +130,31 @@ export class EcmaParser {
       if (problem) this.error(problem.at, problem.message);
     }
     Object.values(value).forEach(v => this.validateCover(v));
+  }
+
+  private validatePrivateUses(): void {
+    for (const { id, scope } of this.privateUses) {
+      let current = scope;
+      while (current && !current.declarations.has(id.name)) current = current.parent;
+      if (!current) this.error(id, `Nombre privado #${id.name} no declarado en una clase accesible`);
+    }
+  }
+
+  private withMeta<B>(meta: MetaContext, parse: () => B): B {
+    const previous = this.meta;
+    this.meta = meta;
+    try { return parse(); } finally { this.meta = previous; }
+  }
+
+  /** Campos y bloques static tienen su propio contexto, pero no son
+   * funciones: return y await/yield directos quedan prohibidos. */
+  private classInitializer<B>(parse: () => B): B {
+    return this.withMeta({ superProperty: true, superCall: false, newTarget: true, forbidArguments: true }, () =>
+      this.withIn(true, () => this.functionScope(false, false, () => {
+        const depth = this.functionDepth;
+        this.functionDepth = 0;
+        try { return parse(); } finally { this.functionDepth = depth; }
+      })));
   }
 
   private withIn<B>(allowed: boolean, parse: () => B): B {
@@ -208,6 +254,10 @@ export class EcmaParser {
         this.error(first, 'Una declaración léxica necesita un bloque en esta posición');
       }
       return this.variableDeclaration();
+    }
+    if (this.isWord('class')) {
+      if (!declarationsAllowed) this.error(first, 'Una declaración class necesita un bloque en esta posición');
+      return this.classDeclaration();
     }
     if (this.isWord('function') || this.isAsyncFunction()) {
       if (!declarationsAllowed) this.error(first, 'La declaración function necesita un bloque en un módulo');
@@ -497,6 +547,10 @@ export class EcmaParser {
   private exportDeclaration(): EcmaStatement {
     const first = this.word('export');
     if (this.optionalWord('default')) {
+      if (this.isWord('class')) {
+        const declaration = this.classDeclaration(true);
+        return this.node('ExportDefaultDeclaration', first, { declaration });
+      }
       if (this.isWord('function') || this.isAsyncFunction()) {
         const declaration = this.functionDeclaration(true);
         return this.node('ExportDefaultDeclaration', first, { declaration });
@@ -534,9 +588,10 @@ export class EcmaParser {
       this.semicolon();
       return this.node('ExportNamedDeclaration', first, { declaration: null, specifiers, source, attributes });
     }
-    let declaration: EcmaVariableDeclaration | EcmaFunctionDeclaration;
+    let declaration: EcmaVariableDeclaration | EcmaFunctionDeclaration | EcmaClassDeclaration;
     if (this.isWord('let') || this.isWord('const') || this.isWord('var')) declaration = this.variableDeclaration();
     else if (this.isWord('function') || this.isAsyncFunction()) declaration = this.functionDeclaration();
+    else if (this.isWord('class')) declaration = this.classDeclaration();
     else this.error(this.peek(), 'Se esperaba una declaración o cláusula de exportación');
     return this.node('ExportNamedDeclaration', first, { declaration, specifiers: [], source: null, attributes: [] });
   }
@@ -673,6 +728,7 @@ export class EcmaParser {
           }
           return this.node('RestElement', prop, { argument }, prop);
         }
+        if (prop.kind === 'ObjectMethod') this.error(prop, 'Un método no puede ser una propiedad de patrón');
         return this.node('Property', prop, { key: prop.key,
           value: this.patternElement(prop.value, binding), computed: prop.computed, shorthand: prop.shorthand }, prop);
       });
@@ -731,20 +787,38 @@ export class EcmaParser {
     }
   }
 
-  private functionParts(allowAnonymous: boolean) {
-    const first = this.peek();
-    const async = this.optionalWord('async');
-    this.word('function');
-    const generator = this.match(T.STAR);
-    const id = allowAnonymous && !this.at(T.IDENTIFIER) ? null : this.bindingIdentifier();
-    const { params, body } = this.withIn(true, () => this.functionScope(async, generator, () => {
+  private functionContents(async: boolean, generator: boolean, meta: MetaContext) {
+    return this.withMeta(meta, () => this.withIn(true, () => this.functionScope(async, generator, () => {
       this.inParameters = true;
       const params = this.parameters();
       this.inParameters = false;
       const body = this.block();
       this.checkDirective(params, body);
       return { params, body };
-    }));
+    })));
+  }
+
+  /** Las funciones flecha heredan meta; los métodos establecen su propio
+   * objeto base, y solo el constructor derivado permite super(). */
+  private methodValue(async: boolean, generator: boolean, kind: EcmaMethodKind | 'constructor', derived: boolean): EcmaFunctionExpression {
+    const first = this.peek();
+    const meta: MetaContext = { superProperty: true, superCall: kind === 'constructor' && derived,
+      newTarget: true, forbidArguments: false };
+    const { params, body } = this.functionContents(async, generator, meta);
+    if (kind === 'get' && params.length !== 0) this.error(first, 'Un getter no admite parámetros');
+    if (kind === 'set' && (params.length !== 1 || params[0].kind === 'RestElement')) {
+      this.error(first, 'Un setter requiere exactamente un parámetro sin rest');
+    }
+    return this.node('FunctionExpression', first, { id: null, async, generator, params, body });
+  }
+
+  private functionParts(allowAnonymous: boolean) {
+    const first = this.peek();
+    const async = this.optionalWord('async');
+    this.word('function');
+    const generator = this.match(T.STAR);
+    const id = allowAnonymous && !this.at(T.IDENTIFIER) ? null : this.bindingIdentifier();
+    const { params, body } = this.functionContents(async, generator, functionMeta);
     return { first, fields: { id, async, generator, params, body } };
   }
 
@@ -758,6 +832,159 @@ export class EcmaParser {
   private functionExpression(): EcmaFunctionExpression {
     const { first, fields } = this.functionParts(true);
     return this.node('FunctionExpression', first, fields);
+  }
+
+  private classParts(allowAnonymous: boolean) {
+    const first = this.word('class');
+    const id = allowAnonymous && !this.at(T.IDENTIFIER) ? null : this.bindingIdentifier();
+    // La herencia se analiza en el ámbito exterior. Los privados de la
+    // clase nueva solo se encuentran en su cuerpo (incluidas claves).
+    const superClass = this.optionalWord('extends') ? this.chain(false) : null;
+    const body = this.classBody(superClass !== null);
+    return { first, fields: { id, superClass, body } };
+  }
+
+  private classDeclaration(): EcmaClassDeclaration;
+  private classDeclaration(allowAnonymous: true): EcmaDefaultClassDeclaration;
+  private classDeclaration(allowAnonymous = false): EcmaDefaultClassDeclaration {
+    const { first, fields } = this.classParts(allowAnonymous);
+    return this.node('ClassDeclaration', first, fields);
+  }
+
+  private classExpression(): EcmaClassExpression {
+    const { first, fields } = this.classParts(true);
+    return this.node('ClassExpression', first, fields);
+  }
+
+  private privateIdentifier(use: boolean): EcmaPrivateIdentifier {
+    const token = this.expect(T.PRIVATE_IDENTIFIER, 'Se esperaba un identificador privado');
+    const id = this.node('PrivateIdentifier', token, { name: token.lexeme.slice(1), raw: token.raw }, token);
+    if (use) this.privateUses.push({ id, scope: this.privateScope });
+    return id;
+  }
+
+  private registerPrivate(key: EcmaPrivateIdentifier, isStatic: boolean, kind: EcmaMethodKind | 'field'): void {
+    if (key.name === 'constructor') this.error(key, '#constructor no es un nombre privado válido');
+    const map = this.privateScope!.declarations;
+    const declared = map.get(key.name);
+    if (!declared) map.set(key.name, { static: isStatic, kinds: new Set([kind]) });
+    else {
+      const pair = (kind === 'get' && declared.kinds.has('set')) || (kind === 'set' && declared.kinds.has('get'));
+      if (declared.static !== isStatic || declared.kinds.size !== 1 || !pair) {
+        this.error(key, 'Nombre privado duplicado');
+      }
+      declared.kinds.add(kind);
+    }
+  }
+
+  private classBody(derived: boolean): EcmaClassBody {
+    const first = this.expect(T.LBRACE, "Se esperaba '{' en class");
+    const outer = this.privateScope;
+    this.privateScope = { parent: outer, declarations: new Map() };
+    const body: EcmaClassElement[] = [];
+    let constructor = false;
+    try {
+      while (!this.at(T.RBRACE)) {
+        if (this.at(T.EOF)) this.error(this.peek(), 'Clase sin cerrar');
+        if (this.match(T.SEMICOLON)) continue;
+        const element = this.classElement(derived);
+        if (element.kind === 'MethodDefinition' && element.methodKind === 'constructor') {
+          if (constructor) this.error(element.key, 'Constructor duplicado');
+          constructor = true;
+        }
+        body.push(element);
+      }
+      this.take();
+    } finally { this.privateScope = outer; }
+    return this.node('ClassBody', first, { body });
+  }
+
+  private isPropertyStart(token: ScannedToken, privateAllowed: boolean): boolean {
+    return token.type === T.LBRACKET || token.type === T.STRING || token.type === T.NUMBER ||
+      token.type === T.BIGINT || (privateAllowed && token.type === T.PRIVATE_IDENTIFIER) || this.isIdentifierName(token);
+  }
+
+  /** Los modificadores son contextuales: async(), get(), static() y
+   * campos con esos nombres no pierden su identidad. */
+  private methodHead(privateAllowed: boolean) {
+    let async = false;
+    let generator = false;
+    let methodKind: EcmaMethodKind = 'method';
+    let modified = false;
+    const token = this.peek();
+    if (this.match(T.STAR)) { generator = true; modified = true; }
+    else if (token.raw === 'async') {
+      const next = this.following();
+      if (!next.lineBreakBefore && (next.type === T.STAR || this.isPropertyStart(next, privateAllowed))) {
+        this.take();
+        async = true;
+        modified = true;
+        generator = this.match(T.STAR);
+      }
+    } else if (token.raw === 'get' || token.raw === 'set') {
+      if (this.isPropertyStart(this.following(), privateAllowed)) {
+        this.take();
+        methodKind = token.raw;
+        modified = true;
+      }
+    }
+    const start = this.peek();
+    const { key, computed } = this.propertyKey(privateAllowed);
+    return { key, computed, async, generator, methodKind, modified, start };
+  }
+
+  private propertyKey(privateAllowed: boolean): { key: EcmaExpression; computed: boolean } {
+    if (this.match(T.LBRACKET)) {
+      const key = this.withIn(true, () => this.assignment());
+      this.expect(T.RBRACKET, "Se esperaba ']' en la clave calculada");
+      return { key, computed: true };
+    }
+    if (privateAllowed && this.at(T.PRIVATE_IDENTIFIER)) return { key: this.privateIdentifier(false), computed: false };
+    const token = this.peek();
+    if (token.type === T.STRING || token.type === T.NUMBER || token.type === T.BIGINT) {
+      return { key: this.literal(this.take()), computed: false };
+    }
+    return { key: this.identifierName(), computed: false };
+  }
+
+  private publicKeyName(key: EcmaExpression, computed: boolean): string | null {
+    if (computed) return null;
+    if (key.kind === 'Identifier') return key.name;
+    return key.kind === 'Literal' && key.literalKind === 'string' ? key.value as string : null;
+  }
+
+  private classElement(derived: boolean): EcmaClassElement {
+    const first = this.peek();
+    let isStatic = false;
+    if (first.raw === 'static') {
+      const next = this.following();
+      if (next.type === T.LBRACE) {
+        this.take();
+        const block = this.classInitializer(() => this.block());
+        return this.node('StaticBlock', first, { body: block.body });
+      }
+      if (next.type === T.STAR || this.isPropertyStart(next, true)) {
+        this.take();
+        isStatic = true;
+      }
+    }
+    const { key, computed, async, generator, methodKind, modified } = this.methodHead(true);
+    const name = this.publicKeyName(key, computed);
+    if (isStatic && name === 'prototype') this.error(key, 'Un miembro estático no puede llamarse prototype');
+    if (modified || this.at(T.LPAREN)) {
+      const kind = !isStatic && name === 'constructor' ? 'constructor' : methodKind;
+      if (kind === 'constructor' && (async || generator || methodKind !== 'method')) {
+        this.error(key, 'Constructor no puede ser async, generador ni accesor');
+      }
+      if (key.kind === 'PrivateIdentifier') this.registerPrivate(key, isStatic, methodKind);
+      const value = this.methodValue(async, generator, kind, derived);
+      return this.node('MethodDefinition', first, { key, computed, static: isStatic, methodKind: kind, value });
+    }
+    if (name === 'constructor') this.error(key, 'Un campo no puede llamarse constructor');
+    if (key.kind === 'PrivateIdentifier') this.registerPrivate(key, isStatic, 'field');
+    const value = this.match(T.ASSIGN) ? this.classInitializer(() => this.assignment()) : null;
+    this.semicolon();
+    return this.node('PropertyDefinition', first, { key, computed, static: isStatic, value });
   }
 
   private expression(): EcmaExpression {
@@ -864,7 +1091,13 @@ export class EcmaParser {
   }
 
   private binary(minimum: number, allowArrow = false): EcmaExpression {
-    let left = this.unary(allowArrow);
+    let left: EcmaExpression;
+    if (this.at(T.PRIVATE_IDENTIFIER)) {
+      const id = this.privateIdentifier(true);
+      if (!this.allowIn || minimum > binaryPrecedence.in!) this.error(id, 'Un nombre privado solo inicia la prueba #nombre in objeto');
+      this.word('in');
+      left = this.node('BinaryExpression', id, { operator: 'in' as const, left: id, right: this.binary(binaryPrecedence.in! + 1) });
+    } else left = this.unary(allowArrow);
     if (left.kind === 'ArrowFunctionExpression') return left;
     while (true) {
       const token = this.peek();
@@ -915,8 +1148,13 @@ export class EcmaParser {
       this.assertWord(this.take());
       const operator = first.lexeme as EcmaUnaryOperator;
       const argument = this.unary();
-      if (operator === 'delete' && unparenthesize(argument).kind === 'Identifier') {
-        this.error(first, 'delete de un identificador no permitido en modo estricto');
+      if (operator === 'delete') {
+        let target = unparenthesize(argument);
+        if (target.kind === 'ChainExpression') target = target.expression;
+        if (target.kind === 'Identifier') this.error(first, 'delete de un identificador no permitido en modo estricto');
+        if (target.kind === 'MemberExpression' && target.property.kind === 'PrivateIdentifier') {
+          this.error(target, 'No se permite delete de una propiedad privada');
+        }
       }
       return this.node('UnaryExpression', first, { operator, argument });
     }
@@ -974,6 +1212,9 @@ export class EcmaParser {
       this.expect(T.LBRACKET, "Se esperaba '['");
       property = this.withIn(true, () => this.expression());
       this.expect(T.RBRACKET, "Se esperaba ']' después del índice");
+    } else if (this.at(T.PRIVATE_IDENTIFIER)) {
+      if (object.kind === 'Super') this.error(this.peek(), 'super no permite acceso privado');
+      property = this.privateIdentifier(true);
     } else {
       property = this.identifierName();
     }
@@ -1069,16 +1310,15 @@ export class EcmaParser {
       if (this.at(T.SPREAD)) {
         properties.push(this.spread());
       } else {
-        const start = this.peek();
-        let key: EcmaExpression;
-        let computed = false;
-        if (this.match(T.LBRACKET)) {
-          computed = true;
-          key = this.assignment();
-          this.expect(T.RBRACKET, "Se esperaba ']' en la clave calculada");
-        } else if (start.type === T.STRING || start.type === T.NUMBER || start.type === T.BIGINT) {
-          key = this.literal(this.take());
-        } else key = this.identifierName();
+        const firstProperty = this.peek();
+        const { key, computed, async, generator, methodKind, modified, start } = this.methodHead(false);
+        if (modified || this.at(T.LPAREN)) {
+          const value = this.methodValue(async, generator, methodKind, false);
+          properties.push(this.node('ObjectMethod', firstProperty, { key, computed, methodKind, value }));
+          if (!this.match(T.COMMA)) break;
+          trailing = this.at(T.RBRACE);
+          continue;
+        }
         let value: EcmaExpression;
         let shorthand = false;
         if (this.match(T.COLON)) {
@@ -1092,6 +1332,9 @@ export class EcmaParser {
         } else {
           if (computed || start.type !== T.IDENTIFIER) this.error(this.peek(), "Se esperaba ':' después de la propiedad");
           shorthand = true;
+          if (this.meta.forbidArguments && key.kind === 'Identifier' && key.name === 'arguments') {
+            this.error(key, 'arguments no permitido en inicializador de clase');
+          }
           value = key;
           if (this.match(T.ASSIGN)) {
             coverError ??= { at: start, message: 'Un inicializador abreviado requiere desestructuración' };
@@ -1167,12 +1410,54 @@ export class EcmaParser {
     return this.node('ImportExpression', first, { source: expressions[0], options: expressions[1] ?? null });
   }
 
+  private superExpression(): EcmaSuper {
+    const first = this.word('super');
+    if (this.at(T.LPAREN)) {
+      if (!this.meta.superCall) this.error(first, 'super() requiere un constructor derivado');
+    } else if (this.at(T.DOT) || this.at(T.LBRACKET)) {
+      if (!this.meta.superProperty) this.error(first, 'super requiere contexto de método o inicializador de clase');
+    } else this.error(first, 'super requiere una llamada o acceso a miembro no opcional');
+    return this.node('Super', first, {});
+  }
+
+  private newExpression(): EcmaNewExpression | EcmaMetaProperty {
+    const first = this.word('new');
+    if (this.match(T.DOT)) {
+      const property = this.word('target');
+      if (!this.meta.newTarget) this.error(first, 'new.target requiere contexto de función o inicializador de clase');
+      return this.node('MetaProperty', first, { meta: this.identifier(first), property: this.identifier(property) });
+    }
+    // El callee de new admite miembros y tagged templates, pero no
+    // llamadas ordinarias antes de consumir sus propios argumentos.
+    let callee = this.primary(false);
+    if (callee.kind === 'ImportExpression') this.error(callee, 'new no permite import() directo');
+    while (true) {
+      if (this.match(T.DOT)) callee = this.member(callee, false, false);
+      else if (this.at(T.LBRACKET)) callee = this.member(callee, true, false);
+      else if (this.at(T.TEMPLATE_HEAD) || this.at(T.TEMPLATE_NO_SUBSTITUTION)) {
+        if (callee.kind === 'Super') this.error(callee, 'super no puede ser etiqueta de plantilla');
+        const quasi = this.template(true);
+        callee = this.node('TaggedTemplateExpression', callee, { tag: callee, quasi });
+      } else break;
+    }
+    if (callee.kind === 'Super') this.error(callee, 'new super() no está permitido');
+    if (this.at(T.OPTIONAL_DOT)) this.error(this.peek(), 'new no permite un callee con cadena opcional sin paréntesis');
+    const hasArguments = this.at(T.LPAREN);
+    const args = hasArguments ? this.argumentList().items : [];
+    return this.node('NewExpression', first, { callee, arguments: args, hasArguments });
+  }
+
   private primary(allowArrow: boolean): EcmaExpression {
     const token = this.peek('regexp');
     if (this.isWord('import', token)) return this.importExpression();
+    if (this.isWord('class', token)) return this.classExpression();
+    if (this.isWord('new', token)) return this.newExpression();
+    if (this.isWord('super', token)) return this.superExpression();
     if (this.isAsyncFunction()) return this.functionExpression();
     switch (token.type) {
-      case T.IDENTIFIER: return this.identifier(this.take('regexp'));
+      case T.IDENTIFIER:
+        if (this.meta.forbidArguments && token.lexeme === 'arguments') this.error(token, 'arguments no permitido en inicializador de clase');
+        return this.identifier(this.take('regexp'));
       case T.NUMBER: case T.STRING: case T.BIGINT: case T.TRUE: case T.FALSE: case T.NULL: case T.REGEXP:
         return this.literal(this.take('regexp'));
       case T.THIS:

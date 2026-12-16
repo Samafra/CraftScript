@@ -221,6 +221,19 @@ assert.throws(() => parseEcmaSource('const n={a=1};', 'control.mjs'), error => {
   const d = toCompilerDiagnostic(error);
   return d.code === 'PARSER_ERROR' && d.filePath === resolve('control.mjs');
 });
+const classAst = parseEcmaSource('export class C extends B{#x=1;static{this.n=1;}constructor(){super();}get x(){return this.#x;}} const c=new C();', 'clases.mjs');
+assert.deepEqual(classAst.body.map(n => n.kind), ['ExportNamedDeclaration', 'VariableDeclaration']);
+const cls = classAst.body[0].declaration;
+assert.equal(cls.kind, 'ClassDeclaration');
+assert.equal(cls.superClass.name, 'B');
+assert.deepEqual(cls.body.body.map(n => n.kind), ['PropertyDefinition', 'StaticBlock', 'MethodDefinition', 'MethodDefinition']);
+assert.equal(cls.body.body[0].key.kind, 'PrivateIdentifier');
+assert.equal(cls.body.body[2].methodKind, 'constructor');
+assert.equal(classAst.body[1].declarations[0].init.kind, 'NewExpression');
+assert.throws(() => parseEcmaSource('class X{m(){return this.#missing;}}', 'clases.mjs'), error => {
+  const d = toCompilerDiagnostic(error);
+  return d.code === 'PARSER_ERROR' && d.filePath === resolve('clases.mjs');
+});
 const compiler = createCompiler({ profile: 'native' });
 const source = 'export const result: number = 6 * 7;';
 const mod = compiler.compileSource(source, 'virtual.csc');
@@ -253,6 +266,7 @@ import { createCompiler, createProjectCompiler, loadProjectConfig, toCompilerDia
   type EcmaProgram, type EcmaExpression, type EcmaBinaryOperator,
   type EcmaParameter, type EcmaImportDeclaration, type EcmaImportBinding, type EcmaExportDeclaration,
   type EcmaBindingTarget, type EcmaArrayPattern, type EcmaPatternElement, type EcmaForOf, type EcmaCatchClause,
+  type EcmaClassDeclaration, type EcmaClassElement, type EcmaPrivateIdentifier, type EcmaNewExpression,
   type ContextualScanner, type ScannerCheckpoint, type EcmaLexicalGoal,
   type RegExpLexeme, type EcmaTemplateSegment,
   type CompilerHost, type CompilerOptions, type CompiledModule, type CompilerDiagnostic, type ProjectConfig, type TransformedModule } from 'craftscript';
@@ -309,6 +323,21 @@ const attempt = controlAst.body[2];
 if (attempt.kind === 'TryStatement') {
   const handler: EcmaCatchClause | null = attempt.handler;
 }
+const classTree = parseEcmaSource('class C{#x=1;} const c=new C();', 'virtual.mjs');
+const classNode = classTree.body[0];
+if (classNode.kind === 'ClassDeclaration') {
+  const classDecl: EcmaClassDeclaration = classNode;
+  const element: EcmaClassElement = classDecl.body.body[0];
+  if (element.kind === 'PropertyDefinition' && element.key.kind === 'PrivateIdentifier') {
+    const key: EcmaPrivateIdentifier = element.key;
+    const name: string = key.name;
+  }
+}
+const instance = classTree.body[1];
+if (instance.kind === 'VariableDeclaration' && instance.declarations[0].init?.kind === 'NewExpression') {
+  const newNode: EcmaNewExpression = instance.declarations[0].init;
+  const hasArgs: boolean = newNode.hasArguments;
+}
 // @ts-expect-error: AST compatible es sintáctico, no un módulo compilado.
 const invalidJs: string = ast.jsCode;
 const contextual: ContextualScanner = createContextualScanner('/a/g', 'virtual.ts');
@@ -364,6 +393,12 @@ createCompiler({ profile: 'otro' });
       'ForOfStatement', 'ForInStatement', 'ForOfStatement', 'LabeledStatement', 'SwitchStatement', 'TryStatement',
       'Patrones: ArrayPattern / ObjectPattern', 'Parametros: ObjectPattern / ArrayPattern',
       'Iteracion: ObjectPattern', 'Etiqueta: repetir', 'Caso: SwitchCase', 'Captura: ObjectPattern']);
+  const classExample = join(install, 'parser_clases.csc');
+  writeFileSync(classExample, readFileSync(join(root, 'examples', 'parser-clases', 'main.csc')));
+  assert.deepEqual(successful(node([cli, 'run', classExample], install), 'Ejemplo CSC de clases instalado').trim().split(/\r?\n/),
+    ['AST: Program', 'ExportNamedDeclaration', 'VariableDeclaration', 'VariableDeclaration', 'ExportDefaultDeclaration',
+      'Herencia: Base', 'Privado: PrivateIdentifier', 'Estatico: StaticBlock', 'Constructor: constructor',
+      'Accesores: get / set', 'Instancia: NewExpression', 'Metodo objeto: ObjectMethod']);
   console.log('API ESM, declaraciones TypeScript y ejemplos CSC de scanners/parser instalados correctos.');
 }
 

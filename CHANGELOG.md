@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.2.E: desestructuración ECMAScript de array/objeto (binding y asignación, alias, claves calculadas, default/rest), patrones de parámetros e iteración/catch, for clásico/in/of/await-of, do/while, switch, try/catch/finally, etiquetas y debugger. AST experimental ampliado, contexto NoIn, validación de destinos y gramática de cobertura. Pruebas y ejemplo CSC instalado; compilador compatible aún reservado.
+
 - I.2.D: imports/exports/reexports ECMAScript, atributos with, import() e import.meta; funciones async/generadoras, flechas async, await/yield, parámetros con default/rest y callbacks. Gramática de cobertura, rangos, diagnósticos y ejemplo CSC de módulos/funciones instalado. Evolución del AST experimental (parámetros discriminados y declaración export nullable), sin activar la compilación compatible.
 
 - I.2.C: primer parser ECMAScript de módulo estricto con AST sintáctico y API `parseEcmaSource`; declaraciones, control de flujo, precedencia, funciones simples/flechas, colecciones, llamadas, opcionales, regexp/plantillas y ASI del subconjunto. Rangos y diagnósticos, tests de AST y ejemplo CSC instalado; todavía sin compilación del perfil compatible.

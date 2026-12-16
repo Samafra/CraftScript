@@ -210,6 +210,17 @@ assert.throws(() => parseEcmaSource('function f(){await x;}', 'modulo.mjs'), err
   const d = toCompilerDiagnostic(error);
   return d.code === 'PARSER_ERROR' && d.filePath === resolve('modulo.mjs');
 });
+const patternsAst = parseEcmaSource('const [a,...rest]=xs; for(const {x=2} of rows){switch(x){case 1:break;}} try{}catch({message}){}', 'control.mjs');
+assert.deepEqual(patternsAst.body.map(n => n.kind), ['VariableDeclaration', 'ForOfStatement', 'TryStatement']);
+assert.equal(patternsAst.body[0].declarations[0].id.kind, 'ArrayPattern');
+assert.equal(patternsAst.body[0].declarations[0].id.elements[1].kind, 'RestElement');
+assert.equal(patternsAst.body[1].left.declarations[0].id.kind, 'ObjectPattern');
+assert.equal(patternsAst.body[1].body.body[0].cases[0].kind, 'SwitchCase');
+assert.equal(patternsAst.body[2].handler.param.kind, 'ObjectPattern');
+assert.throws(() => parseEcmaSource('const n={a=1};', 'control.mjs'), error => {
+  const d = toCompilerDiagnostic(error);
+  return d.code === 'PARSER_ERROR' && d.filePath === resolve('control.mjs');
+});
 const compiler = createCompiler({ profile: 'native' });
 const source = 'export const result: number = 6 * 7;';
 const mod = compiler.compileSource(source, 'virtual.csc');
@@ -241,6 +252,7 @@ import { createCompiler, createProjectCompiler, loadProjectConfig, toCompilerDia
   scanSource, createContextualScanner, parseEcmaSource, TokenType, type ScannedToken,
   type EcmaProgram, type EcmaExpression, type EcmaBinaryOperator,
   type EcmaParameter, type EcmaImportDeclaration, type EcmaImportBinding, type EcmaExportDeclaration,
+  type EcmaBindingTarget, type EcmaArrayPattern, type EcmaPatternElement, type EcmaForOf, type EcmaCatchClause,
   type ContextualScanner, type ScannerCheckpoint, type EcmaLexicalGoal,
   type RegExpLexeme, type EcmaTemplateSegment,
   type CompilerHost, type CompilerOptions, type CompiledModule, type CompilerDiagnostic, type ProjectConfig, type TransformedModule } from 'craftscript';
@@ -270,11 +282,32 @@ if (exp.kind === 'ExportNamedDeclaration') {
   const declaration: EcmaExportDeclaration = exp;
   if (declaration.declaration?.kind === 'FunctionDeclaration') {
     const p: EcmaParameter = declaration.declaration.params[0];
-    if (p.kind === 'AssignmentPattern') {
+    if (p.kind === 'AssignmentPattern' && p.left.kind === 'Identifier') {
       const binding: string = p.left.name;
       const defaultValue: EcmaExpression = p.right;
     }
   }
+}
+const controlAst: EcmaProgram = parseEcmaSource('const [a]=xs; for(const {x} of rows){} try{}catch({message}){}', 'control.mjs');
+const patternDecl = controlAst.body[0];
+if (patternDecl.kind === 'VariableDeclaration') {
+  const binding: EcmaBindingTarget = patternDecl.declarations[0].id;
+  if (binding.kind === 'ArrayPattern') {
+    const array: EcmaArrayPattern = binding;
+    const element = array.elements[0];
+    if (element && element.kind !== 'RestElement') {
+      const target: EcmaPatternElement = element;
+    }
+  }
+}
+const loop = controlAst.body[1];
+if (loop.kind === 'ForOfStatement') {
+  const iteration: EcmaForOf = loop;
+  const awaited: boolean = iteration.await;
+}
+const attempt = controlAst.body[2];
+if (attempt.kind === 'TryStatement') {
+  const handler: EcmaCatchClause | null = attempt.handler;
 }
 // @ts-expect-error: AST compatible es sintáctico, no un módulo compilado.
 const invalidJs: string = ast.jsCode;
@@ -324,6 +357,13 @@ createCompiler({ profile: 'otro' });
       'FunctionDeclaration', 'VariableDeclaration', 'VariableDeclaration', 'ExportDefaultDeclaration',
       'Import: datos / ImportSpecifier', 'Parametros: AssignmentPattern / AssignmentPattern / RestElement',
       'Await: AwaitExpression', 'Generador: si', 'Dinamico: ImportExpression', 'Flecha: ArrowFunctionExpression']);
+  const controlExample = join(install, 'parser_patrones_control.csc');
+  writeFileSync(controlExample, readFileSync(join(root, 'examples', 'parser-patrones-control', 'main.csc')));
+  assert.deepEqual(successful(node([cli, 'run', controlExample], install), 'Ejemplo CSC de patrones y control instalado').trim().split(/\r?\n/),
+    ['AST: Program', 'VariableDeclaration', 'VariableDeclaration', 'FunctionDeclaration', 'ForStatement',
+      'ForOfStatement', 'ForInStatement', 'ForOfStatement', 'LabeledStatement', 'SwitchStatement', 'TryStatement',
+      'Patrones: ArrayPattern / ObjectPattern', 'Parametros: ObjectPattern / ArrayPattern',
+      'Iteracion: ObjectPattern', 'Etiqueta: repetir', 'Caso: SwitchCase', 'Captura: ObjectPattern']);
   console.log('API ESM, declaraciones TypeScript y ejemplos CSC de scanners/parser instalados correctos.');
 }
 

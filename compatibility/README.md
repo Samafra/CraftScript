@@ -182,7 +182,13 @@ se subdividen en entregas pequeñas y revisables.
   de errores de sintaxis; nodos y tipos públicos experimentales con
   pruebas contra Node y tarball instalado. Sin resolución ni ejecución;
   compilador compatible aún reservado, corpus I.0 sin cambios.
-- **Siguientes entregas I.2:** ampliar sentencias, patrones de binding,
-  métodos y clases, conectar emisión y diferencias semánticas por
-  perfil. Este parser no implica soporte de programas TypeScript, JSX
+- **I.2.E — Desestructuración y control de flujo ECMAScript:** patrones
+  anidados de binding/asignación/default/rest en declaraciones, funciones,
+  flechas, iteración y catch. For clásico/in/of/await-of, do/while, switch,
+  try/catch/finally, etiquetas, debugger y destinos de break/continue.
+  Gramática de cobertura y contexto NoIn, rangos y diagnósticos; pruebas
+  sintácticas contra Node, integración tarball y AST propio. Sin binder,
+  ni emisión compatible; corpus I.0 sin cambios.
+- **Siguientes entregas I.2:** métodos, clases y expresiones pendientes,
+  conectar emisión y diferencias semánticas por perfil. Este parser no implica soporte de programas TypeScript, JSX
   ni React.

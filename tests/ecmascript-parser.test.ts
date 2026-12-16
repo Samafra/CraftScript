@@ -6,7 +6,7 @@ import { it } from 'node:test';
 import { Script } from 'node:vm';
 import {
   createCompiler, formatCraftScript, parseEcmaSource, toCompilerDiagnostic,
-  type EcmaExpression, type EcmaProgram,
+  type EcmaExpression, type EcmaProgram, type EcmaArrayPattern, type EcmaObjectPattern,
 } from '../src/index.js';
 
 const path = resolve('virtual', 'parser.ts');
@@ -24,7 +24,7 @@ function initializer(source: string): EcmaExpression {
   assert.ok(first.declarations[0].init);
   return first.declarations[0].init;
 }
-function shape(node: EcmaExpression): unknown {
+function shape(node: EcmaExpression | EcmaArrayPattern | EcmaObjectPattern): unknown {
   switch (node.kind) {
     case 'Literal': return node.value;
     case 'Identifier': return node.name;
@@ -87,7 +87,7 @@ it('I.2.C: declaraciones variables múltiples, exportaciones y funciones conserv
   const first = program.body[0];
   assert.ok(first.kind === 'ExportNamedDeclaration' && first.declaration?.kind === 'VariableDeclaration');
   assert.equal(first.declaration.declarationKind, 'const');
-  assert.deepEqual(first.declaration.declarations.map(d => d.id.name), ['n', 'text']);
+  assert.deepEqual(first.declaration.declarations.map(d => d.id.kind === 'Identifier' ? d.id.name : d.id.kind), ['n', 'text']);
   assert.deepEqual(first.declaration.declarations.map(d => d.init && shape(d.init)), [2, 'a']);
   const second = program.body[1];
   assert.ok(second.kind === 'VariableDeclaration');
@@ -270,8 +270,8 @@ it('I.2.C: rechaza errores de sintaxis del subconjunto con diagnóstico localiza
 
 it('I.2.C: delimitación explícita de capacidades pendientes y no ejecución del texto fuente', () => {
   for (const source of [
-    'class Box {}', 'for(let i=0;i<3;i++){}', 'const x = new Date();',
-    'let {x}=obj;', 'let x: number=1;',
+    'class Box {}', 'const x = new Date();',
+    'const x = { method(){} };', 'let x: number=1;',
   ]) {
     if (!source.startsWith('import') && !source.includes(': number')) strictSyntax(source);
     assert.throws(() => parse(source), error => toCompilerDiagnostic(error).code === 'PARSER_ERROR', source);

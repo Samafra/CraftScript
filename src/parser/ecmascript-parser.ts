@@ -11,7 +11,10 @@ import type {
   EcmaBinaryOperator, EcmaLogicalOperator, EcmaAssignmentOperator, EcmaUnaryOperator,
   EcmaParameter, EcmaDefaultFunctionDeclaration, EcmaImportDeclaration, EcmaImportBinding,
   EcmaImportAttribute, EcmaModuleName, EcmaStringLiteral, EcmaExportSpecifier,
-  EcmaImportExpression, EcmaImportMeta, EcmaYield,
+  EcmaImportExpression, EcmaImportMeta, EcmaYield, EcmaBindingTarget, EcmaPatternTarget,
+  EcmaPatternElement, EcmaArrayPattern, EcmaObjectPattern, EcmaParenthesized, EcmaSwitchCase,
+  EcmaRestElement,
+  EcmaCatchClause,
 } from './ecmascript-ast.js';
 
 type Operator = EcmaBinaryOperator | EcmaLogicalOperator;
@@ -59,7 +62,7 @@ function unparenthesize(expression: EcmaExpression): EcmaExpression {
 }
 
 /**
- * Parser descendente del subconjunto ECMAScript de I.2.D. El objetivo
+ * Parser descendente del subconjunto ECMAScript de I.2.E. El objetivo
  * regexp se elige al iniciar una expresión, normal al continuarla;
  * template-tail solo al cerrar la expresión interpolada. No utiliza
  * TypeScript/V8 como parser ni traduce los nodos al AST nativo.
@@ -71,6 +74,12 @@ export class EcmaParser {
   private lookahead = new Map<EcmaLexicalGoal, ScannedToken>();
   private functionDepth = 0;
   private loopDepth = 0;
+  private switchDepth = 0;
+  private labels = new Map<string, boolean>();
+  private allowIn = true;
+  // Metadatos de cobertura privados: no forman parte del contrato público.
+  private trailingComma = new WeakSet<EcmaArray | EcmaObject>();
+  private coverErrors = new WeakMap<EcmaObject, { at: EcmaRange; message: string }>();
   // El módulo admite await de nivel superior; una función regular lo deshabilita.
   private allowAwait = true;
   private allowYield = false;
@@ -85,8 +94,27 @@ export class EcmaParser {
     const body: EcmaStatement[] = [];
     while (!this.at(T.EOF)) body.push(this.statement(true, true));
     const eof = this.take();
+    // Un objeto de cobertura puede contener una abreviatura con default
+    // o dos __proto__. Solo son legales si se convirtió a ObjectPattern.
+    this.validateCover(body);
     return this.node('Program', { start: 0, end: 0, line: 1, column: 1, endLine: 1, endColumn: 1 },
       { sourceType: 'module' as const, body }, eof);
+  }
+
+  private validateCover(value: unknown): void {
+    if (!value || typeof value !== 'object') return;
+    if (Array.isArray(value)) { value.forEach(v => this.validateCover(v)); return; }
+    if ('kind' in value && value.kind === 'ObjectExpression') {
+      const problem = this.coverErrors.get(value as EcmaObject);
+      if (problem) this.error(problem.at, problem.message);
+    }
+    Object.values(value).forEach(v => this.validateCover(v));
+  }
+
+  private withIn<B>(allowed: boolean, parse: () => B): B {
+    const previous = this.allowIn;
+    this.allowIn = allowed;
+    try { return parse(); } finally { this.allowIn = previous; }
   }
 
   private node<K extends string, F extends object>(kind: K, start: EcmaRange, fields: F, end = this.last ?? start): EcmaNode<K> & F {
@@ -174,6 +202,7 @@ export class EcmaParser {
     const first = this.peek();
     if (this.match(T.SEMICOLON)) return this.node('EmptyStatement', first, {});
     if (first.type === T.LBRACE) return this.block();
+    if (first.type === T.IDENTIFIER && this.following().type === T.COLON) return this.labeledStatement();
     if (this.isWord('let') || this.isWord('const') || this.isWord('var')) {
       if (!declarationsAllowed && !this.isWord('var')) {
         this.error(first, 'Una declaración léxica necesita un bloque en esta posición');
@@ -207,10 +236,25 @@ export class EcmaParser {
       this.expect(T.LPAREN, "Se esperaba '(' después de while");
       const test = this.expression();
       this.expect(T.RPAREN, "Se esperaba ')' después de la condición");
-      this.loopDepth++;
-      try {
-        return this.node('WhileStatement', first, { test, body: this.statement(false) });
-      } finally { this.loopDepth--; }
+      return this.node('WhileStatement', first, { test, body: this.loopBody() });
+    }
+    if (this.optionalWord('do')) {
+      const body = this.loopBody();
+      this.word('while');
+      this.expect(T.LPAREN, "Se esperaba '(' después de while");
+      const test = this.expression();
+      this.expect(T.RPAREN, "Se esperaba ')' después de la condición");
+      // La regla ASI específica de do/while permite omitir ';' incluso
+      // cuando la siguiente sentencia comienza en la misma línea.
+      this.match(T.SEMICOLON);
+      return this.node('DoWhileStatement', first, { body, test });
+    }
+    if (this.isWord('for')) return this.forStatement();
+    if (this.isWord('switch')) return this.switchStatement();
+    if (this.isWord('try')) return this.tryStatement();
+    if (this.optionalWord('debugger')) {
+      this.semicolon();
+      return this.node('DebuggerStatement', first, {});
     }
     if (this.optionalWord('return')) {
       if (!this.functionDepth) this.error(first, 'return solo se admite dentro de una función');
@@ -229,13 +273,143 @@ export class EcmaParser {
     if (this.isWord('break') || this.isWord('continue')) {
       const keyword = first.lexeme;
       this.word(keyword);
-      if (!this.loopDepth) this.error(first, `${keyword} requiere un bucle en este subconjunto`);
+      const next = this.peek();
+      // LabelIdentifier no es binding: eval y arguments son etiquetas válidas.
+      const label = !next.lineBreakBefore && next.type === T.IDENTIFIER ? this.identifier(this.take()) : null;
+      if (label) {
+        const iteration = this.labels.get(label.name);
+        if (iteration === undefined) this.error(label, 'Etiqueta no activa');
+        if (keyword === 'continue' && !iteration) this.error(label, 'continue requiere una etiqueta de iteración');
+      } else if (!this.loopDepth && (keyword === 'continue' || !this.switchDepth)) {
+        this.error(first, keyword === 'break' ? 'break requiere un bucle o switch' : 'continue requiere un bucle');
+      }
       this.semicolon();
-      return keyword === 'break' ? this.node('BreakStatement', first, {}) : this.node('ContinueStatement', first, {});
+      return keyword === 'break' ? this.node('BreakStatement', first, { label }) : this.node('ContinueStatement', first, { label });
     }
     const expression = this.expression();
     this.semicolon();
     return this.node('ExpressionStatement', first, { expression });
+  }
+
+  private loopBody(): EcmaStatement {
+    this.loopDepth++;
+    try { return this.statement(false); } finally { this.loopDepth--; }
+  }
+
+  private labeledStatement(): EcmaStatement {
+    const names: EcmaIdentifier[] = [];
+    const unique = new Set<string>();
+    while (this.at(T.IDENTIFIER) && this.following().type === T.COLON) {
+      const label = this.identifier(this.take());
+      if (this.labels.has(label.name) || unique.has(label.name)) this.error(label, 'Etiqueta duplicada');
+      unique.add(label.name);
+      names.push(label);
+      this.take(); // :
+    }
+    // Las etiquetas consecutivas de una misma iteración son todas
+    // destinos válidos de continue; una etiqueta de bloque no lo es.
+    const iteration = ['for', 'while', 'do'].some(word => this.isWord(word));
+    for (const name of names) this.labels.set(name.name, iteration);
+    let body: EcmaStatement;
+    try { body = this.statement(false); }
+    finally { for (const name of names) this.labels.delete(name.name); }
+    for (let i = names.length - 1; i >= 0; i--) {
+      body = this.node('LabeledStatement', names[i], { label: names[i], body }, body);
+    }
+    return body;
+  }
+
+  private forStatement(): EcmaStatement {
+    const first = this.word('for');
+    const awaited = this.optionalWord('await');
+    if (awaited && (!this.allowAwait || this.inParameters)) this.error(first, 'for await requiere contexto async o módulo');
+    this.expect(T.LPAREN, "Se esperaba '(' después de for");
+    const init = this.at(T.SEMICOLON) ? null : this.withIn(false, () =>
+      ['let', 'const', 'var'].some(word => this.isWord(word))
+        ? this.variableDeclaration(true) : this.expression());
+    const of = this.isWord('of');
+    if (of || this.isWord('in')) {
+      if (!init) this.error(this.peek(), 'Se esperaba un destino de iteración');
+      if (awaited && !of) this.error(this.peek(), 'for await solo admite of');
+      this.word(of ? 'of' : 'in');
+      let left: EcmaVariableDeclaration | EcmaPatternTarget;
+      if (init.kind === 'VariableDeclaration') {
+        if (init.declarations.length !== 1 || init.declarations[0].init) {
+          this.error(init, 'for in/of requiere un único binding sin inicializador');
+        }
+        left = init;
+      } else {
+        if (of && !awaited && init.kind === 'Identifier' && init.raw === 'async') {
+          this.error(init, 'for of no admite async sin paréntesis como destino');
+        }
+        left = this.patternTarget(init, false);
+      }
+      const right = of ? this.assignment() : this.expression();
+      this.expect(T.RPAREN, "Se esperaba ')' en for");
+      const body = this.loopBody();
+      return of ? this.node('ForOfStatement', first, { left, right, body, await: awaited }) :
+        this.node('ForInStatement', first, { left, right, body });
+    }
+    if (awaited) this.error(first, 'for await requiere of');
+    if (init?.kind === 'VariableDeclaration') this.requireInitializers(init);
+    this.expect(T.SEMICOLON, "Se esperaba ';' en for");
+    const test = this.at(T.SEMICOLON) ? null : this.expression();
+    this.expect(T.SEMICOLON, "Se esperaba ';' en for");
+    const update = this.at(T.RPAREN) ? null : this.expression();
+    this.expect(T.RPAREN, "Se esperaba ')' en for");
+    return this.node('ForStatement', first, { init, test, update, body: this.loopBody() });
+  }
+
+  private switchStatement(): EcmaStatement {
+    const first = this.word('switch');
+    this.expect(T.LPAREN, "Se esperaba '(' después de switch");
+    const discriminant = this.expression();
+    this.expect(T.RPAREN, "Se esperaba ')' después de switch");
+    this.expect(T.LBRACE, "Se esperaba '{' en switch");
+    const cases: EcmaSwitchCase[] = [];
+    let seenDefault = false;
+    this.switchDepth++;
+    try {
+      while (!this.at(T.RBRACE)) {
+        const start = this.peek();
+        let test: EcmaExpression | null;
+        if (this.optionalWord('case')) test = this.expression();
+        else if (this.optionalWord('default')) {
+          if (seenDefault) this.error(start, 'default duplicado en switch');
+          seenDefault = true;
+          test = null;
+        } else this.error(start, "Se esperaba 'case' o 'default'");
+        this.expect(T.COLON, "Se esperaba ':' en switch");
+        const consequent: EcmaStatement[] = [];
+        while (!this.at(T.RBRACE) && !this.isWord('case') && !this.isWord('default')) {
+          if (this.at(T.EOF)) this.error(this.peek(), 'switch sin cerrar');
+          consequent.push(this.statement(true));
+        }
+        cases.push(this.node('SwitchCase', start, { test, consequent }));
+      }
+      this.take();
+    } finally { this.switchDepth--; }
+    return this.node('SwitchStatement', first, { discriminant, cases });
+  }
+
+  private tryStatement(): EcmaStatement {
+    const first = this.word('try');
+    const block = this.block();
+    let handler: EcmaCatchClause | null = null;
+    if (this.isWord('catch')) {
+      const start = this.word('catch');
+      let param: EcmaBindingTarget | null = null;
+      if (this.match(T.LPAREN)) {
+        param = this.bindingTarget();
+        this.validateBindingNames([param], 'Binding catch duplicado');
+        this.expect(T.RPAREN, "Se esperaba ')' después de catch");
+      }
+      const body = this.block();
+      handler = this.node('CatchClause', start, { param, body });
+    }
+    const finalizer = this.optionalWord('finally') ? this.block() : null;
+    if (!handler && !finalizer) this.error(this.peek(), 'try requiere catch o finally');
+    return this.node('TryStatement', first, { block, handler, finalizer });
   }
 
   private stringLiteral(): EcmaStringLiteral {
@@ -378,18 +552,31 @@ export class EcmaParser {
     return this.node('BlockStatement', first, { body });
   }
 
-  private variableDeclaration(): EcmaVariableDeclaration {
+  private variableDeclaration(forHeader = false): EcmaVariableDeclaration {
     const first = this.peek();
     const declarationKind = this.word(first.lexeme).lexeme as 'let' | 'const' | 'var';
     const declarations: EcmaVariableDeclarator[] = [];
     do {
-      const id = this.bindingIdentifier();
+      const id = this.bindingTarget();
       const init = this.match(T.ASSIGN) ? this.assignment() : null;
-      if (declarationKind === 'const' && !init) this.error(id, 'const requiere inicializador');
       declarations.push(this.node('VariableDeclarator', id, { id, init }));
     } while (this.match(T.COMMA));
-    this.semicolon();
-    return this.node('VariableDeclaration', first, { declarationKind, declarations });
+    const declaration = this.node('VariableDeclaration', first, { declarationKind, declarations });
+    if (declarationKind !== 'var') this.validateBindingNames(declarations.map(d => d.id), 'Binding léxico duplicado');
+    if (!forHeader) {
+      this.requireInitializers(declaration);
+      this.semicolon();
+      return this.node('VariableDeclaration', first, { declarationKind, declarations });
+    }
+    return declaration;
+  }
+
+  private requireInitializers(declaration: EcmaVariableDeclaration): void {
+    for (const d of declaration.declarations) {
+      if (!d.init && (declaration.declarationKind === 'const' || d.id.kind !== 'Identifier')) {
+        this.error(d.id, 'const o un patrón de desestructuración requieren inicializador');
+      }
+    }
   }
 
   private identifier(token: ScannedToken): EcmaIdentifier {
@@ -408,18 +595,92 @@ export class EcmaParser {
     return this.identifier(token);
   }
 
-  private parameterName(param: EcmaParameter): EcmaIdentifier {
-    return param.kind === 'RestElement' ? param.argument : param.kind === 'AssignmentPattern' ? param.left : param;
+  private bindingTarget(): EcmaBindingTarget {
+    if (this.at(T.LBRACKET)) return this.patternTarget(this.array(), true);
+    if (this.at(T.LBRACE)) return this.patternTarget(this.object(), true);
+    return this.bindingIdentifier();
+  }
+
+  /** Recorre solo destinos (no claves calculadas ni inicializadores). */
+  private *bindingNames(target: EcmaPatternElement | EcmaRestElement): Iterable<EcmaIdentifier> {
+    switch (target.kind) {
+      case 'Identifier': yield target; break;
+      case 'AssignmentPattern': yield* this.bindingNames(target.left); break;
+      case 'RestElement': yield* this.bindingNames(target.argument); break;
+      case 'ArrayPattern':
+        for (const el of target.elements) if (el) yield* this.bindingNames(el);
+        break;
+      case 'ObjectPattern':
+        for (const prop of target.properties) yield* this.bindingNames(prop.kind === 'Property' ? prop.value : prop);
+        break;
+      default: this.error(target, 'Un binding no admite miembros ni paréntesis');
+    }
+  }
+
+  private validateBindingNames(targets: (EcmaPatternElement | EcmaRestElement)[], duplicate?: string): void {
+    const names = new Set<string>();
+    for (const target of targets) {
+      for (const id of this.bindingNames(target)) {
+        if (id.name === 'eval' || id.name === 'arguments') this.error(id, 'Binding no permitido en modo estricto');
+        if (duplicate && names.has(id.name)) this.error(id, duplicate);
+        names.add(id.name);
+      }
+    }
   }
 
   private validateParams(params: EcmaParameter[]): void {
-    const names = new Set<string>();
-    for (const param of params) {
-      const id = this.parameterName(param);
-      if (id.name === 'eval' || id.name === 'arguments') this.error(id, 'Binding no permitido en modo estricto');
-      if (names.has(id.name)) this.error(id, 'Parámetro duplicado en un módulo estricto');
-      names.add(id.name);
+    this.validateBindingNames(params, 'Parámetro duplicado en un módulo estricto');
+  }
+
+  /** Convertir la gramática de cobertura en un patrón. No confundir
+   * inicializadores de binding con asignaciones de ejecución. */
+  private patternElement(item: EcmaExpression, binding: boolean): EcmaPatternElement {
+    if (item.kind === 'AssignmentExpression' && item.operator === '=') {
+      const left = this.patternTarget(item.left, binding);
+      return this.node('AssignmentPattern', item, { left, right: item.right }, item);
     }
+    return this.patternTarget(item, binding);
+  }
+
+  private patternTarget(value: EcmaExpression | EcmaArrayPattern | EcmaObjectPattern, binding: true): EcmaBindingTarget;
+  private patternTarget(value: EcmaExpression | EcmaArrayPattern | EcmaObjectPattern, binding: boolean): EcmaPatternTarget;
+  private patternTarget(value: EcmaExpression | EcmaArrayPattern | EcmaObjectPattern, binding: boolean): EcmaPatternTarget {
+    if (value.kind === 'ArrayPattern' || value.kind === 'ObjectPattern') {
+      if (binding) this.validateBindingNames([value]);
+      return value;
+    }
+    if (value.kind === 'ArrayExpression') {
+      const elements: EcmaArrayPattern['elements'] = value.elements.map((element, index) => {
+        if (!element) return null;
+        if (element.kind !== 'SpreadElement') return this.patternElement(element, binding);
+        if (index !== value.elements.length - 1 || this.trailingComma.has(value)) {
+          this.error(element, 'Rest debe ser el último elemento del patrón, sin coma final');
+        }
+        const argument = this.patternTarget(element.argument, binding);
+        return this.node('RestElement', element, { argument }, element);
+      });
+      return this.node('ArrayPattern', value, { elements }, value);
+    }
+    if (value.kind === 'ObjectExpression') {
+      const properties: EcmaObjectPattern['properties'] = value.properties.map((prop, index) => {
+        if (prop.kind === 'SpreadElement') {
+          if (index !== value.properties.length - 1 || this.trailingComma.has(value)) {
+            this.error(prop, 'Rest debe ser la última propiedad del patrón, sin coma final');
+          }
+          const argument = this.patternTarget(prop.argument, binding);
+          if (argument.kind === 'ArrayPattern' || argument.kind === 'ObjectPattern') {
+            this.error(argument, 'Rest de objeto requiere un destino simple');
+          }
+          return this.node('RestElement', prop, { argument }, prop);
+        }
+        return this.node('Property', prop, { key: prop.key,
+          value: this.patternElement(prop.value, binding), computed: prop.computed, shorthand: prop.shorthand }, prop);
+      });
+      return this.node('ObjectPattern', value, { properties }, value);
+    }
+    if (binding && value.kind !== 'Identifier') this.error(value, 'Se esperaba un binding o patrón válido');
+    this.assertAssignmentTarget(value);
+    return value as EcmaIdentifier | EcmaMember | EcmaParenthesized;
   }
 
   private parameters(): EcmaParameter[] {
@@ -428,12 +689,12 @@ export class EcmaParser {
     while (!this.at(T.RPAREN)) {
       const first = this.peek();
       if (this.match(T.SPREAD)) {
-        const argument = this.bindingIdentifier();
+        const argument = this.bindingTarget();
         params.push(this.node('RestElement', first, { argument }));
         if (!this.at(T.RPAREN)) this.error(this.peek(), 'El parámetro rest debe ser el último, sin coma ni inicializador');
         break;
       }
-      const left = this.bindingIdentifier();
+      const left = this.bindingTarget();
       params.push(this.match(T.ASSIGN)
         ? this.node('AssignmentPattern', left, { left, right: this.assignment() }) : left);
       if (!this.match(T.COMMA)) break;
@@ -444,8 +705,10 @@ export class EcmaParser {
   }
 
   private functionScope<B>(async: boolean, generator: boolean, parseBody: () => B): B {
-    const previous = [this.loopDepth, this.allowAwait, this.allowYield, this.inParameters] as const;
+    const previous = [this.loopDepth, this.switchDepth, this.labels, this.allowAwait, this.allowYield, this.inParameters] as const;
     this.loopDepth = 0;
+    this.switchDepth = 0;
+    this.labels = new Map();
     this.allowAwait = async;
     this.allowYield = generator;
     this.inParameters = false;
@@ -453,7 +716,7 @@ export class EcmaParser {
     try { return parseBody(); }
     finally {
       this.functionDepth--;
-      [this.loopDepth, this.allowAwait, this.allowYield, this.inParameters] = previous;
+      [this.loopDepth, this.switchDepth, this.labels, this.allowAwait, this.allowYield, this.inParameters] = previous;
     }
   }
 
@@ -474,14 +737,14 @@ export class EcmaParser {
     this.word('function');
     const generator = this.match(T.STAR);
     const id = allowAnonymous && !this.at(T.IDENTIFIER) ? null : this.bindingIdentifier();
-    const { params, body } = this.functionScope(async, generator, () => {
+    const { params, body } = this.withIn(true, () => this.functionScope(async, generator, () => {
       this.inParameters = true;
       const params = this.parameters();
       this.inParameters = false;
       const body = this.block();
       this.checkDirective(params, body);
       return { params, body };
-    });
+    }));
     return { first, fields: { id, async, generator, params, body } };
   }
 
@@ -529,28 +792,27 @@ export class EcmaParser {
   /** La gramática de cobertura permite leer expresiones/argumentos y convertir
    * la lista a parámetros únicamente si aparece =>, sin reanalizar subárboles. */
   private coverParams(items: (EcmaExpression | EcmaSpread)[], trailing: boolean): EcmaParameter[] {
+    const containsSuspension = (value: unknown): boolean => {
+      if (!value || typeof value !== 'object') return false;
+      if (Array.isArray(value)) return value.some(containsSuspension);
+      if ('kind' in value) {
+        if (value.kind === 'AwaitExpression' || value.kind === 'YieldExpression') return true;
+        if (value.kind === 'FunctionExpression' || value.kind === 'ArrowFunctionExpression') return false;
+      }
+      return Object.values(value).some(containsSuspension);
+    };
     const params: EcmaParameter[] = items.map((item, index) => {
-      if (item.kind === 'Identifier') return item;
-      if (item.kind === 'AssignmentExpression' && item.operator === '=' && item.left.kind === 'Identifier') {
-        // Await/yield del contexto exterior no pueden pertenecer a los parámetros
-        // de una flecha. Las funciones anidadas establecen su propio contexto.
-        const containsSuspension = (value: unknown): boolean => {
-          if (!value || typeof value !== 'object') return false;
-          if (Array.isArray(value)) return value.some(containsSuspension);
-          if ('kind' in value) {
-            if (value.kind === 'AwaitExpression' || value.kind === 'YieldExpression') return true;
-            if (value.kind === 'FunctionExpression' || value.kind === 'ArrowFunctionExpression') return false;
-          }
-          return Object.values(value).some(containsSuspension);
-        };
-        if (containsSuspension(item.right)) this.error(item.right, 'await/yield no permitido en parámetros de flecha');
-        return this.node('AssignmentPattern', item, { left: item.left, right: item.right }, item);
-      }
-      if (item.kind === 'SpreadElement' && item.argument.kind === 'Identifier') {
+      if (containsSuspension(item)) this.error(item, 'await/yield no permitido en parámetros de flecha');
+      if (item.kind === 'SpreadElement') {
         if (index !== items.length - 1 || trailing) this.error(item, 'Rest debe ser el último parámetro, sin coma final');
-        return this.node('RestElement', item, { argument: item.argument }, item);
+        const argument = this.patternTarget(item.argument, true);
+        return this.node('RestElement', item, { argument }, item);
       }
-      return this.error(item, 'Parámetro de flecha no válido en este subconjunto');
+      if (item.kind === 'AssignmentExpression' && item.operator === '=') {
+        const left = this.patternTarget(item.left, true);
+        return this.node('AssignmentPattern', item, { left, right: item.right }, item);
+      }
+      return this.patternTarget(item, true);
     });
     this.validateParams(params);
     return params;
@@ -560,7 +822,7 @@ export class EcmaParser {
     this.expect(T.ARROW, "Se esperaba '=>'");
     this.validateParams(params);
     const expression = !this.at(T.LBRACE);
-    const body = this.functionScope(async, false, () => expression ? this.assignment() : this.block());
+    const body = this.functionScope(async, false, () => expression ? this.assignment() : this.withIn(true, () => this.block()));
     if (body.kind === 'BlockStatement') this.checkDirective(params, body);
     return this.node('ArrowFunctionExpression', first, { params, async, body, expression });
   }
@@ -584,15 +846,18 @@ export class EcmaParser {
     const next = this.peek();
     if (!assignmentTokens.has(next.type) || !assignmentOperators.has(next.raw as EcmaAssignmentOperator)) return left;
     const operator = this.take().raw as EcmaAssignmentOperator;
-    this.assertAssignmentTarget(left);
-    return this.node('AssignmentExpression', left, { operator, left, right: this.assignment() });
+    let target: EcmaExpression | EcmaArrayPattern | EcmaObjectPattern = left;
+    if (operator === '=' && (left.kind === 'ArrayExpression' || left.kind === 'ObjectExpression')) {
+      target = this.patternTarget(left, false) as EcmaArrayPattern | EcmaObjectPattern;
+    } else this.assertAssignmentTarget(left);
+    return this.node('AssignmentExpression', left, { operator, left: target, right: this.assignment() });
   }
 
   private conditional(): EcmaExpression {
     const test = this.binary(1, true);
     if (test.kind === 'ArrowFunctionExpression') return test;
     if (!this.match(T.QUESTION)) return test;
-    const consequent = this.assignment();
+    const consequent = this.withIn(true, () => this.assignment());
     this.expect(T.COLON, "Se esperaba ':' en la expresión condicional");
     const alternate = this.assignment();
     return this.node('ConditionalExpression', test, { test, consequent, alternate });
@@ -605,6 +870,7 @@ export class EcmaParser {
       const token = this.peek();
       if (!binaryTokens.has(token.type)) break;
       const operator = token.lexeme as Operator;
+      if (operator === 'in' && !this.allowIn) break;
       // Evitar propiedades heredadas (p. ej. toString) del diccionario.
       if (!Object.hasOwn(binaryPrecedence, operator)) break;
       const precedence = binaryPrecedence[operator]!;
@@ -706,7 +972,7 @@ export class EcmaParser {
     let property: EcmaExpression;
     if (computed) {
       this.expect(T.LBRACKET, "Se esperaba '['");
-      property = this.expression();
+      property = this.withIn(true, () => this.expression());
       this.expect(T.RBRACKET, "Se esperaba ']' después del índice");
     } else {
       property = this.identifierName();
@@ -715,6 +981,10 @@ export class EcmaParser {
   }
 
   private argumentList(): { items: (EcmaExpression | EcmaSpread)[]; trailing: boolean } {
+    return this.withIn(true, () => this.argumentListCore());
+  }
+
+  private argumentListCore(): { items: (EcmaExpression | EcmaSpread)[]; trailing: boolean } {
     this.expect(T.LPAREN, "Se esperaba '('");
     const items: (EcmaExpression | EcmaSpread)[] = [];
     let trailing = false;
@@ -754,15 +1024,21 @@ export class EcmaParser {
   }
 
   private array(): EcmaArray {
-    const first = this.expect(T.LBRACKET, "Se esperaba '['");
-    const elements: EcmaArray['elements'] = [];
-    while (!this.at(T.RBRACKET)) {
-      if (this.match(T.COMMA)) { elements.push(null); continue; }
-      elements.push(this.at(T.SPREAD) ? this.spread() : this.assignment());
-      if (!this.match(T.COMMA)) break;
-    }
-    this.expect(T.RBRACKET, "Se esperaba ']' después de los elementos");
-    return this.node('ArrayExpression', first, { elements });
+    return this.withIn(true, () => {
+      const first = this.expect(T.LBRACKET, "Se esperaba '['");
+      const elements: EcmaArray['elements'] = [];
+      let trailing = false;
+      while (!this.at(T.RBRACKET)) {
+        if (this.match(T.COMMA)) { elements.push(null); continue; }
+        elements.push(this.at(T.SPREAD) ? this.spread() : this.assignment());
+        if (!this.match(T.COMMA)) break;
+        trailing = this.at(T.RBRACKET);
+      }
+      this.expect(T.RBRACKET, "Se esperaba ']' después de los elementos");
+      const array = this.node('ArrayExpression', first, { elements });
+      if (trailing) this.trailingComma.add(array);
+      return array;
+    });
   }
 
   private isIdentifierName(token: ScannedToken): boolean {
@@ -780,9 +1056,15 @@ export class EcmaParser {
   }
 
   private object(): EcmaObject {
+    return this.withIn(true, () => this.objectCore());
+  }
+
+  private objectCore(): EcmaObject {
     const first = this.expect(T.LBRACE, "Se esperaba '{'");
     const properties: EcmaObject['properties'] = [];
     let protoSetter = false;
+    let trailing = false;
+    let coverError: { at: EcmaRange; message: string } | undefined;
     while (!this.at(T.RBRACE)) {
       if (this.at(T.SPREAD)) {
         properties.push(this.spread());
@@ -803,7 +1085,7 @@ export class EcmaParser {
           const keyName = key.kind === 'Identifier' ? key.name :
             key.kind === 'Literal' && key.literalKind === 'string' ? key.value : null;
           if (!computed && keyName === '__proto__') {
-            if (protoSetter) this.error(start, 'Propiedad __proto__ duplicada como inicializador');
+            if (protoSetter) coverError ??= { at: start, message: 'Propiedad __proto__ duplicada como inicializador' };
             protoSetter = true;
           }
           value = this.assignment();
@@ -811,14 +1093,24 @@ export class EcmaParser {
           if (computed || start.type !== T.IDENTIFIER) this.error(this.peek(), "Se esperaba ':' después de la propiedad");
           shorthand = true;
           value = key;
+          if (this.match(T.ASSIGN)) {
+            coverError ??= { at: start, message: 'Un inicializador abreviado requiere desestructuración' };
+            value = this.node('AssignmentExpression', key, {
+              operator: '=' as const, left: key, right: this.assignment()
+            });
+          }
         }
         const property: EcmaProperty = this.node('Property', start, { key, value, computed, shorthand });
         properties.push(property);
       }
       if (!this.match(T.COMMA)) break;
+      trailing = this.at(T.RBRACE);
     }
     this.expect(T.RBRACE, "Se esperaba '}' después del objeto");
-    return this.node('ObjectExpression', first, { properties });
+    const object = this.node('ObjectExpression', first, { properties });
+    if (trailing) this.trailingComma.add(object);
+    if (coverError) this.coverErrors.set(object, coverError);
+    return object;
   }
 
   private literal(token: ScannedToken): EcmaLiteral {
@@ -848,7 +1140,7 @@ export class EcmaParser {
       if (!tagged && value.cooked === null) this.error(segment, 'Escape no válido en plantilla sin etiqueta');
       quasis.push(this.node('TemplateElement', segment, { ...value, tail }, segment));
       if (tail) break;
-      expressions.push(this.expression());
+      expressions.push(this.withIn(true, () => this.expression()));
       // La expresión puede contener objetos y plantillas anidadas. Solo
       // aquí se consume la llave que realmente continúa esta plantilla.
       this.expectTemplateTail();

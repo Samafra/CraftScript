@@ -215,9 +215,8 @@ división para continuarla; consume las llaves de interpolación mediante
 Emite `PARSER_ERROR` para fallos sintácticos de su subconjunto y conserva
 los diagnósticos `LEXER_ERROR` del scanner.
 
-**Límites tras I.2.D:** todavía no se admiten for, try, switch, etiquetas,
-clases, new, métodos de objetos, desestructuración ni sintaxis de tipos
-TypeScript o JSX. Los errores tempranos dependientes de
+**Límites tras I.2.E:** todavía no se admiten clases, new, métodos de
+objetos ni sintaxis de tipos TypeScript o JSX. Los errores tempranos dependientes de
 bindings (p. ej. colisiones de declaraciones/exportaciones), la gramática
 interna de regexp y la comprobación de tipos se reservan. Por tanto no es
 un validador completo de programas ECMAScript. El compilador
@@ -275,12 +274,64 @@ no son generadoras). No cambia el AST ni el compilador nativo.
 
 La resolución de módulos, la comprobación de exportaciones duplicadas o
 inexistentes y otras colisiones entre declaraciones quedan para el binder.
-Todavía no se admiten patrones de desestructuración, métodos, clases,
-el resto de sentencias, tipos TS ni JSX. El parser no ejecuta ni emite JS.
+Los patrones de desestructuración y estructuras de control se amplían
+en I.2.E. Métodos, clases, new, tipos TS y JSX siguen pendientes.
+El parser no ejecuta ni emite JS.
 
 ```sh
 npm run build
 node build/cli.js run examples/parser-modulos-funciones/main.csc
+```
+
+## Desestructuración y estructuras de control ECMAScript (I.2.E)
+
+`parseEcmaSource` analiza patrones anidados de array/objeto en
+declaraciones, asignaciones, parámetros (funciones y flechas), cabeceras
+de iteración y catch. Conserva alias, claves calculadas, huecos,
+inicializadores y rest. Los destinos de asignación pueden ser miembros
+cuando la gramática lo permite; los bindings no pueden ser miembros ni
+paréntesis. Los literales de array/objeto permanecen expresiones salvo
+cuando su contexto exige un patrón.
+
+Se añaden `for` clásico, `for in`, `for of`, `for await of`, `do while`,
+`switch/case/default`, `try/catch/finally` (catch opcional sin binding),
+sentencias etiquetadas y debugger. El contexto distingue el operador
+binario in de la cláusula de iteración, y establece destinos válidos
+para break/continue, incluso con etiquetas consecutivas; las funciones
+anidadas no heredan los destinos.
+
+```js
+import { parseEcmaSource } from 'craftscript';
+
+const ast = parseEcmaSource(
+  'const [primero, ...resto] = datos; for (const {x=1} of filas) { x; }',
+  'virtual.mjs'
+);
+const first = ast.body[0];
+if (first.kind === 'VariableDeclaration') {
+  console.log(first.declarations[0].id.kind); // ArrayPattern
+}
+console.log(ast.body[1].kind); // ForOfStatement
+```
+
+**Evolución del AST experimental:** `EcmaVariableDeclarator.id` es un
+`EcmaBindingTarget` (Identifier, ArrayPattern u ObjectPattern).
+`EcmaParameter` incorpora esos patrones, y AssignmentPattern/RestElement
+pueden contener destinos anidados. AssignmentExpression.left admite
+patrones además de expresiones. BreakStatement/ContinueStatement
+conservan label (null si no hay etiqueta). Los nodos de for-of conservan
+el flag await. La forma del AST nativo no cambia.
+
+El parser detecta duplicados dentro de parámetros, bindings léxicos de
+una misma declaración o catch, rest fuera de lugar, patrones inválidos,
+default duplicado en switch y transferencias de control fuera de su
+contexto. Las colisiones entre declaraciones y errores tempranos que
+dependen de ámbitos completos se reservan al binder. No se resuelven ni
+ejecutan programas en este perfil experimental.
+
+```sh
+npm run build
+node build/cli.js run examples/parser-patrones-control/main.csc
 ```
 
 ## Configuración de proyectos y diagnósticos (I.1.B)

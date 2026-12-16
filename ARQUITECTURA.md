@@ -260,6 +260,52 @@ del ejemplo CSC desde el paquete instalado.
 
 ---
 
+### 2.8 Patrones y control de flujo ECMAScript (I.2.E)
+
+Se amplía el contrato experimental con ArrayPattern/ObjectPattern, los
+destinos de binding y asignación, y AssignmentPattern/RestElement
+recursivos. Las producciones de cobertura de arrays y objetos se
+convierten a patrones solo en una declaración, un destino de = o for
+in/of, una lista de parámetros o catch. Para las abreviaturas con
+inicializador y la duplicación del inicializador __proto__, que son
+ilegales en literales pero válidas en ciertos patrones, se conservan
+diagnósticos diferidos en WeakMap: una comprobación final descarta
+los objetos de cobertura que permanecen como expresiones inválidas.
+WeakSet conserva las comas finales para rechazar rest no final, sin
+alterar el AST público. La conversión verifica destinos simples,
+diferencia bindings de miembros de asignación, mantiene huecos y
+rangos y detecta nombres repetidos en parámetros, una misma declaración
+léxica o catch. Las colisiones entre ámbitos completos se aplazan.
+
+ForStatement, ForInStatement, ForOfStatement (flag await) retienen sus
+campos específicos y delimitadores. El objetivo gramatical In se
+deshabilita al leer la cabecera inicial de for y se restaura en
+expresiones anidadas que admiten in (p. ej. argumentos, arrays,
+paréntesis, claves calculadas y rama consecuente de ternario);
+el separador in/of determina la conversión y validación de destino.
+Las cláusulas de iteración no permiten múltiples bindings o
+inicializador de declaración; el for clásico requiere inicializador
+para const o patrón. El for-await-of exige contexto async/módulo.
+
+DoWhileStatement aplica su ASI específica. SwitchStatement conserva
+casos, posición de default y fallthrough sintáctico. TryStatement
+distingue bloque, CatchClause con patrón opcional y finalizer.
+LabeledStatement mantiene nombres y un mapa de etiquetas activas
+(con marca de iteración para cadenas de etiquetas consecutivas).
+Break/continue consideran sus destinos explícitos o profundidades
+de bucle/switch; una función reinicia ambos contadores y etiquetas.
+Se añade debugger. Los rangos UTF-16 mantienen el origen de estos
+nodos y se conservan los objetivos léxicos del scanner.
+
+Se prueban AST, sintaxis de referencia contra Node, contextos,
+NoIn, errores de cobertura, ausencia de ejecución y el consumo de
+la API desde el tarball. El binder, checker y emisión compatible
+siguen pendientes; también la sintaxis de métodos, clases, new,
+otras expresiones, tipos TS/JSX y gramática interna de regexp.
+No se modifica el compilador nativo.
+
+---
+
 ## 3. Estructura del Repositorio
 
 ```text

@@ -134,7 +134,7 @@ export type EcmaAssignmentOperator = '=' | '+=' | '-=' | '*=' | '/=' | '%=' | '*
   | '<<=' | '>>=' | '>>>=' | '&=' | '|=' | '^=' | '&&=' | '||=' | '??=';
 export interface EcmaAssignment extends EcmaNode<'AssignmentExpression'> {
   operator: EcmaAssignmentOperator;
-  left: EcmaExpression;
+  left: EcmaExpression | EcmaArrayPattern | EcmaObjectPattern;
   right: EcmaExpression;
 }
 
@@ -142,17 +142,36 @@ export interface EcmaSequence extends EcmaNode<'SequenceExpression'> {
   expressions: EcmaExpression[];
 }
 
-/** Parámetros simples o con inicializador/rest; los patrones se añadirán después. */
+/**
+ * Las mismas producciones de patrón representan bindings o destinos de
+ * asignación. En bindings el parser rechaza miembros y paréntesis incluso
+ * en hijos anidados; en asignación los destinos simples sí son válidos.
+ */
+export type EcmaBindingTarget = EcmaIdentifier | EcmaArrayPattern | EcmaObjectPattern;
+export type EcmaPatternTarget = EcmaBindingTarget | EcmaMember | EcmaParenthesized;
 export interface EcmaAssignmentPattern extends EcmaNode<'AssignmentPattern'> {
-  left: EcmaIdentifier;
+  left: EcmaPatternTarget;
   right: EcmaExpression;
 }
 
 export interface EcmaRestElement extends EcmaNode<'RestElement'> {
-  argument: EcmaIdentifier;
+  argument: EcmaPatternTarget;
 }
 
-export type EcmaParameter = EcmaIdentifier | EcmaAssignmentPattern | EcmaRestElement;
+export type EcmaPatternElement = EcmaPatternTarget | EcmaAssignmentPattern;
+export interface EcmaArrayPattern extends EcmaNode<'ArrayPattern'> {
+  elements: (EcmaPatternElement | EcmaRestElement | null)[];
+}
+export interface EcmaPatternProperty extends EcmaNode<'Property'> {
+  key: EcmaExpression;
+  value: EcmaPatternElement;
+  computed: boolean;
+  shorthand: boolean;
+}
+export interface EcmaObjectPattern extends EcmaNode<'ObjectPattern'> {
+  properties: (EcmaPatternProperty | EcmaRestElement)[];
+}
+export type EcmaParameter = EcmaBindingTarget | EcmaAssignmentPattern | EcmaRestElement;
 
 export interface EcmaAwait extends EcmaNode<'AwaitExpression'> {
   argument: EcmaExpression;
@@ -197,7 +216,7 @@ export type EcmaExpression =
   | EcmaImportExpression | EcmaImportMeta;
 
 export interface EcmaVariableDeclarator extends EcmaNode<'VariableDeclarator'> {
-  id: EcmaIdentifier;
+  id: EcmaBindingTarget;
   init: EcmaExpression | null;
 }
 
@@ -290,12 +309,61 @@ export interface EcmaThrow extends EcmaNode<'ThrowStatement'> {
   argument: EcmaExpression;
 }
 
-export interface EcmaBreak extends EcmaNode<'BreakStatement'> {}
+export interface EcmaBreak extends EcmaNode<'BreakStatement'> {
+  label: EcmaIdentifier | null;
+}
 
-export interface EcmaContinue extends EcmaNode<'ContinueStatement'> {}
+export interface EcmaContinue extends EcmaNode<'ContinueStatement'> {
+  label: EcmaIdentifier | null;
+}
+
+export interface EcmaDoWhile extends EcmaNode<'DoWhileStatement'> {
+  body: EcmaStatement;
+  test: EcmaExpression;
+}
+export interface EcmaFor extends EcmaNode<'ForStatement'> {
+  init: EcmaVariableDeclaration | EcmaExpression | null;
+  test: EcmaExpression | null;
+  update: EcmaExpression | null;
+  body: EcmaStatement;
+}
+export interface EcmaForIn extends EcmaNode<'ForInStatement'> {
+  left: EcmaVariableDeclaration | EcmaPatternTarget;
+  right: EcmaExpression;
+  body: EcmaStatement;
+}
+export interface EcmaForOf extends EcmaNode<'ForOfStatement'> {
+  left: EcmaVariableDeclaration | EcmaPatternTarget;
+  right: EcmaExpression;
+  body: EcmaStatement;
+  await: boolean;
+}
+export interface EcmaSwitchCase extends EcmaNode<'SwitchCase'> {
+  test: EcmaExpression | null;
+  consequent: EcmaStatement[];
+}
+export interface EcmaSwitch extends EcmaNode<'SwitchStatement'> {
+  discriminant: EcmaExpression;
+  cases: EcmaSwitchCase[];
+}
+export interface EcmaCatchClause extends EcmaNode<'CatchClause'> {
+  param: EcmaBindingTarget | null;
+  body: EcmaBlock;
+}
+export interface EcmaTry extends EcmaNode<'TryStatement'> {
+  block: EcmaBlock;
+  handler: EcmaCatchClause | null;
+  finalizer: EcmaBlock | null;
+}
+export interface EcmaLabeled extends EcmaNode<'LabeledStatement'> {
+  label: EcmaIdentifier;
+  body: EcmaStatement;
+}
+export interface EcmaDebugger extends EcmaNode<'DebuggerStatement'> {}
 
 export type EcmaStatement =
   | EcmaVariableDeclaration | EcmaFunctionDeclaration | EcmaExportDeclaration
   | EcmaImportDeclaration | EcmaExportDefaultDeclaration | EcmaExportAllDeclaration
   | EcmaBlock | EcmaEmpty | EcmaExpressionStatement | EcmaIf | EcmaWhile
-  | EcmaReturn | EcmaThrow | EcmaBreak | EcmaContinue;
+  | EcmaReturn | EcmaThrow | EcmaBreak | EcmaContinue
+  | EcmaDoWhile | EcmaFor | EcmaForIn | EcmaForOf | EcmaSwitch | EcmaTry | EcmaLabeled | EcmaDebugger;

@@ -22,7 +22,9 @@ function init(source: string): EcmaExpression {
 }
 
 function paramName(p: EcmaParameter): string {
-  return p.kind === 'AssignmentPattern' ? p.left.name : p.kind === 'RestElement' ? p.argument.name : p.name;
+  const target = p.kind === 'AssignmentPattern' ? p.left : p.kind === 'RestElement' ? p.argument : p;
+  assert.ok(target.kind === 'Identifier');
+  return target.name;
 }
 
 it('I.2.D: imports de efecto lateral, default, namespace y nombres con alias y cadenas', () => {

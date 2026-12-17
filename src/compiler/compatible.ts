@@ -10,19 +10,26 @@ export interface CompatibleCompilerOptions {
 }
 
 export interface EcmaCompiledModule extends EcmaLinkedModule, Omit<EcmaEmitResult, 'filePath'> {}
+/** Transformación en memoria del módulo solicitado: conserva specifiers
+ * de fuente y devuelve el grafo comprobado para el integrador. */
+export interface EcmaTransformedModule extends EcmaEmitResult {
+  readonly dependencies: string[];
+  readonly project: EcmaLinkedProject;
+}
 export interface EcmaCompiledProject extends EcmaLinkedProject {
   readonly modules: ReadonlyMap<string, EcmaCompiledModule>;
 }
 
 /** Contrato compatible propio: nunca se disfrazan AST/bindings ECMAScript
- * de tipos nativos. La CLI tiene un adaptador propio desde I.2.K; Vite/LSP
- * y el API nativo no seleccionan este motor ni aplican un checker TypeScript. */
+ * de tipos nativos. CLI y Vite tienen adaptadores explícitos; el LSP
+ * y el API nativo todavía no seleccionan este motor ni aplican un checker TypeScript. */
 export interface CompatibleCompiler {
   readonly profile: 'compatible';
   parseSource(source: string, filePath: string): EcmaProgram;
   checkProject(entryFile: string, overrides?: ReadonlyMap<string, string>): EcmaLinkedProject;
   compileProject(entryFile: string, overrides?: ReadonlyMap<string, string>): EcmaCompiledProject;
   compileSource(source: string, filePath: string): EcmaCompiledModule;
+  transformSource(source: string, filePath: string, overrides?: ReadonlyMap<string, string>): EcmaTransformedModule;
 }
 
 /** Selección explícita de la primera canalización ECMAScript compatible:
@@ -45,6 +52,20 @@ export function createCompatibleCompiler(options: CompatibleCompilerOptions = {}
     parseSource: parseEcmaSource,
     checkProject: (entryFile, overrides) => linkEcmaProject(entryFile, host, overrides).project,
     compileProject,
+    transformSource(source, filePath, overrides) {
+      const entry = resolve(filePath);
+      const sources = new Map(overrides);
+      sources.set(entry, source);
+      // Validar el grafo sin emitir dependencias: Vite las transformará
+      // cuando las solicite, manteniendo su resolución y cache propias.
+      const { project } = linkEcmaProject(entry, host, sources);
+      const mod = project.modules.get(entry)!;
+      return {
+        ...emitEcmaProgram(mod.ast, source, entry),
+        dependencies: [...project.modules.keys()].filter(path => path !== entry),
+        project,
+      };
+    },
     compileSource(source, filePath) {
       const path = resolve(filePath);
       return compileProject(path, new Map([[path, source]])).modules.get(path)!;

@@ -233,6 +233,14 @@ se subdividen en entregas pequeñas y revisables.
   no se incorporan .csc dinámicos al grafo ni se reescriben imports
   calculados. Fmt, API nativa histórica, Vite y LSP siguen reservados.
   El corpus I.0 permanece fijo.
-- **Siguientes entregas I.2:** integración del perfil compatible en Vite
-  y demás herramientas, transformaciones/targets y sintaxis y checker
-  TypeScript. La API experimental no implica soporte de JSX ni React.
+- **I.2.L — Integración Vite compatible:** selección explícita por config,
+  transformación en memoria con grafo y mapas, specifiers conservados,
+  contrastación de enlaces locales con el resolver Vite, recarga completa,
+  dependencias MJS, imports delegados y chunks CSC dinámicos. Ejemplo
+  HTML y pruebas de build, HTTP real, rutas simbólicas y paquete instalado.
+  El corpus I.0 permanece fijo.
+- **I.2.M — Integración del perfil compatible en el LSP:** diagnósticos
+  ECMAScript mediante el nuevo motor sin simular el checker TypeScript.
+- **Siguientes entregas:** demás herramientas, transformaciones/targets
+  y sintaxis y checker TypeScript. La API experimental no implica soporte
+  de JSX ni React.

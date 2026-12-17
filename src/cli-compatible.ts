@@ -4,9 +4,9 @@ import { constants as osConstants, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createCompatibleCompiler, type EcmaCompiledModule, type EcmaCompiledProject } from './compiler/compatible.js';
-import { loadProjectConfig, type ProjectConfig } from './compiler/config.js';
+import type { ProjectConfig } from './compiler/config.js';
 import { localEcmaTarget, type EcmaLinkedProject } from './compiler/ecmascript-linker.js';
-import { nodeCompilerHost, type CompilerHost } from './compiler/host.js';
+import { createCompatibleProjectHost } from './compiler/compatible-host.js';
 import { emitEcmaProgram } from './codegen/ecmascript-emitter.js';
 import type { EcmaStringLiteral } from './parser/ecmascript-ast.js';
 import { CompilerProfileError, CraftError } from './utils/errors.js';
@@ -21,27 +21,6 @@ interface CommandOptions {
   diagnosticsJson: boolean;
   showAst: boolean;
   includeMap: boolean;
-}
-
-/** Una selección explícita --project rige todo el grafo. En el modo
- * automático un .csc de otro perfil no se interpreta como ECMAScript
- * silenciosamente. .mjs ya declara su lenguaje, independientemente del
- * config que gobierna los .csc del directorio. */
-function compatibleHost(options: CommandOptions): CompilerHost {
-  return {
-    fileExists: nodeCompilerHost.fileExists,
-    readFile(path) {
-      if (options.configFile === undefined && (path === resolve(options.filePath) || path.endsWith('.csc'))) {
-        const dependency = loadProjectConfig(path, { host: nodeCompilerHost });
-        if (dependency.profile !== 'compatible') {
-          throw new CompilerProfileError('PROFILE_MISMATCH',
-            `El módulo '${path}' pertenece al perfil '${dependency.profile}', no a 'compatible' (usa --project para una selección explícita)`,
-            dependency.filePath ?? path);
-        }
-      }
-      return nodeCompilerHost.readFile(path);
-    },
-  };
 }
 
 function rootOf(paths: string[]): string {
@@ -260,7 +239,7 @@ export function runCompatibleCommand(options: CommandOptions): number {
       "El formateador del perfil 'compatible' todavía no está implementado", options.config.filePath);
   }
   if (!/\.(?:csc|mjs)$/.test(options.filePath)) throw new Error('El perfil compatible requiere una entrada .csc o .mjs.');
-  const compiler = createCompatibleCompiler({ host: compatibleHost(options) });
+  const compiler = createCompatibleCompiler({ host: createCompatibleProjectHost(options.filePath, { configFile: options.configFile }) });
   if (options.command === 'check') {
     const project = compiler.checkProject(options.filePath);
     reportAst(project, options.showAst);

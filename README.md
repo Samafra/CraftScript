@@ -10,7 +10,7 @@ históricas del desarrollo.
 La fase I amplía el objetivo: mantener el compilador propio y las funciones
 actuales mientras se desarrolla un perfil compatible con TypeScript, JSX,
 React y Vite. La versión de referencia inicial es TypeScript 7.0.2.
-Desde I.2.K la CLI admite un perfil ECMAScript compatible experimental;
+Desde I.2.K la CLI y desde I.2.L Vite admiten un perfil ECMAScript compatible experimental;
 la sintaxis y el checker TypeScript completos todavía no están implementados.
 
 En el clon del repositorio, `npm run audit:typescript` comprueba la línea
@@ -95,8 +95,8 @@ La tokenización no certifica que un programa sea sintáctica o semánticamente
 válido. `scanSource` conserva su contrato no contextual: `/` se trata como
 puntuación (o comentario) y las plantillas compatibles requieren el
 scanner incremental de I.2.B. `createCompiler({ profile: 'compatible' })`,
-Vite y LSP continúan rechazando ese perfil en su API histórica. La CLI
-dispone de un adaptador explícito desde I.2.K. No hay fallback a
+y LSP continúan rechazando ese perfil en su API histórica. La CLI
+y Vite disponen de adaptadores explícitos desde I.2.K e I.2.L. No hay fallback a
 TypeScript ni al parser nativo.
 
 Ejemplo ejecutable con el compilador nativo que consume la nueva API. Se
@@ -217,16 +217,16 @@ división para continuarla; consume las llaves de interpolación mediante
 Emite `PARSER_ERROR` para fallos sintácticos de su subconjunto y conserva
 los diagnósticos `LEXER_ERROR` del scanner.
 
-**Límites tras I.2.K:** todavía no se admite sintaxis de tipos TypeScript,
+**Límites tras I.2.L:** todavía no se admite sintaxis de tipos TypeScript,
 JSX ni decoradores. Se comprueban las colisiones de declaraciones y
 exportaciones del módulo (I.2.G) y la gramática interna de regexp (I.2.H).
 I.2.I expone emisión estructural ECMAScript por API e I.2.J enlaza
 módulos ESM locales explícitos mediante un compilador experimental propio.
-I.2.K integra este motor en run, build y check de la CLI. Quedan
+I.2.K integra este motor en run, build y check de la CLI; I.2.L en Vite. Quedan
 pendientes la resolución estática de símbolos ordinarios y módulos
 externos, transformaciones de target y el checker. Por tanto no es
 un validador completo de programas ECMAScript. `createCompiler({ profile:
-'compatible' })`, Vite, LSP y fmt mantienen el rechazo explícito.
+'compatible' })`, LSP y fmt mantienen el rechazo explícito.
 El AST nativo y su checker siguen intactos.
 
 El ejemplo nativo analiza y muestra la forma del nuevo AST:
@@ -492,7 +492,7 @@ parser; no se garantiza la emisión de transformaciones arbitrarias.
 No hay selección de target, resolución de módulos, JSX, borrado de
 tipos ni checker compatible. El emisor aislado conserva los specifiers
 por defecto; I.2.K añade una opción explícita para reescribir literales
-de módulo con mapas correctos. Vite, LSP y fmt siguen reservados.
+de módulo con mapas correctos. I.2.L integra Vite sin reescribir los specifiers; LSP y fmt siguen reservados.
 
 ```sh
 npm run build
@@ -559,8 +559,8 @@ La matriz de referencia usa Node solo en tests.
 
 El motor explícito no descubre configuración y no cambia el punto
 de entrada histórico `createCompiler({ profile: 'compatible' })`,
-Vite ni LSP: esos adaptadores siguen rechazando el perfil compatible.
-La CLI dispone de un adaptador propio desde I.2.K.
+ni LSP: esos puntos de entrada siguen rechazando el perfil compatible.
+CLI y Vite disponen de adaptadores propios desde I.2.K e I.2.L.
 Esto no es aún compatibilidad TypeScript o JSX.
 
 ```sh
@@ -626,7 +626,7 @@ node dist/ejemplo-compatible/main.mjs
 ```
 
 Los comandos run y node imprimen `Perfil compatible: 42`. No se
-habilita el motor en Vite, LSP ni la API nativa histórica; tampoco se
+habilita el motor en LSP ni la API nativa histórica; Vite se integra en I.2.L. Tampoco se
 implementan tipos TypeScript, JSX, downlevel ni resolución estática
 de paquetes por esta integración.
 
@@ -646,7 +646,7 @@ config (o con `{}`) se usa el perfil nativo; no se mezclan configuraciones
 de carpetas ascendentes. Solo se acepta JSON estricto (se admite BOM de
 UTF-8) y la propiedad `profile`. Los valores válidos son `native` y
 `compatible`. Desde I.2.K la CLI selecciona el nuevo motor para
-run, build y check; fmt, LSP y el API histórico siguen reservados.
+run, build y check; desde I.2.L Vite también lo selecciona. Fmt, LSP y el API histórico siguen reservados.
 No se ofrecen resultados de tipos nativos en el perfil compatible. Los perfiles
 desconocidos, opciones desconocidas y configuraciones ilegibles o inválidas
 producen errores; no se aplica un fallback silencioso.
@@ -691,7 +691,7 @@ diagnósticos múltiples ni posiciones precisas de las propiedades JSON.
 Los cambios guardados de `craftscript.json` dentro del workspace disparan
 una revalidación; fuera de él se relee el config en la siguiente operación.
 
-## Integración experimental con Vite (I.1.C)
+## Integración experimental con Vite (I.1.C e I.2.L)
 
 El subpath ESM `craftscript/vite` ofrece `craftscriptVite()`. Vite 7.3.8 se
 fija como **dependencia de desarrollo** de la prueba de integración; el
@@ -734,12 +734,12 @@ export default defineConfig({
 ```
 
 El plugin transforma archivos `.csc` locales usando el compilador propio.
-Los imports internos, con o sin extensión, enlazan a la fuente `.csc`;
+En perfil nativo los imports internos, con o sin extensión, enlazan a la fuente `.csc`;
 Vite resuelve y empaqueta los JS externos y paquetes npm declarados. Los
 archivos JS/TS y las importaciones especiales `?raw`/`?url` de Vite no
 se transforman con CraftScript. Se descubre `craftscript.json`; también
 se admite `craftscriptVite({configFile: 'otro.json'})` relativo a la raíz
-de Vite, o una ruta absoluta. El perfil compatible sigue siendo rechazado.
+de Vite, o una ruta absoluta. Desde I.2.L se admite el perfil compatible.
 En desarrollo se utiliza la raíz física del proyecto si se accede mediante
 un enlace simbólico (como `/var` en macOS), manteniendo las restricciones
 de acceso del servidor y las rutas autorizadas explícitamente.
@@ -756,12 +756,48 @@ con recarga completa de cambios CSC (no HMR granular ni Fast Refresh).
 Los cambios de configuración añadida/eliminada o fuera del proyecto
 pueden requerir reiniciar el servidor. No hay aún transformación aislada
 sin checker, optimización de dependencias certificada en todos los casos,
-SSR, aliases CSC de Vite, JSX, React ni semántica TypeScript compatible.
+SSR certificado, JSX, React ni semántica TypeScript compatible. En el perfil nativo no se admiten aliases CSC de Vite.
 Las rutas CSC con caracteres reservados de URL (`?`, `#`, `%`) quedan
 fuera de esta primera integración. El ejemplo no requiere paquetes React
 ni tipos del DOM. Las pruebas automáticas verifican HTTP real, empaquetado,
 mapas, ejecución del JS y recuperación de diagnósticos; la validación
 visual queda para el navegador del usuario.
+
+### Perfil ECMAScript compatible en Vite (I.2.L)
+
+Para seleccionar el motor ECMAScript propio crea `craftscript.json` con
+`{"profile":"compatible"}`. El plugin sigue siendo `craftscriptVite()`.
+El ejemplo usa DOM, callbacks, `.map` y `.reduce` directamente desde
+CSC compatible, sin declaraciones nativas ni TypeScript como fallback.
+
+```sh
+npm run example:vite:compatible:build
+npm run example:vite:compatible:dev
+```
+
+El build produce `examples/vite-compatible/dist/` con mapas de origen;
+en la URL local del servidor se muestra **42** y el botón repite el cálculo.
+
+- `createCompatibleCompiler().transformSource(source, filePath, overrides?)`
+  retorna `EcmaTransformedModule` con código, mapa, dependencias transitivas
+  y el grafo comprobado. No escribe archivos ni emite las dependencias.
+- Se comprueban los enlaces locales estáticos relativos explícitos
+  `.csc` y `.mjs` sin atributos ni semántica URL, preservando specifiers.
+  Los CSC deben compartir perfil en detección automática; la configuración
+  explícita prevalece. Los MJS explícitos se analizan como ESM.
+- Vite conserva la resolución de paquetes, JS/TS, CSS, aliases delegados,
+  imports dinámicos y consultas `?raw`/`?url`. Estos no forman parte del
+  enlace estático propio; Vite transforma por separado los CSC solicitados.
+  No se infieren extensiones CSC en el perfil compatible.
+- Se rechazan redirecciones de enlaces locales ya comprobados a otro
+  archivo y grafos que nombren dos veces un mismo archivo físico mediante
+  enlaces simbólicos. No se certifican combinaciones arbitrarias de plugins
+  que alteren el contenido de las fuentes.
+- Los cambios, altas y bajas en dependencias observadas y configuraciones
+  dentro del proyecto invalidan el grafo de Vite y disparan recarga completa.
+  Fuentes/configs ausentes fuera de la raíz pueden requerir reinicio.
+  No hay HMR granular, Fast Refresh ni comprobación de tipos TypeScript.
+
 
 ## Requisitos
 

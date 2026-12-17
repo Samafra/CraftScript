@@ -258,6 +258,10 @@ const virtualGraph = new Map([
 const linked = compatible.checkProject(entryJs, virtualGraph);
 assert.deepEqual(linked.resolveExport(entryJs, 'answer'), {kind:'resolved', filePath:depJs, bindingName:'n'});
 assert.equal('code' in linked.modules.get(entryJs), false);
+const transformedCompatible = compatible.transformSource(virtualGraph.get(entryJs), entryJs, virtualGraph);
+assert.deepEqual(transformedCompatible.dependencies, [depJs]);
+assert.deepEqual(transformedCompatible.map.sourcesContent, [virtualGraph.get(entryJs)]);
+assert.equal(transformedCompatible.project.resolveExport(entryJs, 'answer').kind, 'resolved');
 const compatibleGraph = compatible.compileProject(entryJs, virtualGraph);
 assert.equal(compatibleGraph.modules.get(entryJs).bindings[0].resolution.kind, 'resolved');
 assert.equal((await import('data:text/javascript,'+encodeURIComponent(compatibleGraph.modules.get(depJs).code))).n, 42);
@@ -309,7 +313,7 @@ import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadPr
   scanSource, createContextualScanner, parseEcmaSource, emitEcmaProgram, emitEcmaSource, TokenType, type ScannedToken,
   type EcmaEmitOptions, type EcmaEmitResult, type EcmaSourceEmission,
   type CompatibleCompiler, type CompatibleCompilerOptions, type EcmaLinkedProject, type EcmaCompiledProject,
-  type EcmaLinkedModule, type EcmaCompiledModule, type EcmaExportResolution, type EcmaModuleRequest, type EcmaBindingCheck,
+  type EcmaLinkedModule, type EcmaCompiledModule, type EcmaTransformedModule, type EcmaExportResolution, type EcmaModuleRequest, type EcmaBindingCheck,
   type EcmaProgram, type EcmaExpression, type EcmaBinaryOperator,
   type EcmaParameter, type EcmaImportDeclaration, type EcmaImportBinding, type EcmaExportDeclaration,
   type EcmaBindingTarget, type EcmaArrayPattern, type EcmaPatternElement, type EcmaForOf, type EcmaCatchClause,
@@ -331,6 +335,7 @@ const emittedMapVersion: number = emitted.map.version;
 const compatibleOptions: CompatibleCompilerOptions = {host};
 const compatible: CompatibleCompiler = createCompatibleCompiler(compatibleOptions);
 const compatibleMod: EcmaCompiledModule = compatible.compileSource('export const answer=42;', 'virtual.mjs');
+const transformedCompatible: EcmaTransformedModule = compatible.transformSource('export const answer=42;', 'virtual.mjs');
 const compatibleLinked: EcmaLinkedProject = compatible.checkProject(compatibleMod.filePath, new Map([[compatibleMod.filePath,'export const answer=42;']]));
 const compatibleGraph: EcmaCompiledProject = compatible.compileProject(compatibleMod.filePath, new Map([[compatibleMod.filePath,'export const answer=42;']]));
 const compatibleLinkedMod: EcmaLinkedModule = compatibleLinked.modules.get(compatibleMod.filePath)!;
@@ -502,6 +507,7 @@ import assert from 'node:assert/strict';
 import { build } from ${JSON.stringify(vite)};
 import { craftscriptVite } from 'craftscript/vite';
 import { join } from 'node:path';
+import { writeFileSync } from 'node:fs';
 const root = ${JSON.stringify(project)};
 const outputs = await build({
   root, configFile: false, logLevel: 'silent', plugins: [craftscriptVite()],
@@ -511,10 +517,25 @@ const output = Array.isArray(outputs) ? outputs[0] : outputs;
 const chunk = output.output.find(file => file.type === 'chunk');
 assert.ok(chunk.map.sources.some(source => source.endsWith('dep.csc')));
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(chunk.code))).result, 42);
+writeFileSync(join(root, 'craftscript.json'), '{"profile":"compatible"}');
+writeFileSync(join(root, 'dep.csc'), 'export {twice} from "./bridge.mjs";');
+writeFileSync(join(root, 'bridge.mjs'), 'export function twice(n){return n*2;}');
+writeFileSync(join(root, 'main.csc'), 'import {twice} from "./dep.csc"; export const result=twice(21);');
+const config = {
+  root, configFile: false, logLevel: 'silent', plugins: [craftscriptVite()],
+  build: { write: false, minify: false, sourcemap: true, lib: { entry: join(root,'main.csc'), formats: ['es'], fileName:'bundle' } }
+};
+const compatibleOutputs = await build(config);
+const compatibleOutput = Array.isArray(compatibleOutputs) ? compatibleOutputs[0] : compatibleOutputs;
+const compatibleChunk = compatibleOutput.output.find(file => file.type === 'chunk');
+assert.ok(compatibleChunk.map.sources.some(source => source.endsWith('bridge.mjs')));
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(compatibleChunk.code))).result, 42);
+writeFileSync(join(root, 'bridge.mjs'), 'export const other=1;');
+await assert.rejects(() => build(config), /MODULE_LINK_ERROR/);
 process.stdout.write('Vite OK');
 `);
   assert.equal(successful(node([script], install), 'Vite y adaptador instalado'), 'Vite OK');
-  console.log('Adaptador craftscript/vite instalado: build ESM, dependencias CSC y mapas correctos.');
+  console.log('Adaptador craftscript/vite instalado: builds ESM nativo y compatible, enlaces, diagnósticos y mapas correctos.');
 }
 
 function smokeCli(install, workspace, installedManifest) {

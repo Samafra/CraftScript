@@ -463,7 +463,7 @@ ciclo real y verificación de paquete instalado.
 ### 2.14 Adaptador CLI compatible (I.2.K)
 
 `cli.ts` descubre config antes de seleccionar el adaptador. El contrato
-histórico del compilador sigue siendo nativo para Vite, LSP y fmt.
+histórico del compilador sigue siendo nativo para LSP y fmt. I.2.L añade un adaptador explícito para Vite.
 `cli-compatible.ts` consume el AST y grafo propios sin convertirlos a
 CompiledModule nativo. El host verifica el perfil efectivo de .csc
 automáticos, no el de .mjs; --project explícito es autoritativo.
@@ -498,6 +498,34 @@ rutas relativas a salida física (absolutas en run) para soportar
 alias /var de macOS. El motor y AST nativos, formato y el corpus I.0
 quedan intactos.
 
+
+
+### 2.15 Adaptador Vite compatible (I.2.L)
+
+El plugin descubre configuración desde la fuente y elige explícitamente
+el compilador nativo o el ECMAScript compatible. CLI y Vite comparten
+`createCompatibleProjectHost` para rechazar mezclas de perfil en los
+CSC enlazados automáticamente. Un config explícito controla el grafo;
+los MJS se analizan como módulos ECMAScript.
+
+`transformSource` de la API compatible aplica el texto actual como
+override prioritario, enlaza el grafo estático completo y emite solo
+la entrada con mapa V3, sin reubicar specifiers ni escribir salidas.
+Vite conserva la resolución y el empaquetado. Para cada enlace local
+comprobado se contrasta el destino físico con su resolver: un alias
+contradictorio o una identidad física duplicada producen un diagnóstico
+MODULE_LINK_ERROR. Los enlaces delegados son responsabilidad de Vite.
+
+El host observado registra fuentes y configs incluso cuando falla el
+enlace; hotUpdate de Vite 7 invalida los módulos por entorno en cambios,
+altas y bajas, con recarga completa en cliente. Se mantienen los límites
+de acceso configurados y la normalización de raíces simbólicas de I.1.C.
+El adaptador no convierte JS/TS/MJS ni peticiones raw/url. Importaciones
+dinámicas literales pueden crear chunks CSC mediante Vite, pero no
+forman parte del grafo estático propio. Se comprueban build, HTTP real,
+recuperación del watcher, mapas y paquete instalado; JSX, React, LSP y
+checker TypeScript compatible siguen pendientes. No cambia la versión
+candidata ni el corpus I.0.
 
 ## 3. Estructura del Repositorio
 

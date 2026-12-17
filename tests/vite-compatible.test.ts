@@ -1,0 +1,235 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, symlinkSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { it } from 'node:test';
+import { build, createServer, type InlineConfig, type Plugin } from 'vite';
+import { createCompatibleCompiler, toCompilerDiagnostic } from '../src/index.js';
+import { craftscriptVite } from '../src/vite.js';
+
+function file(path: string, text: string) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+}
+async function fixture(action: (dir: string) => Promise<void>) {
+  const dir = mkdtempSync(join(tmpdir(), 'craft-vite-compatible-'));
+  try { await action(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+const compatibleConfig = '{"profile":"compatible"}';
+
+it('I.2.L: transformar una fuente virtual mantiene los specifiers, el mapa y el grafo sin escribir', () => {
+  const main = resolve('virtual', 'main.csc');
+  const dep = resolve('virtual', 'con espacio', 'dep.csc');
+  const bridge = resolve('virtual', 'bridge.mjs');
+  const source = 'import { answer } from "./con espacio/dep.csc"; export const result=answer;';
+  const overlays = new Map([
+    [main, 'export const incorrect = 1;'],
+    [dep, 'export { answer } from "../bridge.mjs";'],
+    [bridge, 'import "./main.csc"; export const answer=42;'],
+  ]);
+  const compiler = createCompatibleCompiler({ host: {
+    fileExists: () => false, readFile: path => { throw Error('Lectura inesperada: ' + path); },
+  } });
+  const result = compiler.transformSource(source, main, overlays);
+  assert.equal(result.filePath, main);
+  assert.deepEqual(new Set(result.dependencies), new Set([dep, bridge]));
+  assert.match(result.code, /from "\.\/con espacio\/dep\.csc"/);
+  assert.equal(result.project.modules.size, 3);
+  assert.deepEqual(result.map.sourcesContent, [source]);
+  assert.deepEqual(result.map.sources, [main]);
+  assert.ok(result.map.mappings);
+  assert.equal(overlays.get(main), 'export const incorrect = 1;');
+  assert.throws(() => compiler.transformSource(source, main, new Map([...overlays, [bridge, 'export const other=1;']])),
+    (error: unknown) => {
+      const d = toCompilerDiagnostic(error);
+      return d.code === 'MODULE_LINK_ERROR' && d.filePath === main;
+    });
+});
+
+function project(dir: string) {
+  const main = join(dir, 'src', 'main.csc');
+  const dep = join(dir, 'src', 'con espacio', 'dep.csc');
+  const bridge = join(dir, 'src', 'bridge.mjs');
+  const config = join(dir, 'craftscript.json');
+  const bridgeSource = 'export const value=21;';
+  const text = 'import {value} from "./con espacio/dep.csc"; export const result=[value].map(n=>n*2)[0];';
+  file(main, text);
+  file(dep, 'export {value} from "../bridge.mjs";');
+  file(bridge, bridgeSource);
+  file(config, compatibleConfig);
+  file(join(dir, 'package.json'), '{"type":"module"}');
+  file(join(dir, 'index.html'), '<!doctype html><script type="module" src="/src/main.csc"></script>');
+  return { main, dep, bridge, config, text, bridgeSource };
+}
+function buildConfig(dir: string, main: string, plugin: Plugin = craftscriptVite()): InlineConfig {
+  return { root: dir, configFile: false, logLevel: 'silent', plugins: [plugin],
+    build: { write: false, sourcemap: true, minify: false,
+      lib: { entry: main, formats: ['es'], fileName: 'bundle' } } };
+}
+
+it('I.2.L: build ESM real con reexports, ciclo, paquete, alias delegado, raw y source maps', async () => fixture(async dir => {
+  const { main, dep, bridge } = project(dir);
+  const source = 'import {value} from "./con espacio/dep.csc"; import {x} from "@alias"; import {y} from "fixture-esm"; import raw from "./raw.csc?raw"; export const result=value+x+y+raw.length;';
+  file(main, source);
+  file(bridge, 'import "./main.csc"; export const value=21;');
+  file(join(dir, 'src', 'other.js'), 'export const x=10;');
+  file(join(dir, 'src', 'raw.csc'), '@raw');
+  file(join(dir, 'node_modules', 'fixture-esm', 'package.json'), '{"name":"fixture-esm","type":"module","exports":"./entry.js"}');
+  file(join(dir, 'node_modules', 'fixture-esm', 'entry.js'), 'export const y=7;');
+  const built = await build({ ...buildConfig(dir, main), resolve: { alias: { '@alias': join(dir, 'src', 'other.js') } } });
+  const output = Array.isArray(built) ? built[0] : built;
+  assert.ok(output && 'output' in output);
+  const chunk = output.output.find(f => f.type === 'chunk');
+  assert.ok(chunk?.type === 'chunk' && chunk.map);
+  assert.ok(chunk.map.sourcesContent?.includes(source));
+  assert.ok(chunk.map.sourcesContent?.includes(readFileSync(bridge, 'utf8')));
+  assert.equal((await import('data:text/javascript,' + encodeURIComponent(chunk.code))).result, 42);
+  assert.equal(readFileSync(main, 'utf8'), source);
+  assert.equal(readFileSync(dep, 'utf8'), 'export {value} from "../bridge.mjs";');
+}));
+
+it('I.2.L: Vite incorpora import dinámico literal CSC no perteneciente al grafo estático', async () => fixture(async dir => {
+  const { main } = project(dir);
+  file(main, 'export async function result(){const {value}=await import("./lazy.csc"); return value*2;}');
+  file(join(dir, 'src', 'lazy.csc'), 'export const value=21;');
+  const options = buildConfig(dir, main);
+  const built = await build({ ...options, build: { ...options.build, write: true, outDir: join(dir, 'dist') } });
+  const output = Array.isArray(built) ? built[0] : built;
+  assert.ok(output && 'output' in output);
+  const entry = output.output.find(f => f.type === 'chunk' && f.isEntry);
+  assert.ok(entry?.type === 'chunk');
+  assert.ok(output.output.some(f => f.type === 'chunk' && f.isDynamicEntry));
+  const module = await import(pathToFileURL(join(dir, 'dist', entry.fileName)).href);
+  assert.equal(await module.result(), 42);
+}));
+
+it('I.2.L: errores de enlace, parser y perfil son diagnósticos; configuración explícita gobierna el grafo', async () => fixture(async dir => {
+  const { main, dep, bridge, bridgeSource } = project(dir);
+  file(bridge, 'export const missing=21;');
+  await assert.rejects(() => build(buildConfig(dir, main)), /MODULE_LINK_ERROR.*dep\.csc/s);
+  file(bridge, 'export const value=;');
+  await assert.rejects(() => build(buildConfig(dir, main)), /PARSER_ERROR.*bridge\.mjs/s);
+  file(bridge, bridgeSource);
+  file(join(dirname(dep), 'craftscript.json'), '{"profile":"native"}');
+  await assert.rejects(() => build(buildConfig(dir, main)), /PROFILE_MISMATCH/);
+  file(join(dir, 'alternate.json'), compatibleConfig);
+  assert.ok(await build(buildConfig(dir, main, craftscriptVite({ configFile: 'alternate.json' }))));
+}));
+
+it('I.2.L: se rechaza un alias Vite que contradice un enlace local ya comprobado', async () => fixture(async dir => {
+  const { main } = project(dir);
+  const other = join(dir, 'src', 'other.csc');
+  file(other, 'export const value=99;');
+  await assert.rejects(() => build({ ...buildConfig(dir, main), resolve: {
+    alias: [{ find: './con espacio/dep.csc', replacement: other }],
+  } }), /MODULE_LINK_ERROR.*destino distinto/s);
+}));
+
+it('I.2.L: no se comprueba dos veces con distinta identidad un módulo físico enlazado', async () => fixture(async dir => {
+  const { main, bridge } = project(dir);
+  const alternate = join(dir, 'src', 'alternate.mjs');
+  symlinkSync(bridge, alternate, 'file');
+  file(main, 'import {value} from "./bridge.mjs"; import {value as other} from "./alternate.mjs"; export const result=value+other;');
+  await assert.rejects(() => build(buildConfig(dir, main)), /MODULE_LINK_ERROR.*mismo archivo físico/s);
+}));
+
+it('I.2.L: HTTP real desde raíz simbólica, mapas, raw, url e invalidación al editar, borrar y restaurar dependencias y config', async () => fixture(async dir => {
+  const physical = join(realpathSync(dir), 'physical');
+  const alias = join(realpathSync(dir), 'alias');
+  const { bridge, config, text, bridgeSource } = project(physical);
+  symlinkSync(physical, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  file(join(physical, 'src', 'raw.csc'), '@raw');
+  const server = await createServer({
+    root: alias, configFile: false, logLevel: 'silent', plugins: [craftscriptVite()],
+    optimizeDeps: { noDiscovery: true, include: [] },
+    server: { host: '127.0.0.1', port: 5189, strictPort: false, fs: { allow: ['.'] } },
+  });
+  try {
+    await server.listen();
+    const address = server.httpServer!.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port;
+    const url = base + '/src/main.csc';
+    const request = (url: string) => fetch(url, { signal: AbortSignal.timeout(10000), headers: { Connection: 'close' } });
+    const initial = await request(url);
+    assert.equal(initial.status, 200);
+    assert.match(initial.headers.get('content-type') ?? '', /javascript/);
+    const code = await initial.text();
+    const map = /sourceMappingURL=data:application\/json;base64,([A-Za-z0-9+/=]+)/.exec(code)?.[1];
+    assert.ok(map);
+    assert.ok(JSON.parse(Buffer.from(map, 'base64').toString('utf8')).sourcesContent.includes(text));
+    const depImport = /from "([^"]+dep\.csc[^"]*)"/.exec(code)?.[1];
+    assert.ok(depImport);
+    const depResponse = await request(new URL(depImport, base).href);
+    assert.equal(depResponse.status, 200);
+    assert.match(await depResponse.text(), /bridge\.mjs/);
+    const raw = await request(base + '/src/raw.csc?raw&import');
+    assert.equal(raw.status, 200);
+    assert.match(await raw.text(), /export default "@raw"/);
+    const urlImport = await request(base + '/src/raw.csc?url&import');
+    assert.equal(urlImport.status, 200);
+    assert.match(await urlImport.text(), /export default "\/src\/raw\.csc"/);
+    async function waitForStatus(status: number) {
+      const deadline = Date.now() + 10000;
+      let observed = 0;
+      while (Date.now() < deadline) {
+        const response = await request(url);
+        observed = response.status;
+        const body = await response.text();
+        if (observed === status) return body;
+        await new Promise(r => setTimeout(r, 100));
+      }
+      assert.fail(`Esperaba HTTP ${status}, último resultado ${observed}`);
+    }
+    await new Promise(r => setTimeout(r, 200));
+    file(join(alias, 'src', 'bridge.mjs'), 'export const other=21;');
+    assert.match(await waitForStatus(500), /MODULE_LINK_ERROR/);
+    file(bridge, bridgeSource);
+    assert.match(await waitForStatus(200), /export const result/);
+    rmSync(bridge);
+    assert.match(await waitForStatus(500), /MODULE_LINK_ERROR/);
+    file(bridge, bridgeSource);
+    assert.match(await waitForStatus(200), /export const result/);
+    file(config, '{"profile":"invalido"}');
+    assert.match(await waitForStatus(500), /INVALID_PROFILE/);
+    file(config, compatibleConfig);
+    assert.match(await waitForStatus(200), /export const result/);
+  } finally { await server.close(); }
+}));
+
+it('I.2.L: el ejemplo HTML compatible calcula 42 y ejecuta el callback', async () => {
+  const built = await build({
+    root: resolve('examples/vite-compatible'), configFile: false, logLevel: 'silent',
+    plugins: [craftscriptVite()], build: { write: false, sourcemap: true, minify: false },
+  });
+  const result = Array.isArray(built) ? built[0] : built;
+  assert.ok(result && 'output' in result);
+  const html = result.output.find(f => f.type === 'asset' && f.fileName === 'index.html');
+  assert.ok(html?.type === 'asset');
+  assert.match(String(html.source), /assets\/[^"]+\.js/);
+  const chunk = result.output.find(f => f.type === 'chunk');
+  assert.ok(chunk?.type === 'chunk');
+  const label = { textContent: '' };
+  let click: (() => void) | undefined;
+  const button = { addEventListener(event: string, handler: () => void) {
+    assert.equal(event, 'click');
+    click = handler;
+  } };
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: {
+    createElement() { return { relList: { supports: () => true } }; },
+    getElementById(id: string) { return id === 'resultado' ? label : button; },
+  } });
+  try {
+    await import('data:text/javascript,' + encodeURIComponent(chunk.code));
+    assert.equal(label.textContent, '42');
+    label.textContent = '';
+    assert.ok(click);
+    click();
+    assert.equal(label.textContent, '42');
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'document', original);
+    else Reflect.deleteProperty(globalThis, 'document');
+  }
+});

@@ -31,7 +31,9 @@
     "release:prepare": "node scripts/prepare-release.mjs",
     "release:verify": "node scripts/verify-release.mjs",
     "example:vite:dev": "npm run build && vite --config examples/vite-app/vite.config.mjs",
-    "example:vite:build": "npm run build && vite build --config examples/vite-app/vite.config.mjs"
+    "example:vite:build": "npm run build && vite build --config examples/vite-app/vite.config.mjs",
+    "example:vite:compatible:dev": "npm run build && vite --config examples/vite-compatible/vite.config.mjs",
+    "example:vite:compatible:build": "npm run build && vite build --config examples/vite-compatible/vite.config.mjs"
   },
   "keywords": [],
   "author": "",

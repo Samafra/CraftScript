@@ -29,5 +29,5 @@ export { emitEcmaProgram, emitEcmaSource } from './codegen/ecmascript-emitter.js
 export type { EcmaEmitOptions, EcmaEmitResult, EcmaSourceEmission } from './codegen/ecmascript-emitter.js';
 // I.2.J: pipeline experimental de módulo ESM con contrato propio.
 export { createCompatibleCompiler } from './compiler/compatible.js';
-export type { CompatibleCompiler, CompatibleCompilerOptions, EcmaCompiledModule, EcmaCompiledProject } from './compiler/compatible.js';
+export type { CompatibleCompiler, CompatibleCompilerOptions, EcmaCompiledModule, EcmaCompiledProject, EcmaTransformedModule } from './compiler/compatible.js';
 export type { EcmaLinkedModule, EcmaLinkedProject, EcmaModuleRequest, EcmaBindingCheck, EcmaExportResolution } from './compiler/ecmascript-linker.js';

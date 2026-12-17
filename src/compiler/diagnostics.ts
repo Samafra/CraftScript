@@ -4,6 +4,7 @@ const phaseCodes = {
   Lexer: 'LEXER_ERROR',
   Parser: 'PARSER_ERROR',
   TypeChecker: 'TYPE_CHECKER_ERROR',
+  ModuleLinker: 'MODULE_LINK_ERROR',
   Codegen: 'CODEGEN_ERROR',
 } as const;
 

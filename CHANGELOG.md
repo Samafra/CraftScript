@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.2.J: pipeline experimental createCompatibleCompiler con contrato ECMAScript independiente, grafo local estático .csc/.mjs y overrides, ciclos, enlace de exports y stars, diagnósticos MODULE_LINK_ERROR y dependencias delegadas explícitas. Matriz de enlace contra Node, ejecución ESM y ejemplo CSC instalado. Sin activar adaptadores compatibles ni alterar el perfil nativo.
+
 - I.2.I: emisión estructural ECMAScript a JavaScript ESM desde AST propio mediante emitEcmaSource y emitEcmaProgram, mapas V3 con contenido fuente, pruebas de ida/vuelta y ejecución, y ejemplo CSC instalado. API experimental separada; sin activar el perfil compatible.
 
 - I.2.H: analizador propio de gramática interna de RegExp ECMAScript, con grupos, aserciones, cuantificadores, referencias, escapes, rangos, propiedades Unicode 17.0 y conjuntos v; diagnósticos dentro del patrón, matrices diferenciales y ejemplo CSC instalado. Datos Unicode estáticos con aviso MIT; no se incorpora un motor de RegExp ni se activa el compilador compatible.

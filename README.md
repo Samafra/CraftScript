@@ -215,11 +215,13 @@ división para continuarla; consume las llaves de interpolación mediante
 Emite `PARSER_ERROR` para fallos sintácticos de su subconjunto y conserva
 los diagnósticos `LEXER_ERROR` del scanner.
 
-**Límites tras I.2.I:** todavía no se admite sintaxis de tipos TypeScript,
+**Límites tras I.2.J:** todavía no se admite sintaxis de tipos TypeScript,
 JSX ni decoradores. Se comprueban las colisiones de declaraciones y
-exportaciones del módulo (I.2.G) y la gramática interna de regexp (I.2.H),
-I.2.I expone emisión estructural ECMAScript por API, pero quedan pendientes
-la resolución de símbolos/módulos, las transformaciones y el checker. Por tanto no es
+exportaciones del módulo (I.2.G) y la gramática interna de regexp (I.2.H).
+I.2.I expone emisión estructural ECMAScript por API e I.2.J enlaza
+módulos ESM locales explícitos mediante un compilador experimental propio.
+Quedan pendientes la resolución de símbolos ordinarios y módulos externos,
+las transformaciones y el checker. Por tanto no es
 un validador completo de programas ECMAScript. El compilador
 `createCompiler({ profile: 'compatible' })`, CLI, Vite y LSP mantienen el
 rechazo explícito del perfil compatible. El AST nativo y su checker siguen
@@ -495,6 +497,76 @@ node build/cli.js run examples/emision-ecmascript/main.csc
 ```
 
 El ejemplo ejecuta expresamente el ESM generado en Node y muestra 42.
+
+## Canalización ECMAScript compatible y enlace de módulos (I.2.J)
+
+`createCompatibleCompiler({ host? })` selecciona explícitamente el motor
+experimental. Expone `profile: 'compatible'`, `parseSource`,
+`checkProject(entryFile, overrides?)`, `compileProject(entryFile, overrides?)`
+y `compileSource(source, filePath)`. No adapta los resultados al AST o
+checker nativos. `checkProject` analiza y enlaza sin emitir;
+`compileProject` añade JavaScript ESM y source maps a todo el grafo
+tras comprobar sus peticiones; `compileSource` devuelve el módulo de entrada.
+
+```js
+import { createCompatibleCompiler } from 'craftscript';
+import { resolve } from 'node:path';
+
+const entry = resolve('main.mjs');
+const dep = resolve('dep.mjs');
+const compiler = createCompatibleCompiler();
+const project = compiler.compileProject(entry, new Map([
+  [entry, 'export {n as answer} from "./dep.mjs";'],
+  [dep, 'export const n=42;'],
+]));
+console.log(project.resolveExport(entry, 'answer'));
+// { kind: 'resolved', filePath: rutaDeDep, bindingName: 'n' }
+console.log(project.modules.get(entry).code);
+```
+
+El grafo admite ciclos de módulos, bindings vivos y reexportaciones
+nombradas, default, namespace y star. Los nombres se decodifican, un
+export explícito prevalece sobre star, y los diamantes al mismo binding
+no son ambiguos. Un star ambiguo puede existir, pero importar o reexportar
+ese nombre provoca `MODULE_LINK_ERROR` con ruta y posición de la petición.
+Las comprobaciones de nombres se exponen en `module.bindings`; las
+peticiones estáticas en `module.requests`; los nombres conocidos
+en `module.exports`. `resolveExport` devuelve resolved, missing,
+ambiguous o deferred para un archivo del grafo. En el caso de las
+reexportaciones de namespace se expone el módulo destino y la identidad
+de la declaración en `namespaceExport`.
+
+**Alcance y decisiones:** solo se recorren specifiers relativos explícitos
+`./` o `../` con extensión `.csc` o `.mjs`, sin atributos, escapes URL,
+query, fragmento, controles ASCII ni barras invertidas. La identidad es la ruta absoluta
+normalizada por el host, no realpath. Paquetes, `.js`, URL, extensiones
+omitidas y demás peticiones delegadas no se leen ni se certifican:
+`target: null` y los enlaces nombrados afectados son deferred. Un star
+delegado puede añadir nombres que no figuren en exports. Los imports
+dinámicos no se recorren. Los overrides de ruta absoluta preceden al host
+y no hay caché entre compilaciones. No se resuelven globals ni se
+verifican tipos, TDZ o errores de ejecución; no se ejecuta la entrada.
+No se reescriben specifiers ni se escriben archivos (un consumidor de
+`.csc` debe proporcionar posteriormente su propio adaptador ESM).
+Por compatibilidad de runtime Node 22/24 se distinguen declaraciones
+`export * as x` independientes incluso si apuntan al mismo namespace,
+a diferencia de la identidad de namespace de ResolveExport de
+[ECMA-262 2025](https://tc39.es/ecma262/2025/multipage/ecmascript-language-scripts-and-modules.html#sec-source-text-module-records-resolveexport).
+La matriz de referencia usa Node solo en tests.
+
+El motor explícito no descubre configuración y no cambia el punto
+de entrada histórico `createCompiler({ profile: 'compatible' })`,
+configuración de proyectos, CLI, Vite ni LSP: esos adaptadores
+siguen rechazando el perfil compatible hasta tener un contrato común.
+Esto no es aún compatibilidad TypeScript o JSX.
+
+```sh
+npm run build
+node build/cli.js run examples/enlace-ecmascript/main.csc
+```
+
+El ejemplo crea un grafo temporal, ejecuta el ESM generado (42),
+detecta una exportación inexistente y elimina sus archivos temporales.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

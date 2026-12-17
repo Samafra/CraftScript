@@ -423,6 +423,43 @@ estructura de AST y aceptación del JS emitido; pruebas independientes
 ejecutan ESM y verifican mapas de origen, incluido el tarball instalado.
 
 
+### 2.13 Canalización compatible y enlace ESM local (I.2.J)
+
+`compiler/compatible.ts` expone createCompatibleCompiler con un contrato
+independiente del modelo nativo. Las operaciones parseSource,
+checkProject, compileSource y compileProject consumen el AST ECMAScript.
+El enlazador `compiler/ecmascript-linker.ts` construye registros de
+módulos y peticiones estáticas, importa y exporta nombres decodificados
+y conserva identidad de bindings. Carga iterativa del grafo y overrides
+antes del host; ninguna caché sobrevive a una llamada. La ruta absoluta
+normalizada es la identidad (sin realpath). Se analiza todo el grafo
+antes de enlazar y solo después se emite mediante I.2.I. Los ciclos
+estáticos son legales; no se evalúa ningún módulo ni se resuelve TDZ.
+
+ResolveExport distingue explícitos, alias a bindings importados,
+default y star; un conjunto visitado por consulta evita los ciclos de
+alias y star. Se comparan identidades, no nombres de valores. Un star
+no aporta default; los nombres ambiguos se enumeran pero solo un enlace
+que los solicite produce error. La declaración namespace conserva
+identidad propia para replicar Node 22/24, que rechaza ciertas colisiones
+independientes aunque el destino del namespace coincida (diferencia
+respecto de ResolveExport de ECMA-262). CheckProject registra los enlaces
+nombrados y estados; MODULE_LINK_ERROR diferencia origen y fase de
+parseo y fallos de infraestructura.
+
+Únicamente se resuelven rutas relativas .csc/.mjs explícitas sin
+atributos ni semántica URL; el resto se delega (target null). Los stars
+delegados impiden certificar nombres desconocidos; un resultado
+deferred no equivale a válido. Import dinámico queda intacto sin cargar
+el destino. No se resuelven símbolos ordinarios, paquetes, JS externo,
+tipos ni targets. Se preservan specifiers y no se escribe salida.
+CreateCompatibleCompiler es una entrada explícita; createCompiler,
+createProjectCompiler, CLI, Vite y LSP mantienen el contrato nativo y
+rechazo del perfil compatible. La matriz de 358 grafos usa
+SourceTextModule solo para enlazar en tests, además de ejecución de un
+ciclo real y verificación de paquete instalado.
+
+
 ## 3. Estructura del Repositorio
 
 ```text

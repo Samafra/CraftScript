@@ -2,7 +2,7 @@ export class CraftError extends Error {
   public filePath?: string;
 
   constructor(
-    public readonly phase: 'Lexer' | 'Parser' | 'TypeChecker' | 'Codegen',
+    public readonly phase: 'Lexer' | 'Parser' | 'TypeChecker' | 'ModuleLinker' | 'Codegen',
     message: string,
     public readonly line: number,
     public readonly column: number

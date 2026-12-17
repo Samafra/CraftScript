@@ -166,7 +166,7 @@ function smokeApi(install) {
   const script = join(install, 'api-check.mjs');
   writeFileSync(script, `
 import assert from 'node:assert/strict';
-import { createCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
+import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
   CompilerProfileError, CraftError, formatCraftScript, scanSource, createContextualScanner, parseEcmaSource, emitEcmaProgram, emitEcmaSource, TokenType } from 'craftscript';
 import { resolve } from 'node:path';
 import { craftscriptVite } from 'craftscript/vite';
@@ -247,6 +247,26 @@ assert.equal(em.map.file, 'result.mjs');
 assert.deepEqual(em.map.sourcesContent, ['export const answer=2**3+34;']);
 assert.equal(emitEcmaProgram(em.ast, em.map.sourcesContent[0], em.filePath).code, em.code);
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(em.code))).answer, 42);
+const compatible = createCompatibleCompiler();
+assert.equal(compatible.profile, 'compatible');
+const entryJs = resolve('i2j-main.mjs');
+const depJs = resolve('i2j-dep.mjs');
+const virtualGraph = new Map([
+  [entryJs, 'export {n as answer} from "./i2j-dep.mjs";'],
+  [depJs, 'export const n=42;'],
+]);
+const linked = compatible.checkProject(entryJs, virtualGraph);
+assert.deepEqual(linked.resolveExport(entryJs, 'answer'), {kind:'resolved', filePath:depJs, bindingName:'n'});
+assert.equal('code' in linked.modules.get(entryJs), false);
+const compatibleGraph = compatible.compileProject(entryJs, virtualGraph);
+assert.equal(compatibleGraph.modules.get(entryJs).bindings[0].resolution.kind, 'resolved');
+assert.equal((await import('data:text/javascript,'+encodeURIComponent(compatibleGraph.modules.get(depJs).code))).n, 42);
+assert.throws(() => compatible.compileProject(entryJs, new Map([
+  [entryJs, 'export {missing} from "./i2j-dep.mjs";'], [depJs, 'export const n=42;'],
+])), error => {
+  const d = toCompilerDiagnostic(error);
+  return d.code === 'MODULE_LINK_ERROR' && d.filePath === entryJs;
+});
 const regexBackslash = String.fromCharCode(92);
 const regexPattern = '(?<letra>' + regexBackslash + 'p{L}+)' + regexBackslash + 'k<letra>';
 const regexpAst = parseEcmaSource('const r=/' + regexPattern + '/u; const s=/[[a-z]--[aeiou]]/v;', 'regexp.mjs');
@@ -285,9 +305,11 @@ process.stdout.write('API OK');
   // y verificación del paquete; no está instalado en el prefijo aislado.
   const typed = join(install, 'api-check.mts');
   writeFileSync(typed, `
-import { createCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
+import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
   scanSource, createContextualScanner, parseEcmaSource, emitEcmaProgram, emitEcmaSource, TokenType, type ScannedToken,
   type EcmaEmitOptions, type EcmaEmitResult, type EcmaSourceEmission,
+  type CompatibleCompiler, type CompatibleCompilerOptions, type EcmaLinkedProject, type EcmaCompiledProject,
+  type EcmaLinkedModule, type EcmaCompiledModule, type EcmaExportResolution, type EcmaModuleRequest, type EcmaBindingCheck,
   type EcmaProgram, type EcmaExpression, type EcmaBinaryOperator,
   type EcmaParameter, type EcmaImportDeclaration, type EcmaImportBinding, type EcmaExportDeclaration,
   type EcmaBindingTarget, type EcmaArrayPattern, type EcmaPatternElement, type EcmaForOf, type EcmaCatchClause,
@@ -306,6 +328,18 @@ const emission: EcmaSourceEmission = emitEcmaSource('const n=2 ** 3;', 'virtual.
 const emitted: EcmaEmitResult = emitEcmaProgram(ast, 'const n=2 ** 3;', 'virtual.ts', emitOptions);
 const emittedCode: string = emission.code;
 const emittedMapVersion: number = emitted.map.version;
+const compatibleOptions: CompatibleCompilerOptions = {host};
+const compatible: CompatibleCompiler = createCompatibleCompiler(compatibleOptions);
+const compatibleMod: EcmaCompiledModule = compatible.compileSource('export const answer=42;', 'virtual.mjs');
+const compatibleLinked: EcmaLinkedProject = compatible.checkProject(compatibleMod.filePath, new Map([[compatibleMod.filePath,'export const answer=42;']]));
+const compatibleGraph: EcmaCompiledProject = compatible.compileProject(compatibleMod.filePath, new Map([[compatibleMod.filePath,'export const answer=42;']]));
+const compatibleLinkedMod: EcmaLinkedModule = compatibleLinked.modules.get(compatibleMod.filePath)!;
+const compatibleBinding: EcmaExportResolution = compatibleGraph.resolveExport(compatibleMod.filePath, 'answer');
+const compatibleRequests: readonly EcmaModuleRequest[] = compatibleLinkedMod.requests;
+const compatibleBindings: readonly EcmaBindingCheck[] = compatibleMod.bindings;
+// @ts-expect-error: no se ofrece el checker de tipos del perfil nativo.
+const incompatibleNodeTypes = compatibleMod.nodeTypes;
+
 const first = ast.body[0];
 if (first.kind === 'VariableDeclaration') {
   const value: EcmaExpression | null = first.declarations[0].init;
@@ -444,7 +478,12 @@ createCompiler({ profile: 'otro' });
   assert.deepEqual(successful(node([cli, 'run', emitExample], install), 'Ejemplo CSC de emisión instalado').trim().split(/\r?\n/),
     ['AST: Program', 'JavaScript:', 'export const doble = (n) => n * 2;', 'console.log(String(doble(21)));',
       'Mapa: ejemplo.mjs', 'Resultado: 42']);
-  console.log('API ESM, declaraciones TypeScript y ejemplos CSC de scanners/parser/emisión instalados correctos.');
+  const linkExample = join(install, 'enlace_ecmascript.csc');
+  writeFileSync(linkExample, readFileSync(join(root, 'examples', 'enlace-ecmascript', 'main.csc')));
+  assert.deepEqual(successful(node([cli, 'run', linkExample], install), 'Ejemplo CSC de enlace instalado').trim().split(/\r?\n/),
+    ['Perfil: compatible', 'Enlace: resolved', 'Nombre: valor', 'Mapa: entrada.mjs',
+      'Resultado: 42', 'Exportacion inexistente: MODULE_LINK_ERROR']);
+  console.log('API ESM, declaraciones TypeScript y ejemplos CSC de scanners/parser/emisión/enlace instalados correctos.');
 }
 
 // Probar el subpath publicado con Vite real. Vite se carga desde las

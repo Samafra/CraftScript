@@ -217,6 +217,16 @@ se subdividen en entregas pequeñas y revisables.
   matrices I.2.G, ejecución comparativa, módulos reales, mapa de error
   y smoke instalado. No preserva trivia ni transforma árboles arbitrarios.
   El perfil compatible sigue reservado; sin cambio en corpus I.0.
-- **Siguientes entregas I.2:** validación semántica y canalización del
-  perfil compatible, transformaciones y elección de objetivo. La API
-  experimental no implica soporte de programas TypeScript, JSX ni React.
+- **I.2.J — Canalización compatible experimental y enlace ESM local:**
+  `createCompatibleCompiler` conserva AST y resultados propios. Host y
+  overrides, carga del grafo antes de emitir, ciclos, imports nombrados,
+  reexports, stars, default, namespace, diagnósticos MODULE_LINK_ERROR y
+  resultados resolved/missing/ambiguous/deferred. Oráculo de 358 grafos
+  sin evaluar; política namespace de Node 22/24. Solo .csc/.mjs relativos
+  explícitos sin atributos ni semántica URL; los demás y el import
+  dinámico no se resuelven. No se cambian specifiers ni la CLI/Vite/LSP.
+  El corpus I.0 permanece fijo.
+- **Siguientes entregas I.2:** integración controlada del perfil compatible
+  en las herramientas, transformación de specifiers y objetivos de
+  emisión; posteriormente sintaxis y checker TypeScript. La API
+  experimental no implica soporte de JSX ni React.

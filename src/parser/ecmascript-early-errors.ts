@@ -113,6 +113,10 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail): void 
     if (!('kind' in value)) return;
 
     switch (value.kind) {
+      // La comprobación de ámbitos de valores no resuelve tipos ni los
+      // registra como bindings/exportaciones de ejecución.
+      case 'TsTypeAliasDeclaration':
+      case 'TsTypeAnnotation': return;
       case 'VariableDeclaration': {
         const node = value as EcmaVariableDeclaration;
         for (const id of declarationNames(node)) {

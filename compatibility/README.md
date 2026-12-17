@@ -257,7 +257,13 @@ se subdividen en entregas pequeñas y revisables.
   de CLI/Vite/LSP, pruebas de ejecución contra TypeScript y API estricta JS
   conservada. No comprueba tipos. Ver README y arquitectura (2.18).
 - **I.3.B — Sintaxis de tipos estructurales:** ampliar AST/parser con
-  alias, tipos de objeto y tuplas, antes de añadir la resolución/checker.
+  alias locales/exportados, tipos de objeto (propiedades/índices,
+  opcional/readonly) y tuplas etiquetadas/opcionales/rest/readonly.
+  Alias borrados sin exportaciones de valor, AST/rangos propios,
+  protección de profundidad/directivas y verificación de API/CLI/Vite/LSP.
+  El binder/checker queda pendiente.
+- **I.3.C — Tipos de función y callbacks:** firmas de función, método y
+  llamada dentro del AST de tipos compatible.
 - **Siguientes entregas:** sintaxis y checker TypeScript, resolución,
   transformaciones/targets y demás herramientas. La API experimental no
   implica soporte de JSX ni React.

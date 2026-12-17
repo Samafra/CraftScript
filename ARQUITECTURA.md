@@ -611,9 +611,46 @@ y usa los rangos de ejecución del mismo AST. CLI, Vite y LSP consumen
 el grafo resultante; no adquieren servicios de tipos. La referencia
 TypeScript 7.0.2 se usa solo para pruebas diferenciales. La auditoría
 JS I.2.N comprueba además identidad de AST y emisión para los casos JS
-aceptados en ambos modos. Los tipos estructurales, alias, interfaces,
-genéricos, resolución/binder/checker, JSX y transformaciones se reservan
-para fases posteriores. I.0 y el perfil nativo permanecen intactos.
+aceptados en ambos modos. La fase I.3.B amplía esta base con tipos
+estructurales. Interfaces, genéricos, resolución/binder/checker, JSX y
+transformaciones se reservan para fases posteriores. I.0 y el perfil
+nativo permanecen intactos.
+
+### 2.19 Tipos estructurales (I.3.B)
+
+`TsTypeAliasDeclaration` es una sentencia exclusivamente de tipo con
+`id`, `type`, `exported` y rango original. No se convierte en un
+`ExportNamedDeclaration` de valores. El parser reconoce `type`
+contextualmente (identificador de alias en la misma línea) dentro de
+listas de sentencias y `export type` en el nivel superior. La API JS
+estricta y el análisis MJS no reconocen esta gramática. El validador de
+errores tempranos y el linker no registran aliases como bindings ni
+exports de ejecución, por lo que un valor homónimo es independiente y
+los stars no propagan tipos. La resolución específica de tipos se
+reserva al binder/checker posterior.
+
+`TsObjectType` conserva la lista ordenada de `TsPropertySignature` y
+`TsIndexSignature` con claves, `readonly`, opcionalidad y tipos propios.
+La separación de miembros usa ;, coma o terminador de línea. La
+gramática `TsTupleType` conserva `TsTupleElement` con etiqueta nullable,
+opcionalidad y rest; solo confirma una etiqueta al reconocer los dos
+puntos. `TsReadonlyType` envuelve un array o una tupla. No se evalúan
+claves ni se resuelven referencias. La protección de profundidad limita
+tanto la recursión sintáctica como la altura del AST completo de tipos,
+incluidas cadenas de arrays y combinaciones anidadas.
+
+El emisor omite las declaraciones en listas de sentencias y conserva
+los mappings de los nodos de ejecución. Si borrar un alias convertiría
+un literal en una directiva inicial nueva, parentetiza ese literal:
+así no activa accidentalmente una directiva ni genera JS inválido con
+parámetros no simples. Un módulo solo de tipos emite un cuerpo vacío
+con mapa y fuente original. I.3.A mantiene su comportamiento restante,
+incluida la disambiguación limitada de retornos de flechas en ternarios.
+CLI/Vite/LSP usan el mismo parser y linker; las pruebas cubren
+declaraciones privadas/exportadas, exportación de valor homónima,
+módulos solo de tipos y referencia TypeScript 7.0.2. Todavía no se
+comprueban semánticamente tipos, ni se implementan firmas de función,
+interfaces, genéricos ni import/export de tipos mediante cláusulas.
 
 ## 3. Estructura del Repositorio
 

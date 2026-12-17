@@ -310,3 +310,27 @@ it('I.3.A: CLI check, run, AST y build borran tipos CSC y conservan los mapas or
   assert.doesNotMatch(readFileSync(emitted,'utf8'),/:\s*number/);
   clean(temp);
 }));
+
+it('I.3.B: CLI construye grafo con alias estructurales y módulos exclusivamente de tipos', () => fixture((dir,project,temp) => {
+  const main=join(project,'main.csc'), dep=join(project,'dep.csc'), empty=join(project,'types.csc');
+  const source='import "./types.csc"; import {f} from "./dep.csc"; type Pair=[number,number?]; const n:Pair=[40,2]; console.log(f(n));';
+  file(main,source); file(dep,'export type Row=readonly [number,number?]; export function f([n,m]:Row):number{return n+(m??0);}');
+  const typesOnly='export type Shape={readonly value:number};'; file(empty,typesOnly);
+  const checked=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(checked.status,0,checked.stderr); assert.deepEqual(JSON.parse(checked.stdout),[]);
+  const ast=craft(dir,temp,'check',main,'--ast');
+  assert.equal(ast.status,0,ast.stderr); assert.match(ast.stdout,/TsTypeAliasDeclaration/); assert.match(ast.stdout,/TsTupleType/);
+  const run=craft(dir,temp,'run',main);
+  assert.equal(run.status,0,run.stderr); assert.equal(run.stdout.trim(),'42');
+  const out=join(dir,'out'), built=craft(dir,temp,'build',main,'-o',out);
+  assert.equal(built.status,0,built.stderr);
+  const emitted=join(out,'main.mjs');
+  assert.equal(execute(dir,temp,emitted).stdout.trim(),'42');
+  assert.deepEqual(JSON.parse(readFileSync(emitted+'.map','utf8')).sourcesContent,[source]);
+  assert.doesNotMatch(readFileSync(join(out,'types.mjs'),'utf8'),/export type|Shape/);
+  assert.deepEqual(JSON.parse(readFileSync(join(out,'types.mjs.map'),'utf8')).sourcesContent,[typesOnly]);
+  file(main,'import {Shape} from "./types.csc"; console.log(Shape);');
+  const bad=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(bad.status,1,bad.stderr); assert.equal(JSON.parse(bad.stdout)[0].code,'MODULE_LINK_ERROR');
+  clean(temp);
+}));

@@ -196,6 +196,20 @@ assert.equal((await import('data:text/javascript,' + encodeURIComponent(typedEmi
 assert.deepEqual(typedEmission.map.sourcesContent, [typedSource]);
 assert.throws(() => parseEcmaSource(typedSource, 'virtual.csc'), CraftError);
 assert.equal(createCompatibleCompiler().compileSource(typedSource, 'virtual.csc').code, typedEmission.code);
+const structuralSource = 'export type Shape={readonly value:number}; type Pair=readonly [number,number?]; const [a,b]:Pair=[40,2]; export const result:Shape={value:a+(b??0)};';
+const structuralAst = parseTypeScriptSource(structuralSource, 'virtual.csc');
+assert.equal(structuralAst.body[0].kind, 'TsTypeAliasDeclaration');
+assert.equal(structuralAst.body[0].exported, true);
+assert.equal(structuralAst.body[0].type.members[0].readonly, true);
+assert.equal(structuralAst.body[1].type.type.kind, 'TsTupleType');
+const structuralModule = createCompatibleCompiler().compileSource(structuralSource, 'virtual.csc');
+assert.deepEqual([...structuralModule.exports.keys()], ['result']);
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(structuralModule.code))).result.value, 42);
+assert.deepEqual(structuralModule.map.sourcesContent, [structuralSource]);
+const typesOnly = createCompatibleCompiler().compileSource('export type Only={n:number};', 'virtual.csc');
+assert.equal(typesOnly.code, '');
+assert.equal(typesOnly.exports.size, 0);
+assert.throws(() => parseEcmaSource(structuralSource, 'virtual.csc'), CraftError);
 const ast = parseEcmaSource('export const result=2 ** 3 ** 2; if(result) /a/.test("a");', 'virtual.ts');
 assert.deepEqual(ast.body.map(n => n.kind), ['ExportNamedDeclaration', 'IfStatement']);
 const power = ast.body[0].declaration.declarations[0].init;
@@ -321,6 +335,8 @@ process.stdout.write('API OK');
 import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
   scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType, type ScannedToken,
   type EcmaEmitOptions, type EcmaEmitResult, type EcmaSourceEmission, type TsType, type TsTypeAnnotation, type TsParameterSyntax,
+  type TsTypeAliasDeclaration, type TsObjectType, type TsPropertySignature, type TsIndexSignature, type TsObjectMember,
+  type TsTupleType, type TsTupleElement, type TsReadonlyType,
   type CompatibleCompiler, type CompatibleCompilerOptions, type EcmaLinkedProject, type EcmaCompiledProject,
   type EcmaLinkedModule, type EcmaCompiledModule, type EcmaTransformedModule, type EcmaExportResolution, type EcmaModuleRequest, type EcmaBindingCheck,
   type EcmaProgram, type EcmaExpression, type EcmaBinaryOperator,
@@ -342,6 +358,23 @@ const annotation: TsTypeAnnotation | undefined = typedBody.declarations[0].typeA
 const syntax: TsParameterSyntax = { typeAnnotation: annotation };
 const type: TsType | undefined = syntax.typeAnnotation?.type;
 const typedEmission: EcmaSourceEmission = emitTypeScriptSource('const n:number=42;', 'virtual.csc');
+const structuralTree = parseTypeScriptSource('export type T={readonly n:number; [k:string]:number}; type U=readonly [number];', 'virtual.csc');
+const structuralDeclaration = structuralTree.body[0];
+if (structuralDeclaration.kind !== 'TsTypeAliasDeclaration' || structuralDeclaration.type.kind !== 'TsObjectType') throw Error('object type');
+const alias: TsTypeAliasDeclaration = structuralDeclaration;
+const objectType: TsObjectType = structuralDeclaration.type;
+const member: TsObjectMember = objectType.members[0];
+if (member.kind !== 'TsPropertySignature') throw Error('property signature');
+const property: TsPropertySignature = member;
+const other = objectType.members[1];
+if (other.kind !== 'TsIndexSignature') throw Error('index signature');
+const index: TsIndexSignature = other;
+const tupleDeclaration = structuralTree.body[1];
+if (tupleDeclaration.kind !== 'TsTypeAliasDeclaration' || tupleDeclaration.type.kind !== 'TsReadonlyType') throw Error('readonly');
+const readonlyType: TsReadonlyType = tupleDeclaration.type;
+if (readonlyType.type.kind !== 'TsTupleType') throw Error('tuple');
+const tuple: TsTupleType = readonlyType.type;
+const element: TsTupleElement = tuple.elements[0];
 const ast: EcmaProgram = parseEcmaSource('const n=2 ** 3;', 'virtual.ts');
 const emitOptions: EcmaEmitOptions = {outputFile:'output.mjs'};
 const emission: EcmaSourceEmission = emitEcmaSource('const n=2 ** 3;', 'virtual.ts', emitOptions);
@@ -548,6 +581,15 @@ assert.ok(compatibleChunk.map.sources.some(source => source.endsWith('bridge.mjs
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(compatibleChunk.code))).result, 42);
 writeFileSync(join(root, 'bridge.mjs'), 'export const other=1;');
 await assert.rejects(() => build(config), /MODULE_LINK_ERROR/);
+writeFileSync(join(root, 'dep.csc'), 'export type Pair=readonly [number,number]; export const sum=([a,b]:Pair):number=>a+b;');
+writeFileSync(join(root, 'types.csc'), 'export type Only={readonly n:number};');
+const structuralSource = 'import "./types.csc"; import {sum} from "./dep.csc"; type Row=[number,number]; const pair:Row=[40,2]; export const result:{n:number}={n:sum(pair)};';
+writeFileSync(join(root, 'main.csc'), structuralSource);
+const structuralOutputs = await build(config);
+const structuralOutput = Array.isArray(structuralOutputs) ? structuralOutputs[0] : structuralOutputs;
+const structuralChunk = structuralOutput.output.find(file => file.type === 'chunk');
+assert.ok(structuralChunk.map.sourcesContent.includes(structuralSource));
+assert.deepEqual((await import('data:text/javascript,' + encodeURIComponent(structuralChunk.code))).result, {n:42});
 process.stdout.write('Vite OK');
 `);
   assert.equal(successful(node([script], install), 'Vite y adaptador instalado'), 'Vite OK');
@@ -726,7 +768,20 @@ main();\n`);
   successful(run('build', typesMain, '-o', typesOut), 'build TypeScript instalado');
   assert.equal(successful(node([join(typesOut, 'main.mjs')], workspace), 'JS de tipos instalado').trim(), expectedTypes);
   assert.deepEqual(JSON.parse(readFileSync(join(typesOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(typesMain, 'utf8')]);
-  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain };
+  const structuralDir = join(workspace, 'compatible-structural');
+  mkdirSync(structuralDir);
+  for (const name of ['craftscript.json', 'main.csc', 'modelo.csc']) {
+    writeFileSync(join(structuralDir, name), readFileSync(join(root, 'examples', 'tipos-estructurales-typescript', name)));
+  }
+  const structuralMain = join(structuralDir, 'main.csc');
+  const expectedStructural = 'Tipos estructurales: 42';
+  assert.equal(successful(run('run', structuralMain), 'ejemplo estructural instalado').trim(), expectedStructural);
+  const structuralOut = join(workspace, 'structural-output');
+  successful(run('build', structuralMain, '-o', structuralOut), 'build estructural instalado');
+  assert.equal(successful(node([join(structuralOut, 'main.mjs')], workspace), 'JS estructural instalado').trim(), expectedStructural);
+  assert.deepEqual(JSON.parse(readFileSync(join(structuralOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(structuralMain, 'utf8')]);
+  assert.ok(!readFileSync(join(structuralOut, 'modelo.mjs'), 'utf8').includes('Esquema'));
+  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain };
 }
 
 function smokeVsix(extensionRoot, workspace, fixture) {
@@ -739,6 +794,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const compatibleUri = pathToFileURL(fixture.lspMain).href;
   const dependencyUri = pathToFileURL(fixture.lspDependency).href;
   const typesUri = pathToFileURL(fixture.typesMain).href;
+  const structuralUri = pathToFileURL(fixture.structuralMain).href;
   const badUri = pathToFileURL(fixture.bad).href;
   const badDefaultUri = pathToFileURL(fixture.badDefault).href;
   const badCallbackUri = pathToFileURL(fixture.badCallback).href;
@@ -775,6 +831,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
       open(blockedUri, readFileSync(fixture.blocked, 'utf8')),
       open(compatibleUri, readFileSync(fixture.lspMain, 'utf8')),
       open(typesUri, readFileSync(fixture.typesMain, 'utf8')),
+      open(structuralUri, readFileSync(fixture.structuralMain, 'utf8')),
       open(dependencyUri, 'export const other=1;'),
       { jsonrpc: '2.0', method: 'textDocument/didChange', params: {
         textDocument: { uri: dependencyUri }, contentChanges: [{ text: 'export const factor=2;' }],
@@ -830,6 +887,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   assert.deepEqual(diagnostics(goodUri), []);
   assert.deepEqual(diagnostics(blockedUri), []);
   assert.deepEqual(diagnostics(typesUri), []);
+  assert.deepEqual(diagnostics(structuralUri), []);
   assert.deepEqual(responses.find(r => r.id === 11)?.error?.data, fixture.blockedDiagnostic);
   const compatibleHistory = responses.filter(r =>
     r.method === 'textDocument/publishDiagnostics' && r.params.uri === compatibleUri).map(r => r.params.diagnostics);

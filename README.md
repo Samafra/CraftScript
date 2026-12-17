@@ -12,7 +12,8 @@ actuales mientras se desarrolla un perfil compatible con TypeScript, JSX,
 React y Vite. La versión de referencia inicial es TypeScript 7.0.2.
 Desde I.2.K la CLI, I.2.L Vite e I.2.M los diagnósticos del LSP admiten un perfil ECMAScript compatible experimental;
 I.3.A añade las primeras anotaciones de tipos TypeScript al perfil compatible;
-el checker y la sintaxis completa siguen pendientes.
+I.3.B añade alias, tipos de objeto y tuplas. El checker y la sintaxis completa
+siguen pendientes.
 
 En el clon del repositorio, `npm run audit:ecmascript` ejecuta la auditoría
 diferencial del motor y sus adaptadores (I.2.N). Consulta
@@ -628,7 +629,7 @@ Los comandos admiten entradas `.csc` y `.mjs`.
   de archivo y hardlinks. Se rechazan colisiones de mayúsculas/Unicode
   de forma conservadora para los sistemas de archivos de macOS.
   `--no-map` omite los nuevos mapas (no borra artefactos anteriores).
-- `--ast` muestra el AST original compatible (incluidas las anotaciones I.3.A); `fmt` sigue reservado
+- `--ast` muestra el AST original compatible (incluidas anotaciones y declaraciones de tipo I.3.A–B); `fmt` sigue reservado
   porque el emisor todavía no preserva comentarios y trivia.
 
 ```sh
@@ -641,7 +642,7 @@ node dist/ejemplo-compatible/main.mjs
 
 Los comandos run y node imprimen `Perfil compatible: 42`. La API nativa
 histórica sigue reservada; Vite se integra en I.2.L y los diagnósticos
-del LSP en I.2.M. I.3.A añade anotaciones sintácticas (no checker); JSX, downlevel y resolución
+del LSP en I.2.M. I.3.A–B añaden sintaxis de tipos (no checker); JSX, downlevel y resolución
 estática de paquetes siguen pendientes.
 
 ### Consolidación ECMAScript (I.2.N)
@@ -688,14 +689,55 @@ Salida: `Sintaxis TypeScript: 42`.
 
 **Límites:** no se comprueban tipos/asignaciones ni se resuelven nombres
 de tipos; `const n: number = "texto";` pasa el análisis sintáctico aunque
-TypeScript lo rechace semánticamente. Aún no se admiten alias, interfaces,
-objetos/tuplas de tipo, genéricos, aserciones, import/export de tipos,
+TypeScript lo rechace semánticamente. Desde I.3.B se admiten alias, objetos
+y tuplas de tipo. Aún no se admiten interfaces, genéricos, aserciones,
+importaciones de tipos ni cláusulas de exportación de tipos,
 anotaciones catch, modificadores TS, JSX/TSX ni la compilación de archivos
 TS/TSX como fuentes propias. En el brazo verdadero de un ternario, una
 flecha con retorno anotado pero parámetros no anotados requiere rodearse
 de paréntesis si la lista también es una expresión JS válida; evita
 confundir los dos puntos del ternario. No hay formateador ni servicios
 semánticos compatibles. El corpus I.0 permanece fijo.
+
+### Tipos estructurales (I.3.B)
+
+El perfil compatible CSC admite alias `type Nombre = Tipo` locales y
+`export type Nombre = Tipo`, incluidos los recursivos, combinaciones
+con unión/intersección (también con marcador inicial) y tipos anidados.
+Los tipos de objeto admiten propiedades con anotación explícita,
+opcionales, `readonly`, claves de identificador/cadena/número y firmas
+de índice `[clave: tipo]: tipo`. Las tuplas admiten etiquetas, elementos
+opcionales y rest, tuplas vacías y `readonly` en arrays/tuplas.
+
+```ts
+type Persona = { readonly nombre: string; edad?: number };
+type Fila = readonly [nombre: string, puntuacion: number, bonus?: number];
+type Registro = { [clave: string]: number };
+const fila: Fila = ["CraftScript", 40, 2];
+```
+
+Las declaraciones de tipo se conservan en `--ast` y la API
+`parseTypeScriptSource`, pero se borran al emitir JavaScript. Un
+`export type` de alias no crea una exportación de valor ESM; pueden
+coexistir un alias y un valor homónimo. Los módulos solo de tipos
+pueden enlazarse por efectos, pero importar el alias como valor se
+rechaza. La separación de espacios de nombres de tipos/valores para
+la resolución de tipos está todavía por implementar.
+
+```sh
+npm run build
+node build/cli.js run examples/tipos-estructurales-typescript/main.csc
+```
+
+Salida: `Tipos estructurales: 42`.
+
+**Límites:** I.3.B sigue siendo sintaxis y borrado, no comprueba
+asignaciones, nombres de tipos, restricciones de índices/tuplas ni
+modificadores semánticos. No admite aún alias genéricos, interfaces,
+propiedades de tipo sin anotación, claves calculadas, firmas de
+función/método/llamada, `import type` ni `export type { … }`.
+El modo ECMAScript estricto, MJS y el perfil nativo no cambian.
+Los tipos excesivamente profundos producen un diagnóstico controlado.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

@@ -1,4 +1,4 @@
-import type { TsTypeAnnotation, TsParameterSyntax } from './typescript-ast.js';
+import type { TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration } from './typescript-ast.js';
 import type { EcmaTemplateSegment, RegExpLexeme } from '../lexer/token.js';
 
 /**
@@ -428,6 +428,7 @@ export interface EcmaLabeled extends EcmaNode<'LabeledStatement'> {
 export interface EcmaDebugger extends EcmaNode<'DebuggerStatement'> {}
 
 export type EcmaStatement =
+  | TsTypeAliasDeclaration
   | EcmaVariableDeclaration | EcmaFunctionDeclaration | EcmaClassDeclaration | EcmaExportDeclaration
   | EcmaImportDeclaration | EcmaExportDefaultDeclaration | EcmaExportAllDeclaration
   | EcmaBlock | EcmaEmpty | EcmaExpressionStatement | EcmaIf | EcmaWhile

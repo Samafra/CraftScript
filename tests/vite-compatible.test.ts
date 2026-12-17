@@ -248,3 +248,20 @@ it('I.3.A: Vite transforma CSC con anotaciones y enlaza dependencias sin delegar
   file(dep,'export const value: =21;');
   await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*dep\.csc/s);
 }));
+
+it('I.3.B: Vite empaqueta objetos/tuplas y elimina alias de un módulo CSC exclusivamente de tipos', async () => fixture(async dir => {
+  const { main, dep }=project(dir);
+  const source='import "./types.csc"; import {value} from "./con espacio/dep.csc"; type Pair=readonly [number,number]; const pair:Pair=[value,21]; export const result:{n:number}={n:pair[0]+pair[1]};';
+  file(main,source);
+  file(join(dirname(main),'types.csc'),'export type Only={readonly n:number};');
+  file(dep,'type Box={n:number}; const box:Box={n:21}; export const value=box.n;');
+  const built=await build(buildConfig(dir,main));
+  const output=Array.isArray(built)?built[0]:built;
+  assert.ok(output && 'output' in output);
+  const chunk=output.output.find(f=>f.type==='chunk');
+  assert.ok(chunk?.type==='chunk' && chunk.map);
+  assert.ok(chunk.map.sourcesContent?.includes(source));
+  assert.deepEqual((await import('data:text/javascript,'+encodeURIComponent(chunk.code))).result,{n:42});
+  file(dep,'type Box={n:}; export const value=21;');
+  await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*dep\.csc/s);
+}));

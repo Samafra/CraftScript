@@ -104,16 +104,29 @@ class EcmaEmitter {
   }
 
   private statements(nodes: readonly EcmaStatement[]): void {
+    // Borrar declaraciones exclusivamente de tipo, sin introducir líneas
+    // ni mappings ficticios. Si un alias rompía el prólogo de directivas,
+    // borrar el alias no debe convertir el siguiente literal en directiva
+    // ("use strict" con parámetros no simples produciría JS inválido).
+    let prologue = true, erasedBarrier = false;
     for (const node of nodes) {
+      if (node.kind === 'TsTypeAliasDeclaration') {
+        erasedBarrier ||= prologue;
+        continue;
+      }
+      const stringStatement = node.kind === 'ExpressionStatement' &&
+        node.expression.kind === 'Literal' && node.expression.literalKind === 'string';
+      const preventDirective = prologue && erasedBarrier && stringStatement;
       this.lineIndent();
-      this.statement(node);
+      this.statement(node, preventDirective);
       this.write('\n');
+      if (!stringStatement || preventDirective) prologue = false;
     }
   }
 
   private body(nodes: readonly EcmaStatement[]): void {
     this.write('{');
-    if (nodes.length) {
+    if (nodes.some(node => node.kind !== 'TsTypeAliasDeclaration')) {
       this.write('\n');
       this.indent++;
       this.statements(nodes);
@@ -289,9 +302,11 @@ class EcmaEmitter {
     this.write('}');
   }
 
-  private statement(node: EcmaStatement): void {
+  private statement(node: EcmaStatement, preventDirective = false): void {
     this.mark(node);
     switch (node.kind) {
+      case 'TsTypeAliasDeclaration':
+        return this.fail(node, 'Un alias de tipo solo puede emitirse en una lista de sentencias');
       case 'EmptyStatement': this.write(';'); return;
       case 'DebuggerStatement': this.write('debugger;'); return;
       case 'BlockStatement': this.block(node); return;
@@ -302,7 +317,10 @@ class EcmaEmitter {
       case 'ExpressionStatement':
         // Las agrupaciones originales distinguen ({...}) de un bloque,
         // y (function/class ...) de las declaraciones correspondientes.
-        this.expression(node.expression); this.write(';'); return;
+        if (preventDirective) this.write('(');
+        this.expression(node.expression);
+        if (preventDirective) this.write(')');
+        this.write(';'); return;
       case 'ImportDeclaration': this.staticImport(node); return;
       case 'ExportNamedDeclaration':
         this.write('export ');

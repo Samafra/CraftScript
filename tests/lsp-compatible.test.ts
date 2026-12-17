@@ -291,3 +291,23 @@ it('I.3.A: LSP valida anotaciones CSC en buffers y recupera errores de tipo sint
   assert.deepEqual(diagnostics(recovered,dep),[]);
   assert.deepEqual(diagnostics(recovered,main),[]);
 }));
+
+it('I.3.B: LSP valida alias estructurales de buffers CSC y no publica tipos como valores exportados', async () => fixture(async (dir,c) => {
+  const main=join(dir,'main.csc'), dep=join(dir,'dep.csc');
+  file(join(dir,'craftscript.json'),compatible);
+  const source='import {f} from "./dep.csc"; type Pair=[number,number]; const row:Pair=[40,2]; const n:number=f(row);';
+  const valid='export type Row=readonly [number,number]; export const f=([x,y]:Row):number=>x+y;';
+  file(main,source); file(dep,valid);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(main,source)),main),[]);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(dep,valid)),dep),[]);
+  const invalid='export type Row={ x: }; export const f=()=>0;';
+  const messages=await c.batch(()=>c.change(dep,invalid));
+  assert.equal(diagnostics(messages,dep)[0].code,'PARSER_ERROR');
+  assert.equal(diagnostics(messages,main)[0].code,'PARSER_ERROR');
+  const recovered=await c.batch(()=>c.change(dep,valid));
+  assert.deepEqual(diagnostics(recovered,dep),[]);
+  assert.deepEqual(diagnostics(recovered,main),[]);
+  const badImport=await c.batch(()=>c.change(main,'import {Row} from "./dep.csc"; console.log(Row);'));
+  assert.equal(diagnostics(badImport,main)[0].code,'MODULE_LINK_ERROR');
+  assert.deepEqual(diagnostics(await c.batch(()=>c.change(main,source)),main),[]);
+}));

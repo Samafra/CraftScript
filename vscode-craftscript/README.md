@@ -5,8 +5,8 @@ nativo incluye Hover, Ir a definición, autocompletado, formateo y
 renombrado seguro (F2).
 
 Con `{"profile":"compatible"}` en `craftscript.json`, el servidor
-comprueba sintaxis ECMAScript y anotaciones TypeScript básicas de CSC (I.3.A),
-errores tempranos y enlace local CSC/MJS
+comprueba sintaxis ECMAScript y anotaciones, alias, objetos y tuplas de tipo
+TypeScript de CSC (I.3.A–B), errores tempranos y enlace local CSC/MJS
 mediante el compilador propio. Revalida dependencias editadas (también
 sin guardar) y muestra el origen de errores transitivos. No comprueba
 tipos TypeScript ni ofrece todavía navegación, autocompletado, renombrado

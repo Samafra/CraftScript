@@ -38,6 +38,18 @@ function activate(context) {
   const pendingRequests = new Map();
   const timers = new Map();
 
+  // MJS abiertos solo como fuentes del grafo compatible. No se registra
+  // ningún proveedor de lenguaje ni colección de diagnósticos para MJS.
+  function trackedDocument(doc) {
+    return doc.uri.scheme === 'file' &&
+      ((doc.languageId === 'craftscript' && doc.uri.fsPath.endsWith('.csc')) ||
+       doc.uri.fsPath.endsWith('.mjs'));
+  }
+  function cancelChange(key) {
+    if (timers.has(key)) clearTimeout(timers.get(key));
+    timers.delete(key);
+  }
+
   function sendMessage(payload) {
     if (!server.stdin.writable) return false;
     const json = JSON.stringify(payload);
@@ -67,10 +79,9 @@ function activate(context) {
       // en otros documentos abiertos.
       if (method === 'textDocument/rename' || method === 'textDocument/prepareRename') {
         for (const doc of vscode.workspace.textDocuments) {
-          if (doc.languageId !== 'craftscript') continue;
+          if (!trackedDocument(doc) || doc.languageId !== 'craftscript') continue;
           const key = doc.uri.toString();
-          if (timers.has(key)) clearTimeout(timers.get(key));
-          timers.delete(key);
+          cancelChange(key);
           sendMessage({ jsonrpc: '2.0', method: 'textDocument/didChange', params: {
             textDocument: { uri: key, version: doc.version },
             contentChanges: [{ text: doc.getText() }],
@@ -112,6 +123,17 @@ function activate(context) {
         const item = new vscode.Diagnostic(range, d.message, vscode.DiagnosticSeverity.Error);
         item.source = d.source || 'CraftScript';
         if (d.code !== undefined) item.code = d.code;
+        if (Array.isArray(d.relatedInformation)) {
+          item.relatedInformation = d.relatedInformation.map(info => {
+            const location = info.location;
+            const range = new vscode.Range(
+              new vscode.Position(location.range.start.line, location.range.start.character),
+              new vscode.Position(location.range.end.line, location.range.end.character)
+            );
+            return new vscode.DiagnosticRelatedInformation(
+              new vscode.Location(vscode.Uri.parse(location.uri), range), info.message);
+          });
+        }
         return item;
       });
       diagnostics.set(vscode.Uri.parse(uriStr), mapped);
@@ -161,14 +183,14 @@ function activate(context) {
   });
 
   function notifyOpen(doc) {
-    if (doc.languageId !== 'craftscript') return;
+    if (!trackedDocument(doc)) return;
     sendMessage({
       jsonrpc: '2.0',
       method: 'textDocument/didOpen',
       params: {
         textDocument: {
           uri: doc.uri.toString(),
-          languageId: 'craftscript',
+          languageId: doc.languageId,
           version: doc.version,
           text: doc.getText(),
         },
@@ -177,9 +199,9 @@ function activate(context) {
   }
 
   function scheduleChange(doc) {
-    if (doc.languageId !== 'craftscript') return;
+    if (!trackedDocument(doc)) return;
     const key = doc.uri.toString();
-    if (timers.has(key)) clearTimeout(timers.get(key));
+    cancelChange(key);
 
     timers.set(
       key,
@@ -202,9 +224,16 @@ function activate(context) {
   }
 
   // El formateador pertenece al mismo paquete que el servidor.
-  async function formatDocumentDirectly(doc) {
+  async function formatDocumentDirectly(doc, explicit = false) {
     try {
-      const { createProjectCompiler, createCompiler } = await import(pathToFileURL(apiPath).href);
+      const { createProjectCompiler, createCompiler, loadProjectConfig } = await import(pathToFileURL(apiPath).href);
+      // Format on Save sigue siendo útil para el nativo, pero el compatible
+      // no tiene todavía formateador. No alterar el archivo ni avisar en
+      // cada guardado automático; informar al invocar el comando manual.
+      if (doc.uri.scheme === 'file' && loadProjectConfig(doc.uri.fsPath).profile === 'compatible') {
+        if (explicit) vscode.window.showWarningMessage('CraftScript: el formateador del perfil compatible todavía no está implementado.');
+        return [];
+      }
       const compiler = doc.uri.scheme === 'file'
         ? createProjectCompiler(doc.uri.fsPath)
         : createCompiler();
@@ -230,18 +259,23 @@ function activate(context) {
     }
   }
 
-  // El servidor comparte el descubrimiento de config con la API. Una
-  // modificación guardada en el workspace revalida los documentos abiertos.
+  // Configuración y fuentes del workspace: también las dependencias que
+  // no están abiertas, incluyendo creación y eliminación de archivos.
   const configWatcher = vscode.workspace.createFileSystemWatcher('**/craftscript.json');
-  function notifyConfigChange(uri, type) {
+  const sourceWatcher = vscode.workspace.createFileSystemWatcher('**/*.{csc,mjs}');
+  function notifyWatchedChange(uri, type) {
     sendMessage({ jsonrpc: '2.0', method: 'workspace/didChangeWatchedFiles',
       params: { changes: [{ uri: uri.toString(), type }] } });
   }
   context.subscriptions.push(
     configWatcher,
-    configWatcher.onDidCreate(uri => notifyConfigChange(uri, 1)),
-    configWatcher.onDidChange(uri => notifyConfigChange(uri, 2)),
-    configWatcher.onDidDelete(uri => notifyConfigChange(uri, 3)),
+    configWatcher.onDidCreate(uri => notifyWatchedChange(uri, 1)),
+    configWatcher.onDidChange(uri => notifyWatchedChange(uri, 2)),
+    configWatcher.onDidDelete(uri => notifyWatchedChange(uri, 3)),
+    sourceWatcher,
+    sourceWatcher.onDidCreate(uri => notifyWatchedChange(uri, 1)),
+    sourceWatcher.onDidChange(uri => notifyWatchedChange(uri, 2)),
+    sourceWatcher.onDidDelete(uri => notifyWatchedChange(uri, 3)),
     vscode.workspace.onDidChangeWorkspaceFolders((event) => {
       const map = (folders) => folders.map(folder => ({ uri: folder.uri.toString(), name: folder.name }));
       sendMessage({ jsonrpc: '2.0', method: 'workspace/didChangeWorkspaceFolders',
@@ -250,26 +284,26 @@ function activate(context) {
     vscode.workspace.onDidOpenTextDocument(notifyOpen),
     vscode.workspace.onDidChangeTextDocument((e) => scheduleChange(e.document)),
     vscode.workspace.onDidSaveTextDocument((doc) => {
-      if (doc.languageId !== 'craftscript') return;
+      if (!trackedDocument(doc)) return;
+      const key = doc.uri.toString();
+      cancelChange(key);
+      // El guardado puede llegar antes de los 150 ms del debounce.
       sendMessage({
         jsonrpc: '2.0',
         method: 'textDocument/didSave',
-        params: { textDocument: { uri: doc.uri.toString() } },
+        params: { textDocument: { uri: key }, text: doc.getText() },
       });
     }),
     vscode.workspace.onDidCloseTextDocument((doc) => {
-      if (doc.languageId !== 'craftscript') return;
+      if (!trackedDocument(doc)) return;
       const key = doc.uri.toString();
-      if (timers.has(key)) {
-        clearTimeout(timers.get(key));
-        timers.delete(key);
-      }
+      cancelChange(key);
       sendMessage({
         jsonrpc: '2.0',
         method: 'textDocument/didClose',
         params: { textDocument: { uri: key } },
       });
-      diagnostics.delete(doc.uri);
+      if (doc.languageId === 'craftscript' && doc.uri.fsPath.endsWith('.csc')) diagnostics.delete(doc.uri);
     }),
 
     // Proveedor de Hover
@@ -337,7 +371,7 @@ function activate(context) {
     vscode.commands.registerCommand('craftscript.format', async () => {
       const editor = vscode.window.activeTextEditor;
       if (!editor || editor.document.languageId !== 'craftscript') return;
-      const edits = await formatDocumentDirectly(editor.document);
+      const edits = await formatDocumentDirectly(editor.document, true);
       if (edits.length > 0) {
         const wsEdit = new vscode.WorkspaceEdit();
         wsEdit.set(editor.document.uri, edits);

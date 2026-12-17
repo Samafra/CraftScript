@@ -653,8 +653,8 @@ main();\n`);
   writeFileSync(blockedConfig, '{"profile":"compatible"}');
   const compatibleCheck = run('check', blocked, '--diagnostics-json');
   assert.deepEqual(JSON.parse(successful(compatibleCheck, 'check compatible instalado')), []);
-  // El LSP todavía consume el API anterior; su diagnóstico de perfil
-  // no puede deducirse del CLI compatible porque ahora es válido.
+  // El API nativo y el formateador siguen reservados aunque CLI y LSP
+  // seleccionen el nuevo motor compatible.
   const apiPath = join(install, 'node_modules', manifest.name, 'build', 'index.js');
   const nativeProfile = node(['--input-type=module', '-e',
     `import {createProjectCompiler,toCompilerDiagnostic} from ${JSON.stringify(pathToFileURL(apiPath).href)};
@@ -683,7 +683,15 @@ main();\n`);
   const compatFailure = run('check', compatBad, '--diagnostics-json');
   assert.equal(compatFailure.status, 1);
   assert.equal(JSON.parse(compatFailure.stdout)[0].code, 'MODULE_LINK_ERROR');
-  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic };
+  const lspDir = join(workspace, 'compatible-lsp');
+  mkdirSync(lspDir);
+  for (const name of ['craftscript.json', 'main.csc', 'calculos.csc', 'factor.mjs']) {
+    writeFileSync(join(lspDir, name), readFileSync(join(root, 'examples', 'lsp-compatible', name)));
+  }
+  const lspMain = join(lspDir, 'main.csc');
+  const lspDependency = join(lspDir, 'factor.mjs');
+  assert.equal(successful(run('run', lspMain), 'ejemplo LSP compatible instalado').trim(), 'LSP compatible: 42');
+  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency };
 }
 
 function smokeVsix(extensionRoot, workspace, fixture) {
@@ -693,6 +701,8 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const formatter = join(extensionRoot, 'build', 'formatter', 'formatter.js');
   const goodUri = pathToFileURL(fixture.main).href;
   const blockedUri = pathToFileURL(fixture.blocked).href;
+  const compatibleUri = pathToFileURL(fixture.lspMain).href;
+  const dependencyUri = pathToFileURL(fixture.lspDependency).href;
   const badUri = pathToFileURL(fixture.bad).href;
   const badDefaultUri = pathToFileURL(fixture.badDefault).href;
   const badCallbackUri = pathToFileURL(fixture.badCallback).href;
@@ -727,6 +737,15 @@ function smokeVsix(extensionRoot, workspace, fixture) {
       { jsonrpc: '2.0', id: 1, method: 'initialize' },
       open(goodUri, goodText),
       open(blockedUri, readFileSync(fixture.blocked, 'utf8')),
+      open(compatibleUri, readFileSync(fixture.lspMain, 'utf8')),
+      open(dependencyUri, 'export const other=1;'),
+      { jsonrpc: '2.0', method: 'textDocument/didChange', params: {
+        textDocument: { uri: dependencyUri }, contentChanges: [{ text: 'export const factor=2;' }],
+      } },
+      { jsonrpc: '2.0', method: 'textDocument/didClose', params: { textDocument: { uri: dependencyUri } } },
+      { jsonrpc: '2.0', id: 11, method: 'textDocument/prepareRename', params: {
+        textDocument: { uri: blockedUri }, position: { line: 0, character: 0 },
+      } },
       { jsonrpc: '2.0', id: 9, method: 'textDocument/completion', params: {
         textDocument: { uri: blockedUri }, position: { line: 0, character: 0 },
       } },
@@ -772,8 +791,18 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   assert.ok(responses.find(r => r.id === 1)?.result?.capabilities?.renameProvider);
   const diagnostics = uri => responses.find(r => r.method === 'textDocument/publishDiagnostics' && r.params.uri === uri)?.params.diagnostics;
   assert.deepEqual(diagnostics(goodUri), []);
-  assert.equal(diagnostics(blockedUri)?.[0]?.code, 'PROFILE_NOT_IMPLEMENTED');
-  assert.deepEqual(diagnostics(blockedUri)?.[0]?.data, fixture.blockedDiagnostic);
+  assert.deepEqual(diagnostics(blockedUri), []);
+  assert.deepEqual(responses.find(r => r.id === 11)?.error?.data, fixture.blockedDiagnostic);
+  const compatibleHistory = responses.filter(r =>
+    r.method === 'textDocument/publishDiagnostics' && r.params.uri === compatibleUri).map(r => r.params.diagnostics);
+  assert.equal(compatibleHistory.length, 4);
+  assert.deepEqual(compatibleHistory[0], []);
+  assert.equal(compatibleHistory[1][0].code, 'MODULE_LINK_ERROR');
+  assert.equal(compatibleHistory[1][0].data.filePath, join(dirname(fixture.lspMain), 'calculos.csc'));
+  assert.equal(compatibleHistory[1][0].relatedInformation[0].location.uri,
+    pathToFileURL(join(dirname(fixture.lspMain), 'calculos.csc')).href);
+  assert.deepEqual(compatibleHistory.slice(2), [[], []]);
+  assert.equal(diagnostics(dependencyUri), undefined);
   assert.deepEqual(responses.find(r => r.id === 9)?.result, []);
   assert.deepEqual(responses.find(r => r.id === 10)?.result, []);
   assert.equal(responses.find(r => r.id === 2)?.result?.find(item => item.label === 'n')?.detail, 'number | null (opcional)');

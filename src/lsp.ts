@@ -5,7 +5,8 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SemanticAnalyzer } from './checker/analyzer.js';
 import { compileProject, createProjectCompiler, CompiledModule, type Compiler } from './compiler.js';
-import { PROJECT_CONFIG_NAME } from './compiler/config.js';
+import { PROJECT_CONFIG_NAME, loadProjectConfig } from './compiler/config.js';
+import { checkCompatibleDocument, compatibleDiagnosticRange, type CompatibleValidation, type EditorRange } from './lsp-compatible.js';
 import { toCompilerDiagnostic, type CompilerDiagnostic } from './compiler/diagnostics.js';
 
 interface LspMessage {
@@ -25,9 +26,15 @@ interface LspDiagnostic {
   message: string;
   code: string;
   data: CompilerDiagnostic;
+  relatedInformation?: Array<{ location: { uri: string; range: EditorRange }; message: string }>;
 }
 
+// CSC abiertos y MJS observados desde el editor. Los MJS son únicamente
+// overlays de dependencias: el proveedor JavaScript de VS Code sigue a cargo.
 const openDocuments = new Map<string, string>();
+const compatibleDependencies = new Map<string, Set<string>>();
+const isCraft = (path: string) => path.endsWith('.csc');
+const isDependency = (path: string) => isCraft(path) || path.endsWith('.mjs');
 const workspaceRoots = new Set<string>();
 let inputBuffer: Buffer = Buffer.alloc(0);
 
@@ -60,9 +67,21 @@ function findTokenEnd(text: string, line0: number, col0: number): number {
 function validateDocument(uri: string, text: string): void {
   if (!uri.startsWith('file://')) return;
   const fsPath = fileURLToPath(uri);
+  if (!isCraft(fsPath)) return;
 
+  compatibleDependencies.delete(fsPath);
+  let compatible: CompatibleValidation | undefined;
   try {
-    compileProject(fsPath, openDocuments);
+    const config = loadProjectConfig(fsPath);
+    if (config.profile === 'compatible') {
+      // Mantener las rutas observadas incluso si el check falla; así se
+      // recupera al crear una dependencia o corregir un módulo cerrado.
+      compatible = { observed: new Set(), sources: new Map() };
+      compatibleDependencies.set(fsPath, compatible.observed);
+      checkCompatibleDocument(fsPath, openDocuments, compatible);
+    } else {
+      compileProject(fsPath, openDocuments);
+    }
     publishDiagnostics(uri, []);
   } catch (error) {
     const diagnostic = toCompilerDiagnostic(error, fsPath);
@@ -75,21 +94,52 @@ function validateDocument(uri: string, text: string): void {
     const message = diagnostic.filePath && diagnostic.filePath !== fsPath
       ? `En '${diagnostic.phase === 'Configuration' ? diagnostic.filePath : basename(diagnostic.filePath)}': ${diagnostic.message}`
       : diagnostic.message;
+    const origin = diagnostic.filePath && compatible?.sources.get(diagnostic.filePath);
+    const relatedInformation = !local && diagnostic.filePath &&
+      typeof origin === 'string' && diagnostic.line !== undefined && diagnostic.column !== undefined
+      ? [{
+        location: { uri: pathToFileURL(diagnostic.filePath).href,
+          range: compatibleDiagnosticRange(origin, diagnostic.line, diagnostic.column) },
+        message: diagnostic.message,
+      }] : undefined;
     publishDiagnostics(uri, [{
-      range: {
-        start: { line: line0, character: col0 },
-        end: { line: line0, character: endCol0 },
-      },
+      range: compatible && local
+        ? compatibleDiagnosticRange(text, diagnostic.line!, diagnostic.column!)
+        : {
+          start: { line: line0, character: col0 },
+          end: { line: line0, character: endCol0 },
+        },
       severity: 1,
       source: diagnostic.phase === 'Infrastructure' ? 'CraftScript' : `CraftScript (${diagnostic.phase})`,
       code: diagnostic.code,
       message,
       data: diagnostic,
+      ...(relatedInformation ? { relatedInformation } : {}),
     }]);
   }
 }
 
+/** Revalidación inversa acotada a los grafos compatibles observados. Tomar
+ * una instantánea porque validateDocument reemplaza sus dependencias. */
+function revalidateImporters(paths: ReadonlySet<string>, except?: string): void {
+  const affected = [...compatibleDependencies].filter(([entry, observed]) =>
+    entry !== except && [...paths].some(path => observed.has(path)));
+  for (const [entry] of affected) {
+    const text = openDocuments.get(entry);
+    if (text !== undefined) validateDocument(pathToFileURL(entry).href, text);
+  }
+}
+
+function updateDocument(uri: string, text: string): void {
+  const path = fileURLToPath(uri);
+  if (!isDependency(path)) return;
+  openDocuments.set(path, text);
+  if (isCraft(path)) validateDocument(uri, text);
+  revalidateImporters(new Set([path]), path);
+}
+
 function getAnalyzer(fsPath: string, text: string, completion?: { line: number; character: number }): SemanticAnalyzer | undefined {
+  if (!isCraft(fsPath)) return undefined;
   let compiler: Compiler;
   try {
     compiler = createProjectCompiler(fsPath);
@@ -281,11 +331,16 @@ function handleMessage(msg: LspMessage): void {
     }
     case 'workspace/didChangeWatchedFiles': {
       const changes = msg.params?.changes as Array<{ uri?: string }> | undefined;
-      // Revalidar buffers ya abiertos cuando un config del workspace cambia,
-      // aparece o se elimina. No usar texto sin guardar de archivos JSON.
-      if (changes?.some(change => change.uri?.startsWith('file://') &&
-          basename(fileURLToPath(change.uri)) === PROJECT_CONFIG_NAME)) {
-        for (const [path, text] of openDocuments) validateDocument(pathToFileURL(path).href, text);
+      const paths = new Set((changes ?? []).filter(change => change.uri?.startsWith('file://'))
+        .map(change => fileURLToPath(change.uri!)));
+      // La selección de config sigue siendo desde el archivo, no desde el
+      // workspace ni el buffer JSON. Revisar también el perfil nativo.
+      if ([...paths].some(path => basename(path) === PROJECT_CONFIG_NAME)) {
+        for (const [path, text] of openDocuments) {
+          if (isCraft(path)) validateDocument(pathToFileURL(path).href, text);
+        }
+      } else {
+        revalidateImporters(paths);
       }
       break;
     }
@@ -384,8 +439,7 @@ function handleMessage(msg: LspMessage): void {
     case 'textDocument/didOpen': {
       const td = msg.params?.textDocument as { uri?: string; text?: string } | undefined;
       if (td?.uri && typeof td.text === 'string' && td.uri.startsWith('file://')) {
-        openDocuments.set(fileURLToPath(td.uri), td.text);
-        validateDocument(td.uri, td.text);
+        updateDocument(td.uri, td.text);
       }
       break;
     }
@@ -395,8 +449,7 @@ function handleMessage(msg: LspMessage): void {
       const changes = msg.params?.contentChanges as Array<{ text?: string }> | undefined;
       const newText = changes?.[changes.length - 1]?.text;
       if (td?.uri && typeof newText === 'string' && td.uri.startsWith('file://')) {
-        openDocuments.set(fileURLToPath(td.uri), newText);
-        validateDocument(td.uri, newText);
+        updateDocument(td.uri, newText);
       }
       break;
     }
@@ -405,10 +458,9 @@ function handleMessage(msg: LspMessage): void {
       const td = msg.params?.textDocument as { uri?: string } | undefined;
       if (td?.uri && td.uri.startsWith('file://')) {
         const fsPath = fileURLToPath(td.uri);
-        const text = openDocuments.get(fsPath);
-        if (text !== undefined) {
-          validateDocument(td.uri, text);
-        }
+        const text = typeof msg.params?.text === 'string' ? msg.params.text : openDocuments.get(fsPath);
+        if (text !== undefined) updateDocument(td.uri, text);
+        else if (isDependency(fsPath)) revalidateImporters(new Set([fsPath]));
       }
       break;
     }
@@ -416,8 +468,11 @@ function handleMessage(msg: LspMessage): void {
     case 'textDocument/didClose': {
       const td = msg.params?.textDocument as { uri?: string } | undefined;
       if (td?.uri && td.uri.startsWith('file://')) {
-        openDocuments.delete(fileURLToPath(td.uri));
-        publishDiagnostics(td.uri, []);
+        const path = fileURLToPath(td.uri);
+        openDocuments.delete(path);
+        compatibleDependencies.delete(path);
+        if (isCraft(path)) publishDiagnostics(td.uri, []);
+        if (isDependency(path)) revalidateImporters(new Set([path]));
       }
       break;
     }
@@ -431,6 +486,10 @@ function handleMessage(msg: LspMessage): void {
       }
 
       const fsPath = fileURLToPath(td.uri);
+      if (!isCraft(fsPath)) {
+        sendMessage({ jsonrpc: '2.0', id: msg.id, result: [] });
+        break;
+      }
       const liveText = typeof msg.params?.text === 'string' ? msg.params.text : undefined;
       const docText = liveText ?? openDocuments.get(fsPath) ?? (existsSync(fsPath) ? readFileSync(fsPath, 'utf-8') : '');
       let formatted: string;
@@ -477,6 +536,10 @@ function handleMessage(msg: LspMessage): void {
       }
 
       const fsPath = fileURLToPath(td.uri);
+      if (!isCraft(fsPath)) {
+        sendMessage({ jsonrpc: '2.0', id: msg.id, result: null });
+        break;
+      }
       const analyzer = new SemanticAnalyzer(compileProject(fsPath, openDocuments).modules, openDocuments);
       const prep = analyzer.prepareRename(fsPath, pos.line + 1, pos.character + 1);
       sendMessage({ jsonrpc: '2.0', id: msg.id, result: prep });
@@ -495,6 +558,10 @@ function handleMessage(msg: LspMessage): void {
       }
 
       const fsPath = fileURLToPath(td.uri);
+      if (!isCraft(fsPath)) {
+        sendMessage({ jsonrpc: '2.0', id: msg.id, result: null });
+        break;
+      }
       const edits = checkedRename(fsPath, pos.line + 1, pos.character + 1, newName);
       sendMessage({ jsonrpc: '2.0', id: msg.id, result: edits });
       break;

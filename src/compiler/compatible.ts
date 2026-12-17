@@ -3,10 +3,11 @@ import { emitEcmaProgram, type EcmaEmitResult } from '../codegen/ecmascript-emit
 import { parseEcmaSource } from '../parser/ecmascript-parser.js';
 import type { EcmaProgram } from '../parser/ecmascript-ast.js';
 import { linkEcmaProject, type EcmaLinkedModule, type EcmaLinkedProject } from './ecmascript-linker.js';
-import { nodeCompilerHost, type CompilerHost } from './host.js';
+import { nodeCompilerHost } from './host.js';
+import type { CompatibleCompilerHost } from './compatible-host.js';
 
 export interface CompatibleCompilerOptions {
-  host?: CompilerHost;
+  host?: CompatibleCompilerHost;
 }
 
 export interface EcmaCompiledModule extends EcmaLinkedModule, Omit<EcmaEmitResult, 'filePath'> {}
@@ -21,8 +22,8 @@ export interface EcmaCompiledProject extends EcmaLinkedProject {
 }
 
 /** Contrato compatible propio: nunca se disfrazan AST/bindings ECMAScript
- * de tipos nativos. CLI y Vite tienen adaptadores explícitos; el LSP
- * y el API nativo todavía no seleccionan este motor ni aplican un checker TypeScript. */
+ * de tipos nativos. CLI, Vite y LSP tienen adaptadores explícitos; este motor
+ * no aplica un checker TypeScript y no cambia la API histórica nativa. */
 export interface CompatibleCompiler {
   readonly profile: 'compatible';
   parseSource(source: string, filePath: string): EcmaProgram;

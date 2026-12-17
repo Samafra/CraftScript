@@ -265,10 +265,9 @@ it('I.1.B: API, CLI JSON y LSP comparten diagnóstico del módulo importado y re
     file(settings, '{"profile":"compatible"}');
     send({ method: 'workspace/didChangeWatchedFiles', params: { changes: [{ uri: settingsUri, type: 2 }] } });
     const incompatible = await waitFor(isDiagnostic, start);
-    const configDiagnostic = incompatible.params!.diagnostics![0];
-    assert.equal(configDiagnostic.code, 'PROFILE_NOT_IMPLEMENTED');
-    assert.equal(configDiagnostic.data.filePath, settings);
-    assert.deepEqual(diagnosticOf(() => createProjectCompiler(main)), configDiagnostic.data);
+    assert.deepEqual(incompatible.params!.diagnostics, []);
+    // La API histórica sigue reservada; el LSP utiliza la nueva canalización.
+    assert.equal(diagnosticOf(() => createProjectCompiler(main)).code, 'PROFILE_NOT_IMPLEMENTED');
     const doc = { textDocument: { uri }, position: { line: 0, character: 9 } };
     send({ id: 2, method: 'textDocument/completion', params: doc });
     send({ id: 3, method: 'textDocument/hover', params: doc });

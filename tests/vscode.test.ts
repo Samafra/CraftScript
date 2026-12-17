@@ -226,3 +226,100 @@ it('la extensión empaqueta su LSP y no ejecuta servidores del workspace', () =>
     rmSync(temp, { recursive: true, force: true });
   }
 });
+
+it('I.2.M: cliente VS Code sincroniza buffers MJS y guardados, observa fuentes y presenta el origen de diagnósticos', () => {
+  const root = resolve('vscode-craftscript');
+  const temp = mkdtempSync(join(tmpdir(), 'craft-vscode-compatible-'));
+  const child = new EventEmitter();
+  type Message = { method: string; params: { textDocument?: { uri: string }; text?: string; changes?: Array<{ uri: string; type: number }> } };
+  const sent: Message[] = [];
+  const deleted: string[] = [];
+  const published: Array<{ uri: string; diagnostics: unknown[] }> = [];
+  const subscriptions: Array<{ dispose(): void }> = [];
+  const callbacks = new Map<string, (...args: any[]) => void>();
+  const timers = new Map<number, () => void>();
+  let nextTimer = 1;
+  const disposed = () => ({ dispose() {} });
+  const register = (key: string) => (fn: (...args: any[]) => void) => {
+    callbacks.set(key, fn); return disposed();
+  };
+  Object.assign(child, {
+    stdin: Object.assign(new EventEmitter(), { writable: true, write(frame: string) {
+      sent.push(JSON.parse(frame.slice(frame.indexOf('\r\n\r\n') + 4)));
+    } }), stdout: new EventEmitter(), stderr: new EventEmitter(), kill() {},
+  });
+  const makeUri = (path: string) => ({ fsPath: path, scheme: 'file', toString: () => pathToFileURL(path).href });
+  const doc = (name: string, languageId: string, text: string) => {
+    const uri = makeUri(join(temp, name));
+    return { uri, languageId, version: 1, getText: () => text };
+  };
+  const csc = doc('main.csc', 'craftscript', 'import "./dep.mjs";');
+  const mjs = doc('dep.mjs', 'javascript', 'export const n=1;');
+  const js = doc('delegated.js', 'javascript', 'export const n=1;');
+  class Position { constructor(readonly line: number, readonly character: number) {} }
+  class Range { constructor(readonly start: Position, readonly end: Position) {} }
+  class Location { constructor(readonly uri: string, readonly range: Range) {} }
+  class Related { constructor(readonly location: Location, readonly message: string) {} }
+  class Diagnostic { constructor(readonly range: Range, readonly message: string, readonly severity: number) {} }
+  const vscode = {
+    workspace: {
+      isTrusted: true, workspaceFolders: [],
+      textDocuments: [csc, mjs, js], onDidChangeWorkspaceFolders: disposed,
+      onDidOpenTextDocument: register('open'), onDidChangeTextDocument: register('change'),
+      onDidSaveTextDocument: register('save'), onDidCloseTextDocument: register('close'),
+      createFileSystemWatcher: (pattern: string) => ({ ...disposed(),
+        onDidCreate: register(pattern + ':create'), onDidChange: register(pattern + ':change'), onDidDelete: register(pattern + ':delete') }),
+    },
+    window: { createOutputChannel: () => ({ appendLine() {}, dispose() {} }), showWarningMessage() {} },
+    languages: new Proxy({
+      createDiagnosticCollection: () => ({ ...disposed(),
+        set: (uri: string, diagnostics: unknown[]) => published.push({ uri, diagnostics }),
+        delete: (uri: { toString(): string }) => deleted.push(uri.toString()),
+      }),
+    }, { get: (target, key) => Reflect.get(target, key) ?? disposed }),
+    commands: { registerCommand: disposed },
+    Position, Range, Location, Diagnostic, DiagnosticRelatedInformation: Related,
+    Uri: { parse: (uri: string) => uri }, DiagnosticSeverity: { Error: 0 },
+  };
+  const nativeRequire = createRequire(import.meta.url);
+  const module = { exports: { activate: (_context: unknown) => {} } };
+  try {
+    runInNewContext(readFileSync(join(root, 'extension.js'), 'utf8'), {
+      module, process, Buffer, setTimeout: (fn: () => void) => { const id = nextTimer++; timers.set(id, fn); return id; },
+      clearTimeout: (id: number) => timers.delete(id),
+      require: (name: string) => name === 'vscode' ? vscode :
+        name === 'node:child_process' ? { spawn: () => child } : nativeRequire(name),
+    });
+    module.exports.activate({ extensionPath: root, subscriptions });
+    const opens = sent.filter(message => message.method === 'textDocument/didOpen');
+    assert.deepEqual(opens.map(message => message.params.textDocument?.uri), [csc.uri.toString(), mjs.uri.toString()]);
+    callbacks.get('change')!({ document: mjs });
+    assert.equal(timers.size, 1);
+    callbacks.get('save')!(mjs);
+    assert.equal(timers.size, 0);
+    assert.equal(sent.at(-1)?.method, 'textDocument/didSave');
+    assert.equal(sent.at(-1)?.params.text, mjs.getText());
+    callbacks.get('**/*.{csc,mjs}:create')!(mjs.uri);
+    callbacks.get('**/*.{csc,mjs}:delete')!(mjs.uri);
+    callbacks.get('**/craftscript.json:change')!(makeUri(join(temp, 'craftscript.json')));
+    assert.deepEqual(sent.slice(-3).map(message => message.params.changes?.[0].type), [1, 3, 2]);
+    callbacks.get('close')!(mjs);
+    assert.equal(sent.at(-1)?.method, 'textDocument/didClose');
+    assert.deepEqual(deleted, []);
+    callbacks.get('close')!(csc);
+    assert.deepEqual(deleted, [csc.uri.toString()]);
+    const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } };
+    const payload = JSON.stringify({ method: 'textDocument/publishDiagnostics', params: { uri: csc.uri.toString(), diagnostics: [{
+      range, severity: 1, message: 'En dep.mjs', source: 'CraftScript (Parser)', code: 'PARSER_ERROR',
+      relatedInformation: [{ location: { uri: mjs.uri.toString(), range }, message: 'Error de origen' }],
+    }] } });
+    (child as EventEmitter & { stdout: EventEmitter }).stdout.emit('data', Buffer.from(`Content-Length: ${Buffer.byteLength(payload)}\r\n\r\n${payload}`));
+    const mapped = published[0]?.diagnostics[0] as Diagnostic & { code: string; relatedInformation: Related[] };
+    assert.equal(mapped.code, 'PARSER_ERROR');
+    assert.equal(mapped.relatedInformation[0].location.uri, mjs.uri.toString());
+    assert.equal(mapped.relatedInformation[0].message, 'Error de origen');
+  } finally {
+    for (const subscription of subscriptions) subscription.dispose();
+    rmSync(temp, { recursive: true, force: true });
+  }
+});

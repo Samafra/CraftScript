@@ -240,7 +240,13 @@ se subdividen en entregas pequeñas y revisables.
   HTML y pruebas de build, HTTP real, rutas simbólicas y paquete instalado.
   El corpus I.0 permanece fijo.
 - **I.2.M — Integración del perfil compatible en el LSP:** diagnósticos
-  ECMAScript mediante el nuevo motor sin simular el checker TypeScript.
-- **Siguientes entregas:** demás herramientas, transformaciones/targets
-  y sintaxis y checker TypeScript. La API experimental no implica soporte
-  de JSX ni React.
+  ECMAScript sin emisión ni ejecución, buffers CSC/MJS, invalidación
+  inversa selectiva de grafos observados, configuración guardada,
+  errores relacionados y rangos UTF-16. Política de perfil incluso con
+  overrides. Pruebas de protocolo, cliente y VSIX aislado; servicios
+  semánticos y formato compatibles pendientes. Corpus I.0 fijo.
+- **I.2.N — Consolidación ECMAScript:** revisión diferencial del motor,
+  coherencia de los adaptadores y límites explícitos antes de I.3.
+- **Siguientes entregas:** sintaxis y checker TypeScript, resolución,
+  transformaciones/targets y demás herramientas. La API experimental no
+  implica soporte de JSX ni React.

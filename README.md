@@ -10,7 +10,7 @@ históricas del desarrollo.
 La fase I amplía el objetivo: mantener el compilador propio y las funciones
 actuales mientras se desarrolla un perfil compatible con TypeScript, JSX,
 React y Vite. La versión de referencia inicial es TypeScript 7.0.2.
-Desde I.2.K la CLI y desde I.2.L Vite admiten un perfil ECMAScript compatible experimental;
+Desde I.2.K la CLI, I.2.L Vite e I.2.M los diagnósticos del LSP admiten un perfil ECMAScript compatible experimental;
 la sintaxis y el checker TypeScript completos todavía no están implementados.
 
 En el clon del repositorio, `npm run audit:typescript` comprueba la línea
@@ -94,9 +94,9 @@ console.log(tokens.filter(t => t.type !== TokenType.EOF).map(t => t.raw));
 La tokenización no certifica que un programa sea sintáctica o semánticamente
 válido. `scanSource` conserva su contrato no contextual: `/` se trata como
 puntuación (o comentario) y las plantillas compatibles requieren el
-scanner incremental de I.2.B. `createCompiler({ profile: 'compatible' })`,
-y LSP continúan rechazando ese perfil en su API histórica. La CLI
-y Vite disponen de adaptadores explícitos desde I.2.K e I.2.L. No hay fallback a
+scanner incremental de I.2.B. `createCompiler({ profile: 'compatible' })`
+continúa rechazando ese perfil en su API histórica. CLI, Vite y los
+diagnósticos del LSP disponen de adaptadores explícitos desde I.2.K–I.2.M. No hay fallback a
 TypeScript ni al parser nativo.
 
 Ejemplo ejecutable con el compilador nativo que consume la nueva API. Se
@@ -217,16 +217,18 @@ división para continuarla; consume las llaves de interpolación mediante
 Emite `PARSER_ERROR` para fallos sintácticos de su subconjunto y conserva
 los diagnósticos `LEXER_ERROR` del scanner.
 
-**Límites tras I.2.L:** todavía no se admite sintaxis de tipos TypeScript,
+**Límites tras I.2.M:** todavía no se admite sintaxis de tipos TypeScript,
 JSX ni decoradores. Se comprueban las colisiones de declaraciones y
 exportaciones del módulo (I.2.G) y la gramática interna de regexp (I.2.H).
 I.2.I expone emisión estructural ECMAScript por API e I.2.J enlaza
 módulos ESM locales explícitos mediante un compilador experimental propio.
-I.2.K integra este motor en run, build y check de la CLI; I.2.L en Vite. Quedan
+I.2.K integra este motor en run, build y check de la CLI; I.2.L en Vite
+e I.2.M en los diagnósticos del LSP. Quedan
 pendientes la resolución estática de símbolos ordinarios y módulos
 externos, transformaciones de target y el checker. Por tanto no es
 un validador completo de programas ECMAScript. `createCompiler({ profile:
-'compatible' })`, LSP y fmt mantienen el rechazo explícito.
+'compatible' })` y fmt mantienen el rechazo explícito; las operaciones
+semánticas de editor compatibles aún no se ofrecen.
 El AST nativo y su checker siguen intactos.
 
 El ejemplo nativo analiza y muestra la forma del nuevo AST:
@@ -492,7 +494,8 @@ parser; no se garantiza la emisión de transformaciones arbitrarias.
 No hay selección de target, resolución de módulos, JSX, borrado de
 tipos ni checker compatible. El emisor aislado conserva los specifiers
 por defecto; I.2.K añade una opción explícita para reescribir literales
-de módulo con mapas correctos. I.2.L integra Vite sin reescribir los specifiers; LSP y fmt siguen reservados.
+de módulo con mapas correctos. I.2.L integra Vite sin reescribir los
+specifiers; I.2.M integra diagnósticos LSP sin emitir. Fmt sigue reservado.
 
 ```sh
 npm run build
@@ -559,8 +562,8 @@ La matriz de referencia usa Node solo en tests.
 
 El motor explícito no descubre configuración y no cambia el punto
 de entrada histórico `createCompiler({ profile: 'compatible' })`,
-ni LSP: esos puntos de entrada siguen rechazando el perfil compatible.
-CLI y Vite disponen de adaptadores propios desde I.2.K e I.2.L.
+que continúa rechazando ese perfil. CLI, Vite y LSP tienen adaptadores
+propios desde I.2.K, I.2.L e I.2.M respectivamente.
 Esto no es aún compatibilidad TypeScript o JSX.
 
 ```sh
@@ -625,8 +628,9 @@ node build/cli.js build examples/cli-compatible/main.csc -o dist/ejemplo-compati
 node dist/ejemplo-compatible/main.mjs
 ```
 
-Los comandos run y node imprimen `Perfil compatible: 42`. No se
-habilita el motor en LSP ni la API nativa histórica; Vite se integra en I.2.L. Tampoco se
+Los comandos run y node imprimen `Perfil compatible: 42`. La API nativa
+histórica sigue reservada; Vite se integra en I.2.L y los diagnósticos
+del LSP en I.2.M. Tampoco se
 implementan tipos TypeScript, JSX, downlevel ni resolución estática
 de paquetes por esta integración.
 
@@ -646,7 +650,9 @@ config (o con `{}`) se usa el perfil nativo; no se mezclan configuraciones
 de carpetas ascendentes. Solo se acepta JSON estricto (se admite BOM de
 UTF-8) y la propiedad `profile`. Los valores válidos son `native` y
 `compatible`. Desde I.2.K la CLI selecciona el nuevo motor para
-run, build y check; desde I.2.L Vite también lo selecciona. Fmt, LSP y el API histórico siguen reservados.
+run, build y check; desde I.2.L Vite y desde I.2.M los diagnósticos del LSP
+también lo seleccionan. Fmt, las funciones semánticas de editor compatibles
+y el API histórico siguen reservados.
 No se ofrecen resultados de tipos nativos en el perfil compatible. Los perfiles
 desconocidos, opciones desconocidas y configuraciones ilegibles o inválidas
 producen errores; no se aplica un fallback silencioso.
@@ -690,6 +696,53 @@ con errores de tipos. La compilación sigue siendo fail-fast; aún no hay
 diagnósticos múltiples ni posiciones precisas de las propiedades JSON.
 Los cambios guardados de `craftscript.json` dentro del workspace disparan
 una revalidación; fuera de él se relee el config en la siguiente operación.
+
+### Diagnósticos compatibles en VS Code (I.2.M)
+
+El LSP incorporado al VSIX descubre el perfil desde cada archivo CSC.
+En el perfil compatible usa `checkProject` del compilador ECMAScript:
+scanner, parser, errores tempranos y enlace estático local, sin emitir,
+ejecutar código ni utilizar TypeScript como checker alternativo.
+
+```sh
+npm run release:prepare
+npm run release:verify
+node build/cli.js run examples/lsp-compatible/main.csc
+```
+
+El comando imprime `LSP compatible: 42`. Instala
+`dist/craftscript-lang-1.2.0.vsix` desde **Extensiones → Instalar desde VSIX…**
+y recarga VS Code. Abre `examples/lsp-compatible/main.csc`: no debe tener
+diagnósticos. Con ese documento abierto, cambia temporalmente el nombre
+`factor` en la declaración de `factor.mjs`: se detecta el enlace inválido
+sin guardar y el problema muestra su origen en `calculos.csc`. Deshaz
+el cambio; el diagnóstico desaparece.
+
+- El texto actual de los CSC y MJS abiertos prevalece sobre el disco,
+  incluidos archivos nuevos; la selección de perfil sigue leyendo
+  exclusivamente el JSON guardado, también para módulos con overrides.
+- Se observan las rutas del grafo compatible incluso al fallar, para
+  revalidar importadores cuando cambian, se crean o se borran las
+  dependencias del workspace. Al cerrar un buffer se usa el disco.
+  Los archivos MJS conservan sus propios proveedores JavaScript; CraftScript
+  solo los utiliza en su enlace local.
+- El diagnóstico conserva código, fase, archivo y posición originales.
+  Los rangos ECMAScript se traducen a posiciones UTF-16 de editor (incluidos
+  CRLF, CR y separadores Unicode); los errores transitivos enlazan a su
+  ubicación de origen. Se conserva un diagnóstico fail-fast por CSC.
+- No se resuelven imports delegados ni se comprueban tipos TypeScript.
+  Hover, completado, definición, renombrado y formato compatibles siguen
+  pendientes; no se usan los del perfil nativo como fallback. Guardar un
+  archivo compatible no aplica formato ni genera un aviso repetitivo.
+- La revalidación observa rutas léxicas que el grafo ha alcanzado; no es
+  un servicio incremental completo. Cambios en archivos cerrados fuera
+  del workspace o por rutas alternativas a enlaces simbólicos pueden
+  requerir otra validación o recargar el editor.
+
+El perfil nativo conserva su checker, navegación, completado, formateo y
+renombrado. La prueba automática verifica el protocolo LSP y el cliente
+de la extensión, además del servidor extraído del VSIX; la prueba en la
+instalación real de VS Code queda para el usuario.
 
 ## Integración experimental con Vite (I.1.C e I.2.L)
 

@@ -1,0 +1,276 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { it } from 'node:test';
+import { createCompatibleCompiler, toCompilerDiagnostic, type CompilerDiagnostic } from '../src/index.js';
+import { createCompatibleProjectHost } from '../src/compiler/compatible-host.js';
+import { compatibleDiagnosticRange, type EditorRange } from '../src/lsp-compatible.js';
+
+const uri = (path: string) => pathToFileURL(path).href;
+const compatible = '{"profile":"compatible"}';
+const native = '{"profile":"native"}';
+function file(path: string, text: string) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+}
+interface Diagnostic {
+  code: string;
+  source: string;
+  message: string;
+  data: CompilerDiagnostic;
+  range: EditorRange;
+  relatedInformation?: Array<{ location: { uri: string; range: EditorRange }; message: string }>;
+}
+interface Rpc {
+  id?: number;
+  method?: string;
+  result?: unknown;
+  error?: { code: number; data: CompilerDiagnostic; message: string };
+  params?: { uri: string; diagnostics: Diagnostic[] };
+}
+
+async function fixture(action: (dir: string, client: ReturnType<typeof rpcClient>) => Promise<void>) {
+  const dir = mkdtempSync(join(tmpdir(), 'craft-lsp-compatible-'));
+  const client = rpcClient(dir);
+  try { await action(dir, client); }
+  finally { client.close(); rmSync(dir, { recursive: true, force: true }); }
+}
+function rpcClient(dir: string) {
+  const child = spawn(process.execPath, ['--import', 'tsx', resolve('src/lsp.ts')], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const messages: Rpc[] = [];
+  let buffer: Buffer = Buffer.alloc(0);
+  let stderr = '';
+  let nextId = 1;
+  child.stderr.on('data', chunk => { stderr += String(chunk); });
+  child.stdout.on('data', chunk => {
+    buffer = Buffer.concat([buffer, Buffer.from(chunk)]);
+    while (true) {
+      const header = buffer.indexOf('\r\n\r\n');
+      if (header < 0) break;
+      const length = Number(/Content-Length:\s*(\d+)/i.exec(buffer.subarray(0, header).toString())?.[1]);
+      if (buffer.length < header + 4 + length) break;
+      messages.push(JSON.parse(buffer.subarray(header + 4, header + 4 + length).toString()));
+      buffer = buffer.subarray(header + 4 + length);
+    }
+  });
+  const send = (method: string, params: object = {}, id?: number) => {
+    const json = JSON.stringify({ jsonrpc: '2.0', method, params, ...(id === undefined ? {} : { id }) });
+    child.stdin.write(`Content-Length: ${Buffer.byteLength(json)}\r\n\r\n${json}`);
+  };
+  send('initialize', { rootUri: uri(dir) });
+  async function request(method: string, params: object = {}) {
+    const id = nextId++;
+    send(method, params, id);
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      const response = messages.find(message => message.id === id);
+      if (response) return response;
+      if (child.exitCode !== null) assert.fail('LSP terminó: ' + stderr);
+      await new Promise(r => setTimeout(r, 10));
+    }
+    assert.fail('Timeout LSP: ' + method + ': ' + stderr);
+  }
+  async function batch(action: () => void) {
+    const start = messages.length;
+    action();
+    // Barrera JSON-RPC: el servidor procesa mensajes secuencialmente.
+    assert.equal((await request('craftscript/testBarrier')).error?.code, -32601);
+    return messages.slice(start).filter(m => m.method === 'textDocument/publishDiagnostics');
+  }
+  return {
+    request, batch, close: () => child.kill(),
+    open(path: string, text: string) {
+      send('textDocument/didOpen', { textDocument: { uri: uri(path), text, version: 1 } });
+    },
+    change(path: string, text: string) {
+      send('textDocument/didChange', { textDocument: { uri: uri(path), version: 2 }, contentChanges: [{ text }] });
+    },
+    save(path: string, text: string) { send('textDocument/didSave', { textDocument: { uri: uri(path) }, text }); },
+    closeDoc(path: string) { send('textDocument/didClose', { textDocument: { uri: uri(path) } }); },
+    watch(path: string, type: number) { send('workspace/didChangeWatchedFiles', { changes: [{ uri: uri(path), type }] }); },
+  };
+}
+function diagnostics(messages: Rpc[], path: string): Diagnostic[] {
+  const matching = messages.filter(message => message.params?.uri === uri(path));
+  assert.ok(matching.length, 'Sin publicación para ' + path);
+  return matching.at(-1)!.params!.diagnostics;
+}
+function diagnosticOf(run: () => unknown): CompilerDiagnostic {
+  try { run(); } catch (error) { return toCompilerDiagnostic(error); }
+  assert.fail('Se esperaba diagnóstico');
+}
+
+it('I.2.M: la política de perfiles alcanza fuentes en memoria y la selección explícita prevalece', () => {
+  const root = resolve('virtual-i2m');
+  const main = join(root, 'main.csc');
+  const dep = join(root, 'nested', 'dep.csc');
+  const config = join(root, 'craftscript.json');
+  const nestedConfig = join(dirname(dep), 'craftscript.json');
+  const storage = new Map([[config, compatible], [nestedConfig, native]]);
+  const host = { fileExists: (path: string) => storage.has(path), readFile: (path: string) => storage.get(path)! };
+  const overlays = new Map([[main, 'import {n} from "./nested/dep.csc"; export const result=n*2;'],
+    [dep, 'export const n=21;']]);
+  const compiler = createCompatibleCompiler({ host: createCompatibleProjectHost(main, { host }) });
+  assert.equal(diagnosticOf(() => compiler.checkProject(main, overlays)).code, 'PROFILE_MISMATCH');
+  const explicit = createCompatibleCompiler({ host: createCompatibleProjectHost(main, { host, configFile: config }) });
+  assert.equal(explicit.checkProject(main, overlays).modules.size, 2);
+  storage.set(nestedConfig, compatible);
+  assert.equal(compiler.checkProject(main, overlays).modules.size, 2);
+});
+
+it('I.2.M: rangos UTF-16 de editor distinguen CRLF, CR, LS/PS, caracteres astrales y EOF', () => {
+  assert.deepEqual(compatibleDiagnosticRange('const 𐐀=1;\r\nconst x=;',2, 9), {
+    start: { line: 1, character: 8 }, end: { line: 1, character: 9 },
+  });
+  assert.deepEqual(compatibleDiagnosticRange('a\r𐐀x', 2, 1), {
+    start: { line: 1, character: 0 }, end: { line: 1, character: 3 },
+  });
+  assert.deepEqual(compatibleDiagnosticRange('x\u2028y\u2029𐐀', 3, 1), {
+    start: { line: 0, character: 4 }, end: { line: 0, character: 6 },
+  });
+  assert.deepEqual(compatibleDiagnosticRange('x\n', 2, 1), {
+    start: { line: 1, character: 0 }, end: { line: 1, character: 0 },
+  });
+  assert.deepEqual(compatibleDiagnosticRange('𐐀', 1, 2), {
+    start: { line: 0, character: 0 }, end: { line: 0, character: 2 },
+  });
+});
+
+it('I.2.M: LSP usa el parser compatible, no ejecuta ni inventa tipos, y preserva los diagnósticos del compilador', async () => fixture(async (dir, c) => {
+  const main = join(dir, 'main.csc');
+  file(join(dir, 'craftscript.json'), compatible);
+  const good = 'import { external } from "not-installed";\nexport const f=({x=21}={})=>x*2;\nthrow new Error("no ejecutar");';
+  file(main, good);
+  assert.deepEqual(diagnostics(await c.batch(() => c.open(main, good)), main), []);
+  const compiler = createCompatibleCompiler();
+  for (const [source, code] of [
+    ['const a=;', 'PARSER_ERROR'],
+    ['const a=1; const a=2;', 'PARSER_ERROR'],
+    ['const a=@;', 'LEXER_ERROR'],
+    ['fn f():number{return 42;}', 'PARSER_ERROR'],
+  ]) {
+    const expected = diagnosticOf(() => compiler.checkProject(main, new Map([[main, source]])));
+    const [diagnostic] = diagnostics(await c.batch(() => c.change(main, source)), main);
+    assert.equal(diagnostic.code, code);
+    assert.deepEqual(diagnostic.data, expected);
+    assert.equal(diagnostic.range.start.line, expected.line! - 1);
+    assert.equal(diagnostic.range.start.character, expected.column! - 1);
+  }
+  const pos = { textDocument: { uri: uri(main) }, position: { line: 0, character: 6 } };
+  assert.deepEqual((await c.request('textDocument/completion', pos)).result, []);
+  assert.equal((await c.request('textDocument/hover', pos)).result, null);
+  assert.equal((await c.request('textDocument/definition', pos)).result, null);
+  assert.deepEqual((await c.request('textDocument/formatting', { ...pos, text: good })).result, []);
+  assert.equal((await c.request('textDocument/prepareRename', pos)).error?.data.code, 'PROFILE_NOT_IMPLEMENTED');
+  assert.equal((await c.request('textDocument/rename', { ...pos, newName: 'other' })).error?.data.code, 'PROFILE_NOT_IMPLEMENTED');
+  assert.deepEqual(diagnostics(await c.batch(() => c.change(main, good)), main), []);
+  assert.equal(readFileSync(main, 'utf8'), good);
+}));
+
+it('I.2.M: buffers CSC nuevos y modificados revalidan importadores; al cerrar se restaura el disco', async () => fixture(async (dir, c) => {
+  const main = join(dir, 'main.csc');
+  const dep = join(dir, 'con espacio', 'dep.csc');
+  file(join(dir, 'craftscript.json'), compatible);
+  const source = 'import {n} from "./con espacio/dep.csc"; export const result=n*2;';
+  const good = 'export const n=21;';
+  const bad = 'export const other=21;';
+  assert.equal(diagnostics(await c.batch(() => c.open(main, source)), main)[0].code, 'MODULE_LINK_ERROR');
+  const opened = await c.batch(() => c.open(dep, good));
+  assert.deepEqual(diagnostics(opened, dep), []);
+  assert.deepEqual(diagnostics(opened, main), []);
+  const changed = await c.batch(() => c.change(dep, bad));
+  assert.deepEqual(diagnostics(changed, dep), []);
+  assert.match(diagnostics(changed, main)[0].message, /Exportación inexistente/);
+  file(dep, good);
+  const saved = await c.batch(() => c.save(dep, good));
+  assert.deepEqual(diagnostics(saved, main), []);
+  await c.batch(() => c.change(dep, bad));
+  const closed = await c.batch(() => c.closeDoc(dep));
+  assert.deepEqual(diagnostics(closed, dep), []);
+  assert.deepEqual(diagnostics(closed, main), []);
+  assert.equal(readFileSync(dep, 'utf8'), good);
+}));
+
+it('I.2.M: MJS transitivos cerrados — error localizado, alta/baja y recuperación sin revalidar archivos ajenos', async () => fixture(async (dir, c) => {
+  const main = join(dir, 'main.csc');
+  const dep = join(dir, 'dep.csc');
+  const bridge = join(dir, 'bridge.mjs');
+  file(join(dir, 'craftscript.json'), compatible);
+  const text = 'import {n} from "./dep.csc"; export const result=n*2;';
+  file(dep, 'export {n} from "./bridge.mjs";');
+  file(bridge, 'export const n=21;');
+  assert.deepEqual(diagnostics(await c.batch(() => c.open(main, text)), main), []);
+  assert.deepEqual(await c.batch(() => c.watch(join(dir, 'unrelated.mjs'), 2)), []);
+  const invalid = 'const 𐐀=1;\u2028export const n=;';
+  file(bridge, invalid);
+  const [diagnostic] = diagnostics(await c.batch(() => c.watch(bridge, 2)), main);
+  assert.equal(diagnostic.code, 'PARSER_ERROR');
+  assert.deepEqual(diagnostic.range.start, { line: 0, character: 0 });
+  assert.equal(diagnostic.data.filePath, bridge);
+  assert.equal(diagnostic.data.line, 2);
+  assert.equal(diagnostic.relatedInformation?.[0].location.uri, uri(bridge));
+  assert.deepEqual(diagnostic.relatedInformation?.[0].location.range.start, { line: 0, character: invalid.lastIndexOf(';') });
+  rmSync(bridge);
+  assert.equal(diagnostics(await c.batch(() => c.watch(bridge, 3)), main)[0].code, 'MODULE_LINK_ERROR');
+  file(bridge, 'export const n=21;');
+  assert.deepEqual(diagnostics(await c.batch(() => c.watch(bridge, 1)), main), []);
+}));
+
+it('I.2.M: MJS abierto aporta overlays sin recibir diagnósticos propios, incluso al guardar antes del debounce', async () => fixture(async (dir, c) => {
+  const main = join(dir, 'main.csc');
+  const dep = join(dir, 'dep.mjs');
+  file(join(dir, 'craftscript.json'), compatible);
+  file(dep, 'export const n=21;');
+  const text = 'import {n} from "./dep.mjs"; export const result=n*2;';
+  assert.deepEqual(diagnostics(await c.batch(() => c.open(main, text)), main), []);
+  const opened = await c.batch(() => c.open(dep, 'export const other=21;'));
+  assert.equal(opened.length, 1);
+  assert.equal(diagnostics(opened, main)[0].code, 'MODULE_LINK_ERROR');
+  const saved = await c.batch(() => c.save(dep, 'export const n=21;'));
+  assert.equal(saved.length, 1);
+  assert.deepEqual(diagnostics(saved, main), []);
+  const pos = { textDocument: { uri: uri(dep) }, position: { line: 0, character: 13 } };
+  assert.deepEqual((await c.request('textDocument/completion', pos)).result, []);
+  assert.equal((await c.request('textDocument/hover', pos)).result, null);
+  assert.equal((await c.request('textDocument/definition', pos)).result, null);
+  assert.deepEqual((await c.request('textDocument/formatting', pos)).result, []);
+  assert.equal((await c.request('textDocument/prepareRename', pos)).result, null);
+  assert.equal((await c.request('textDocument/rename', { ...pos, newName: 'other' })).result, null);
+  await c.batch(() => c.change(dep, 'export const n=;'));
+  const closed = await c.batch(() => c.closeDoc(dep));
+  assert.equal(closed.length, 1);
+  assert.deepEqual(diagnostics(closed, main), []);
+}));
+
+it('I.2.M: cambio de perfil, configuración anidada y JSON sin guardar respetan la política del grafo', async () => fixture(async (dir, c) => {
+  const main = join(dir, 'main.csc');
+  const dep = join(dir, 'nested', 'dep.csc');
+  const config = join(dir, 'craftscript.json');
+  const childConfig = join(dirname(dep), 'craftscript.json');
+  file(config, compatible);
+  const text = 'import {n} from "./nested/dep.csc"; export const result=n*2;';
+  const depText = 'export const n=21;';
+  await c.batch(() => c.open(dep, depText));
+  assert.deepEqual(diagnostics(await c.batch(() => c.open(main, text)), main), []);
+  file(childConfig, native);
+  assert.equal(diagnostics(await c.batch(() => c.watch(childConfig, 1)), main)[0].code, 'PROFILE_MISMATCH');
+  assert.deepEqual(await c.batch(() => c.open(childConfig, compatible)), []);
+  file(childConfig, '{');
+  assert.equal(diagnostics(await c.batch(() => c.watch(childConfig, 2)), main)[0].code, 'INVALID_CONFIG');
+  rmSync(childConfig);
+  assert.deepEqual(diagnostics(await c.batch(() => c.watch(childConfig, 3)), main), []);
+  file(config, native);
+  // El mismo documento vuelve a recibir diagnósticos reales del checker
+  // nativo; la anotación no se interpreta como ECMAScript.
+  const nativeText = 'const n:number="bad";';
+  const nativeMessages = await c.batch(() => { c.watch(config, 2); c.change(main, nativeText); });
+  assert.equal(diagnostics(nativeMessages, main)[0].code, 'TYPE_CHECKER_ERROR');
+  file(config, compatible);
+  assert.equal(diagnostics(await c.batch(() => c.watch(config, 2)), main)[0].code, 'PARSER_ERROR');
+  assert.deepEqual(diagnostics(await c.batch(() => c.change(main, text)), main), []);
+  await c.batch(() => c.closeDoc(main));
+  assert.deepEqual(await c.batch(() => c.change(dep, 'export const other=1;')).then(m => m.filter(x => x.params?.uri === uri(main))), []);
+}));

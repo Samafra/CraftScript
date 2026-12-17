@@ -527,6 +527,39 @@ recuperación del watcher, mapas y paquete instalado; JSX, React, LSP y
 checker TypeScript compatible siguen pendientes. No cambia la versión
 candidata ni el corpus I.0.
 
+
+### 2.16 Diagnósticos compatibles en el LSP (I.2.M)
+
+El servidor selecciona el perfil por archivo CSC, sin fallback. El
+perfil compatible ejecuta exclusivamente `checkProject`; no emite,
+ejecuta ni presenta tipos nativos como si fueran ECMAScript/TypeScript.
+El resto de las operaciones semánticas y formato compatibles siguen
+reservados. El perfil nativo conserva la canalización previa.
+
+El host de proyecto expone `checkModule` antes de leer cada fuente,
+incluso si existe un override. CLI, Vite y LSP conservan así la misma
+política de perfiles; la configuración explícita de CLI/Vite prevalece
+y el editor usa la detección automática desde la ruta. Los MJS explícitos
+son ECMAScript sin selección de perfil propia.
+
+El cliente sincroniza CSC y MJS abiertos, incluyendo texto del guardado
+antes del debounce. Los MJS no adquieren proveedores ni diagnósticos
+propios de CraftScript. `lsp-compatible.ts` registra accesos al host y
+módulos alcanzados, incluidos ausentes y overlays. El LSP conserva solo
+las rutas observadas por entrada (también en fallo); al abrir, editar,
+guardar, cerrar o recibir eventos de archivos del workspace revalida
+los grafos compatibles afectados. Cambios de configuración guardada
+revalidan todos los CSC abiertos. No se escanea el workspace para
+diagnosticar proyectos ni se persiste un AST entre llamadas.
+
+El diagnóstico compartido se conserva como data. Los rangos de origen
+ECMAScript se convierten a posiciones LSP UTF-16; las posiciones
+transitivas se presentan como información relacionada, sin aplicar
+coordenadas de otro archivo al importador. El cliente adapta esa
+información a VS Code. Se valida el protocolo, las notificaciones del
+cliente, el VSIX extraído en Node 16 y la ejecución del ejemplo aislado.
+No se modifica el corpus I.0 ni la versión candidata 1.2.0.
+
 ## 3. Estructura del Repositorio
 
 ```text

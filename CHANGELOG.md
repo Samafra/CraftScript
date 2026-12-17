@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.2.M: diagnósticos ECMAScript compatibles en el LSP incluido en el VSIX; selección por config, buffers CSC/MJS sin guardar, revalidación selectiva de importadores y configuraciones, origen de errores transitivos y rangos UTF-16. Comprobación de perfil también en overrides, ejemplo ejecutable y pruebas de cliente/protocolo/VSIX. Formato y servicios semánticos compatibles pendientes; perfil nativo intacto.
+
 - I.2.L: Vite selecciona el motor ECMAScript compatible por configuración, transformación en memoria con enlace local y mapas, resolución delegada a Vite, comprobación de aliases contradictorios, recarga completa de fuentes/configs observados y ejemplo HTML con callbacks. Pruebas de build, servidor HTTP y tarball instalado; JSX, React y LSP compatibles pendientes.
 
 - I.2.K: CLI selecciona el perfil compatible mediante configuración/--project para check, run y build ESM .mjs. Enlaces locales reescritos durante la emisión, loader de origen para ejecución, mapas con rutas físicas, prevención de colisiones/sobrescrituras y ejemplo multiarchivo. Fmt, Vite, LSP y checker compatible pendientes; perfil nativo predeterminado intacto.

@@ -3,7 +3,7 @@ import type { EcmaModuleName, EcmaProgram, EcmaRange, EcmaStringLiteral } from '
 import { bindingNames } from '../parser/ecmascript-early-errors.js';
 import { parseEcmaSource } from '../parser/ecmascript-parser.js';
 import { CraftError } from '../utils/errors.js';
-import type { CompilerHost } from './host.js';
+import type { CompatibleCompilerHost } from './compatible-host.js';
 
 /** Resolución estática de un nombre exportado, no de su valor en ejecución.
  * null identifica el namespace y namespaceExport el punto de creación
@@ -239,7 +239,7 @@ function exportedNames(records: ReadonlyMap<string, Record>, root: string): Set<
 /** Carga todo el grafo antes de enlazar, sin emitir ni evaluar un módulo.
  * Las referencias circulares son normales en ESM. La caché es por llamada
  * y los overrides absolutos preceden incluso a fileExists. */
-export function linkEcmaProject(entryFile: string, host: CompilerHost,
+export function linkEcmaProject(entryFile: string, host: CompatibleCompilerHost,
   overrides?: ReadonlyMap<string, string>): { project: EcmaLinkedProject; sources: ReadonlyMap<string, string> } {
   const entryPath = resolve(entryFile);
   if (!overrides?.has(entryPath) && !host.fileExists(entryPath)) {
@@ -250,6 +250,8 @@ export function linkEcmaProject(entryFile: string, host: CompilerHost,
   const scheduled = new Set(queue);
   for (let i = 0; i < queue.length; i++) {
     const path = queue[i];
+    // El perfil se comprueba aun si el texto procede de un buffer.
+    host.checkModule?.(path);
     const rec = collect(path, overrides?.get(path) ?? host.readFile(path));
     records.set(path, rec);
     // Las dependencias se comprueban en el lugar de la petición, no

@@ -1,0 +1,639 @@
+import { basename, extname, resolve } from 'node:path';
+import type {
+  EcmaArray, EcmaArrayPattern, EcmaBlock, EcmaClassElement, EcmaClassExpression,
+  EcmaDefaultClassDeclaration, EcmaDefaultFunctionDeclaration, EcmaExpression,
+  EcmaFunctionExpression, EcmaIdentifier, EcmaImportAttribute, EcmaImportDeclaration,
+  EcmaModuleName, EcmaNode, EcmaObject, EcmaObjectPattern, EcmaParameter,
+  EcmaPatternElement, EcmaProgram, EcmaRange, EcmaRestElement, EcmaSpread,
+  EcmaStatement, EcmaTemplate, EcmaVariableDeclaration,
+} from '../parser/ecmascript-ast.js';
+import { parseEcmaSource } from '../parser/ecmascript-parser.js';
+import { CraftError } from '../utils/errors.js';
+import { SourceMapGenerator, type RawSourceMap } from './sourcemap.js';
+
+/** La salida es ESM. outputFile solo determina el nombre del archivo
+ * generado en el mapa (por defecto, el nombre de entrada + .mjs). */
+export interface EcmaEmitOptions {
+  outputFile?: string;
+}
+
+export interface EcmaEmitResult {
+  filePath: string;
+  code: string;
+  map: RawSourceMap;
+}
+
+export interface EcmaSourceEmission extends EcmaEmitResult {
+  ast: EcmaProgram;
+}
+
+/**
+ * Primer emisor estructural del AST ECMAScript. No transpila ni reescribe
+ * operadores: las agrupaciones ParenthesizedExpression del parser son
+ * parte del contrato de precedencia, incluidos los límites de las cadenas
+ * opcionales. Se emite sintaxis ESM moderna, sin cambiar specifiers.
+ *
+ * El consumidor directo proporciona un AST del parser y el texto de
+ * origen correspondiente. La transformación de árboles arbitrarios,
+ * resolución de módulos, checker y selección de target no son parte
+ * todavía de esta API. No se lee/escribe el sistema de archivos.
+ */
+class EcmaEmitter {
+  private readonly chunks: string[] = [];
+  private readonly mapping = new SourceMapGenerator();
+  private generatedLine = 0;
+  private generatedColumn = 0;
+  private indent = 0;
+
+  constructor(private readonly filePath: string) {}
+
+  emit(program: EcmaProgram, source: string, options: EcmaEmitOptions): EcmaEmitResult {
+    if (program.kind !== 'Program' || program.sourceType !== 'module') {
+      this.fail(program, 'Se esperaba un AST de módulo ECMAScript');
+    }
+    this.statements(program.body);
+    const output = options.outputFile ?? basename(this.filePath, extname(this.filePath)) + '.mjs';
+    return {
+      filePath: this.filePath,
+      code: this.chunks.join(''),
+      map: this.mapping.toJSON(basename(output), this.filePath, source),
+    };
+  }
+
+  private fail(at: EcmaRange, message: string): never {
+    const error = new CraftError('Codegen', message, at.line, at.column);
+    error.filePath = this.filePath;
+    throw error;
+  }
+
+  /** Exhaustividad estática y fallo localizado ante un nodo desconocido
+   * pasado por un consumidor JavaScript de la API. */
+  private unsupported(node: never): never {
+    const unknownNode = node as EcmaNode;
+    return this.fail(unknownNode, 'Nodo ECMAScript no admitido por el emisor: ' + unknownNode.kind);
+  }
+
+  private write(text: string): void {
+    this.chunks.push(text);
+    // El AST y los mapas usan unidades UTF-16. CRLF representa un solo
+    // terminador, incluso en los literales/plantillas multilínea.
+    const breaks = /\r\n|[\r\n\u2028\u2029]/g;
+    let last = 0;
+    for (const match of text.matchAll(breaks)) {
+      this.generatedLine++;
+      last = match.index! + match[0].length;
+    }
+    this.generatedColumn = last ? text.length - last : this.generatedColumn + text.length;
+  }
+
+  private mark(node: EcmaRange): void {
+    this.mapping.addMapping(this.generatedLine, this.generatedColumn, node.line - 1, node.column - 1);
+  }
+
+  private lineIndent(): void { this.write('  '.repeat(this.indent)); }
+
+  private separated<T>(items: readonly T[], emit: (item: T) => void, separator = ', '): void {
+    items.forEach((item, index) => {
+      if (index) this.write(separator);
+      emit(item);
+    });
+  }
+
+  private statements(nodes: readonly EcmaStatement[]): void {
+    for (const node of nodes) {
+      this.lineIndent();
+      this.statement(node);
+      this.write('\n');
+    }
+  }
+
+  private body(nodes: readonly EcmaStatement[]): void {
+    this.write('{');
+    if (nodes.length) {
+      this.write('\n');
+      this.indent++;
+      this.statements(nodes);
+      this.indent--;
+      this.lineIndent();
+    }
+    this.write('}');
+  }
+
+  private block(node: EcmaBlock): void {
+    this.mark(node);
+    this.body(node.body);
+  }
+
+  private name(node: EcmaIdentifier): void {
+    this.mark(node);
+    this.write(node.raw);
+  }
+
+  private moduleName(node: EcmaModuleName): void {
+    this.mark(node);
+    this.write(node.raw);
+  }
+
+  private attributes(nodes: EcmaImportAttribute[]): void {
+    // Una lista vacía y la ausencia de atributos significan lo mismo.
+    if (!nodes.length) return;
+    this.write(' with { ');
+    this.separated(nodes, node => {
+      this.mark(node);
+      this.moduleName(node.key);
+      this.write(': ');
+      this.moduleName(node.value);
+    });
+    this.write(' }');
+  }
+
+  private staticImport(node: EcmaImportDeclaration): void {
+    this.write('import ');
+    const defaultBinding = node.specifiers.find(specifier => specifier.kind === 'ImportDefaultSpecifier');
+    const namespace = node.specifiers.find(specifier => specifier.kind === 'ImportNamespaceSpecifier');
+    const named = node.specifiers.filter(specifier => specifier.kind === 'ImportSpecifier');
+    if (defaultBinding) this.name(defaultBinding.local);
+    if (namespace) {
+      if (defaultBinding) this.write(', ');
+      this.write('* as ');
+      this.name(namespace.local);
+    } else if (named.length) {
+      if (defaultBinding) this.write(', ');
+      this.write('{ ');
+      this.separated(named, specifier => {
+        this.mark(specifier);
+        this.moduleName(specifier.imported);
+        if (specifier.imported.kind !== 'Identifier' || specifier.imported.raw !== specifier.local.raw) {
+          this.write(' as ');
+          this.name(specifier.local);
+        }
+      });
+      this.write(' }');
+    }
+    if (node.specifiers.length) this.write(' from ');
+    this.moduleName(node.source);
+    this.attributes(node.attributes);
+    this.write(';');
+  }
+
+  private variable(node: EcmaVariableDeclaration): void {
+    this.mark(node);
+    this.write(node.declarationKind + ' ');
+    this.separated(node.declarations, declaration => {
+      this.mark(declaration);
+      this.pattern(declaration.id);
+      if (declaration.init) {
+        this.write(' = ');
+        this.expression(declaration.init);
+      }
+    });
+  }
+
+  private params(params: EcmaParameter[]): void {
+    this.write('(');
+    this.separated(params, param => this.pattern(param));
+    this.write(')');
+  }
+
+  private function(node: EcmaDefaultFunctionDeclaration | EcmaFunctionExpression): void {
+    this.mark(node);
+    if (node.async) this.write('async ');
+    this.write(node.generator ? 'function*' : 'function');
+    if (node.id) {
+      this.write(' ');
+      this.name(node.id);
+    }
+    this.params(node.params);
+    this.write(' ');
+    this.block(node.body);
+  }
+
+  private propertyKey(key: EcmaExpression, computed: boolean): void {
+    if (computed) this.write('[');
+    this.expression(key);
+    if (computed) this.write(']');
+  }
+
+  private method(key: EcmaExpression, computed: boolean, kind: 'constructor' | 'method' | 'get' | 'set',
+    value: EcmaFunctionExpression): void {
+    if (kind === 'get' || kind === 'set') this.write(kind + ' ');
+    if (value.async) this.write('async ');
+    if (value.generator) this.write('*');
+    this.propertyKey(key, computed);
+    this.params(value.params);
+    this.write(' ');
+    this.block(value.body);
+  }
+
+  private classElement(node: EcmaClassElement): void {
+    this.mark(node);
+    switch (node.kind) {
+      case 'StaticBlock':
+        this.write('static ');
+        this.body(node.body);
+        return;
+      case 'MethodDefinition':
+        if (node.static) this.write('static ');
+        this.method(node.key, node.computed, node.methodKind, node.value);
+        return;
+      case 'PropertyDefinition':
+        if (node.static) this.write('static ');
+        this.propertyKey(node.key, node.computed);
+        if (node.value) {
+          this.write(' = ');
+          this.expression(node.value);
+        }
+        // El campo termina explícitamente, incluso si el scanner
+        // detectó ASI. No confundir un campo con el siguiente método.
+        this.write(';');
+        return;
+      default: return this.unsupported(node);
+    }
+  }
+
+  private klass(node: EcmaDefaultClassDeclaration | EcmaClassExpression): void {
+    this.mark(node);
+    this.write('class');
+    if (node.id) {
+      this.write(' ');
+      this.name(node.id);
+    }
+    if (node.superClass) {
+      this.write(' extends ');
+      this.expression(node.superClass);
+    }
+    this.write(' ');
+    this.mark(node.body);
+    this.write('{');
+    if (node.body.body.length) {
+      this.write('\n');
+      this.indent++;
+      for (const member of node.body.body) {
+        this.lineIndent();
+        this.classElement(member);
+        this.write('\n');
+      }
+      this.indent--;
+      this.lineIndent();
+    }
+    this.write('}');
+  }
+
+  private statement(node: EcmaStatement): void {
+    this.mark(node);
+    switch (node.kind) {
+      case 'EmptyStatement': this.write(';'); return;
+      case 'DebuggerStatement': this.write('debugger;'); return;
+      case 'BlockStatement': this.block(node); return;
+      case 'VariableDeclaration':
+        this.variable(node); this.write(';'); return;
+      case 'FunctionDeclaration': this.function(node); return;
+      case 'ClassDeclaration': this.klass(node); return;
+      case 'ExpressionStatement':
+        // Las agrupaciones originales distinguen ({...}) de un bloque,
+        // y (function/class ...) de las declaraciones correspondientes.
+        this.expression(node.expression); this.write(';'); return;
+      case 'ImportDeclaration': this.staticImport(node); return;
+      case 'ExportNamedDeclaration':
+        this.write('export ');
+        if (node.declaration) this.statement(node.declaration);
+        else {
+          this.write('{');
+          if (node.specifiers.length) {
+            this.write(' ');
+            this.separated(node.specifiers, specifier => {
+              this.mark(specifier);
+              this.moduleName(specifier.local);
+              if (specifier.local.kind !== specifier.exported.kind || specifier.local.raw !== specifier.exported.raw) {
+                this.write(' as ');
+                this.moduleName(specifier.exported);
+              }
+            });
+            this.write(' ');
+          }
+          this.write('}');
+          if (node.source) {
+            this.write(' from ');
+            this.moduleName(node.source);
+            this.attributes(node.attributes);
+          }
+          this.write(';');
+        }
+        return;
+      case 'ExportDefaultDeclaration':
+        this.write('export default ');
+        if (node.declaration.kind === 'FunctionDeclaration') this.function(node.declaration);
+        else if (node.declaration.kind === 'ClassDeclaration') this.klass(node.declaration);
+        else {
+          this.expression(node.declaration);
+          this.write(';');
+        }
+        return;
+      case 'ExportAllDeclaration':
+        this.write('export *');
+        if (node.exported) {
+          this.write(' as ');
+          this.moduleName(node.exported);
+        }
+        this.write(' from ');
+        this.moduleName(node.source);
+        this.attributes(node.attributes);
+        this.write(';');
+        return;
+      case 'IfStatement':
+        this.write('if ('); this.expression(node.test); this.write(') ');
+        this.statement(node.consequent);
+        if (node.alternate) { this.write(' else '); this.statement(node.alternate); }
+        return;
+      case 'WhileStatement':
+        this.write('while ('); this.expression(node.test); this.write(') ');
+        this.statement(node.body);
+        return;
+      case 'DoWhileStatement':
+        this.write('do '); this.statement(node.body);
+        this.write(' while ('); this.expression(node.test); this.write(');');
+        return;
+      case 'ForStatement':
+        this.write('for (');
+        if (node.init?.kind === 'VariableDeclaration') this.variable(node.init);
+        else if (node.init) this.expression(node.init);
+        this.write('; ');
+        if (node.test) this.expression(node.test);
+        this.write('; ');
+        if (node.update) this.expression(node.update);
+        this.write(') ');
+        this.statement(node.body);
+        return;
+      case 'ForInStatement':
+      case 'ForOfStatement':
+        this.write(node.kind === 'ForOfStatement' && node.await ? 'for await (' : 'for (');
+        if (node.left.kind === 'VariableDeclaration') this.variable(node.left);
+        else this.pattern(node.left);
+        this.write(node.kind === 'ForOfStatement' ? ' of ' : ' in ');
+        this.expression(node.right);
+        this.write(') ');
+        this.statement(node.body);
+        return;
+      case 'SwitchStatement':
+        this.write('switch ('); this.expression(node.discriminant); this.write(') {');
+        if (node.cases.length) {
+          this.write('\n');
+          this.indent++;
+          for (const branch of node.cases) {
+            this.lineIndent();
+            this.mark(branch);
+            if (branch.test) { this.write('case '); this.expression(branch.test); }
+            else this.write('default');
+            this.write(':\n');
+            this.indent++;
+            this.statements(branch.consequent);
+            this.indent--;
+          }
+          this.indent--;
+          this.lineIndent();
+        }
+        this.write('}');
+        return;
+      case 'TryStatement':
+        this.write('try '); this.block(node.block);
+        if (node.handler) {
+          this.write(' ');
+          this.mark(node.handler);
+          this.write('catch');
+          if (node.handler.param) {
+            this.write(' ('); this.pattern(node.handler.param); this.write(')');
+          }
+          this.write(' '); this.block(node.handler.body);
+        }
+        if (node.finalizer) { this.write(' finally '); this.block(node.finalizer); }
+        return;
+      case 'LabeledStatement':
+        this.name(node.label); this.write(': '); this.statement(node.body); return;
+      case 'BreakStatement':
+      case 'ContinueStatement':
+        this.write(node.kind === 'BreakStatement' ? 'break' : 'continue');
+        if (node.label) { this.write(' '); this.name(node.label); }
+        this.write(';');
+        return;
+      case 'ReturnStatement':
+        this.write('return');
+        // Nunca introducir salto inmediatamente después de return/throw.
+        if (node.argument) { this.write(' '); this.expression(node.argument); }
+        this.write(';');
+        return;
+      case 'ThrowStatement':
+        this.write('throw '); this.expression(node.argument); this.write(';');
+        return;
+      default: return this.unsupported(node);
+    }
+  }
+
+  /** La coma final de un array no es un hueco. Si el último elemento
+   * del AST es null, hace falta escribir una coma adicional. */
+  private array<T>(elements: readonly (T | null)[], emit: (element: T) => void): void {
+    this.write('[');
+    this.separated(elements, element => { if (element !== null) emit(element); });
+    if (elements.length && elements[elements.length - 1] === null) this.write(',');
+    this.write(']');
+  }
+
+  private arrayExpression(node: EcmaArray): void {
+    this.array(node.elements, element => this.expressionOrSpread(element));
+  }
+
+  private objectExpression(node: EcmaObject): void {
+    this.write('{');
+    if (node.properties.length) {
+      this.write(' ');
+      this.separated(node.properties, property => {
+        this.mark(property);
+        if (property.kind === 'SpreadElement') this.expressionOrSpread(property);
+        else if (property.kind === 'ObjectMethod') this.method(property.key, property.computed, property.methodKind, property.value);
+        else if (property.shorthand) this.expression(property.value);
+        else {
+          this.propertyKey(property.key, property.computed);
+          this.write(': ');
+          this.expression(property.value);
+        }
+      });
+      this.write(' ');
+    }
+    this.write('}');
+  }
+
+  private pattern(node: EcmaPatternElement | EcmaRestElement): void {
+    this.mark(node);
+    switch (node.kind) {
+      case 'ArrayPattern': this.arrayPattern(node); return;
+      case 'ObjectPattern': this.objectPattern(node); return;
+      case 'AssignmentPattern':
+        this.pattern(node.left); this.write(' = '); this.expression(node.right); return;
+      case 'RestElement':
+        this.write('...'); this.pattern(node.argument); return;
+      case 'Identifier':
+      case 'MemberExpression':
+      case 'ParenthesizedExpression':
+        this.expression(node); return;
+      default: return this.unsupported(node);
+    }
+  }
+
+  private arrayPattern(node: EcmaArrayPattern): void {
+    this.array(node.elements, element => this.pattern(element));
+  }
+
+  private objectPattern(node: EcmaObjectPattern): void {
+    this.write('{');
+    if (node.properties.length) {
+      this.write(' ');
+      this.separated(node.properties, property => {
+        this.mark(property);
+        if (property.kind === 'RestElement') this.pattern(property);
+        else if (property.shorthand) this.pattern(property.value);
+        else {
+          this.propertyKey(property.key, property.computed);
+          this.write(': ');
+          this.pattern(property.value);
+        }
+      });
+      this.write(' ');
+    }
+    this.write('}');
+  }
+
+  private expressionOrSpread(node: EcmaExpression | EcmaSpread): void {
+    this.mark(node);
+    if (node.kind === 'SpreadElement') {
+      this.write('...');
+      this.expression(node.argument);
+    } else this.expression(node);
+  }
+
+  private arguments(args: (EcmaExpression | EcmaSpread)[]): void {
+    this.write('(');
+    this.separated(args, arg => this.expressionOrSpread(arg));
+    this.write(')');
+  }
+
+  private template(node: EcmaTemplate): void {
+    this.mark(node);
+    this.write('\x60');
+    for (let i = 0; i < node.quasis.length; i++) {
+      const quasi = node.quasis[i];
+      this.mark(quasi);
+      // raw ya contiene los escapes del segmento, incluidos escapes
+      // inválidos en plantillas etiquetadas. No usar cooked para emitir.
+      this.write(quasi.raw);
+      if (i < node.expressions.length) {
+        this.write('$' + '{');
+        this.expression(node.expressions[i]);
+        this.write('}');
+      }
+    }
+    this.write('\x60');
+  }
+
+  private expression(node: EcmaExpression): void {
+    this.mark(node);
+    switch (node.kind) {
+      case 'Identifier':
+      case 'PrivateIdentifier':
+      case 'Literal':
+        // Preservar escapes, bases numéricas, bigint, regexp y
+        // directivas literales (no escapar de nuevo ni evaluar).
+        this.write(node.raw);
+        return;
+      case 'ThisExpression': this.write('this'); return;
+      case 'Super': this.write('super'); return;
+      case 'ParenthesizedExpression':
+        this.write('('); this.expression(node.expression); this.write(')'); return;
+      case 'ArrayExpression': this.arrayExpression(node); return;
+      case 'ObjectExpression': this.objectExpression(node); return;
+      case 'FunctionExpression': this.function(node); return;
+      case 'ClassExpression': this.klass(node); return;
+      case 'ArrowFunctionExpression':
+        if (node.async) this.write('async ');
+        this.params(node.params);
+        this.write(' => ');
+        if (node.body.kind === 'BlockStatement') this.block(node.body);
+        else this.expression(node.body);
+        return;
+      case 'TemplateLiteral': this.template(node); return;
+      case 'TaggedTemplateExpression':
+        this.expression(node.tag); this.template(node.quasi); return;
+      case 'MemberExpression':
+        this.expression(node.object);
+        if (node.optional) this.write('?.');
+        if (node.computed) {
+          this.write('['); this.expression(node.property); this.write(']');
+        } else {
+          if (!node.optional) {
+            // 1 .x es distinto de 1.x (el punto sería decimal).
+            if (node.object.kind === 'Literal' && node.object.literalKind === 'number') this.write(' ');
+            this.write('.');
+          }
+          this.expression(node.property);
+        }
+        return;
+      case 'CallExpression':
+        this.expression(node.callee);
+        if (node.optional) this.write('?.');
+        this.arguments(node.arguments);
+        return;
+      case 'ChainExpression':
+        // No envolver el interior: (a?.b).c y a?.b.c son distintos.
+        this.expression(node.expression);
+        return;
+      case 'NewExpression':
+        this.write('new ');
+        this.expression(node.callee);
+        if (node.hasArguments) this.arguments(node.arguments);
+        return;
+      case 'UnaryExpression':
+        // El separador evita convertir + +x o - -x en ++x/--x.
+        this.write(node.operator + ' '); this.expression(node.argument); return;
+      case 'UpdateExpression':
+        if (node.prefix) { this.write(node.operator); this.expression(node.argument); }
+        else { this.expression(node.argument); this.write(node.operator); }
+        return;
+      case 'BinaryExpression':
+      case 'LogicalExpression':
+        this.expression(node.left); this.write(' ' + node.operator + ' '); this.expression(node.right); return;
+      case 'ConditionalExpression':
+        this.expression(node.test); this.write(' ? '); this.expression(node.consequent);
+        this.write(' : '); this.expression(node.alternate); return;
+      case 'AssignmentExpression':
+        if (node.left.kind === 'ArrayPattern' || node.left.kind === 'ObjectPattern') this.pattern(node.left);
+        else this.expression(node.left);
+        this.write(' ' + node.operator + ' '); this.expression(node.right); return;
+      case 'SequenceExpression':
+        this.separated(node.expressions, expression => this.expression(expression)); return;
+      case 'AwaitExpression':
+        this.write('await '); this.expression(node.argument); return;
+      case 'YieldExpression':
+        this.write(node.delegate ? 'yield*' : 'yield');
+        if (node.argument) { this.write(' '); this.expression(node.argument); }
+        return;
+      case 'ImportExpression':
+        this.write('import('); this.expression(node.source);
+        if (node.options) { this.write(', '); this.expression(node.options); }
+        this.write(')'); return;
+      case 'MetaProperty':
+        this.name(node.meta); this.write('.'); this.name(node.property); return;
+      default: return this.unsupported(node);
+    }
+  }
+}
+
+/** Emitir un AST del parser, con el texto de origen usado en su análisis. */
+export function emitEcmaProgram(program: EcmaProgram, source: string, filePath: string,
+  options: EcmaEmitOptions = {}): EcmaEmitResult {
+  return new EcmaEmitter(resolve(filePath)).emit(program, source, options);
+}
+
+/** Analizar y emitir en memoria, sin ejecución ni resolución de módulos. */
+export function emitEcmaSource(source: string, filePath: string,
+  options: EcmaEmitOptions = {}): EcmaSourceEmission {
+  const ast = parseEcmaSource(source, filePath);
+  return { ...emitEcmaProgram(ast, source, filePath, options), ast };
+}

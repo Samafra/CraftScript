@@ -215,11 +215,11 @@ división para continuarla; consume las llaves de interpolación mediante
 Emite `PARSER_ERROR` para fallos sintácticos de su subconjunto y conserva
 los diagnósticos `LEXER_ERROR` del scanner.
 
-**Límites tras I.2.H:** todavía no se admite sintaxis de tipos TypeScript,
+**Límites tras I.2.I:** todavía no se admite sintaxis de tipos TypeScript,
 JSX ni decoradores. Se comprueban las colisiones de declaraciones y
 exportaciones del módulo (I.2.G) y la gramática interna de regexp (I.2.H),
-pero quedan pendientes la resolución de símbolos/módulos, la semántica,
-la emisión compatible y la comprobación de tipos. Por tanto no es
+I.2.I expone emisión estructural ECMAScript por API, pero quedan pendientes
+la resolución de símbolos/módulos, las transformaciones y el checker. Por tanto no es
 un validador completo de programas ECMAScript. El compilador
 `createCompiler({ profile: 'compatible' })`, CLI, Vite y LSP mantienen el
 rechazo explícito del perfil compatible. El AST nativo y su checker siguen
@@ -455,6 +455,46 @@ consultas de alias y casos de regresión. Solo los tests construyen
 expresiones regulares de referencia para clasificar su sintaxis, nunca
 las ejecutan contra cadenas. No se modifica la compilación nativa ni
 la línea base I.0.
+
+## Emisión JavaScript desde el AST ECMAScript (I.2.I)
+
+La API experimental `emitEcmaSource(source, filePath, options?)` analiza
+la entrada con el parser propio y devuelve `{ ast, filePath, code, map }`.
+`emitEcmaProgram(ast, source, filePath, options?)` ofrece el mismo emisor
+sobre un árbol producido por ese parser, sin modificarlo ni copiar el
+texto completo de entrada.
+
+```js
+import { emitEcmaSource } from 'craftscript';
+
+const result = emitEcmaSource('export const doble=n=>n*2;', 'ejemplo.mjs');
+console.log(result.code); // export const doble = (n) => n * 2;
+console.log(result.map.file); // ejemplo.mjs
+```
+
+Emite ESM moderno, con operadores, agrupaciones, literales en grafía
+original (también regexp y plantillas), patrones, clases, funciones,
+control de flujo e imports/exports preservados. Las pruebas comparan
+árboles antes y después, sintaxis emitida contra Node, ejecución,
+enlaces ESM y un stack trace original mediante source maps V3.
+`outputFile` permite elegir el nombre generado del mapa; `map` es un
+objeto serializable, con posiciones UTF-16 y contenido fuente. No se
+escriben archivos ni se ejecuta la entrada automáticamente.
+
+No es todavía un formateador sin pérdida: comentarios, hashbang y
+espaciado original no se conservan; los mapas son por nodo, no por
+carácter. El árbol debe corresponder al texto y al subconjunto del
+parser; no se garantiza la emisión de transformaciones arbitrarias.
+No hay selección de target, resolución de módulos, JSX, borrado de
+tipos ni checker compatible. CLI, Vite y LSP mantienen el perfil
+nativo; `compatible` continúa reservado.
+
+```sh
+npm run build
+node build/cli.js run examples/emision-ecmascript/main.csc
+```
+
+El ejemplo ejecuta expresamente el ESM generado en Node y muestra 42.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

@@ -23,3 +23,7 @@ export type { ContextualScanner, ScannerCheckpoint, EcmaLexicalGoal } from './co
 export type { RegExpLexeme, EcmaTemplateSegment } from './lexer/token.js';
 export { parseEcmaSource } from './parser/ecmascript-parser.js';
 export type * from './parser/ecmascript-ast.js';
+// I.2.I: emisor ECMAScript experimental; el perfil compatible del
+// compilador permanece reservado hasta integrar semántica y checker.
+export { emitEcmaProgram, emitEcmaSource } from './codegen/ecmascript-emitter.js';
+export type { EcmaEmitOptions, EcmaEmitResult, EcmaSourceEmission } from './codegen/ecmascript-emitter.js';

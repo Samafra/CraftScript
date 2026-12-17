@@ -401,6 +401,28 @@ ni se activa el compilador compatible; falta emisión/semántica.
 
 ---
 
+### 2.12 Emisión estructural ECMAScript (I.2.I)
+
+`codegen/ecmascript-emitter.ts` recorre las uniones discriminadas
+del AST y emite ESM moderno mediante un escritor secuencial. Los
+operadores, los nodos ParenthesizedExpression, los límites de cadenas
+opcionales y la grafía raw de identificadores/literales/plantillas se
+conservan; las sentencias se delimitan explícitamente. Los casos
+exhaustivos permiten detectar nodos nuevos en el chequeo TypeScript.
+Se reutiliza SourceMapGenerator con posiciones UTF-16, incluyendo
+terminadores multilinea y contenido de fuente, con granularidad de
+nodo. No hay lectura, escritura, ejecución ni resolución en el emisor.
+
+La API pública `emitEcmaSource` analiza y emite; `emitEcmaProgram` emite
+un árbol correspondiente al parser y texto de origen. El emisor no
+modifica el AST; no garantiza árboles arbitrarios transformados,
+conservación de comentarios/hashbang ni transpilación a targets
+anteriores. La ruta experimental no cambia CLI, LSP, Vite ni el checker
+nativo y no activa compatible. Las matrices I.2.G validan también
+estructura de AST y aceptación del JS emitido; pruebas independientes
+ejecutan ESM y verifican mapas de origen, incluido el tarball instalado.
+
+
 ## 3. Estructura del Repositorio
 
 ```text

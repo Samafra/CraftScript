@@ -167,7 +167,7 @@ function smokeApi(install) {
   writeFileSync(script, `
 import assert from 'node:assert/strict';
 import { createCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
-  CompilerProfileError, CraftError, formatCraftScript, scanSource, createContextualScanner, parseEcmaSource, TokenType } from 'craftscript';
+  CompilerProfileError, CraftError, formatCraftScript, scanSource, createContextualScanner, parseEcmaSource, emitEcmaProgram, emitEcmaSource, TokenType } from 'craftscript';
 import { resolve } from 'node:path';
 import { craftscriptVite } from 'craftscript/vite';
 assert.equal(craftscriptVite().name, 'craftscript');
@@ -242,6 +242,11 @@ for (const invalid of ['let x;{var x;}', 'export {missing};', 'export default 1;
     return d.code === 'PARSER_ERROR' && d.filePath === resolve('auditoria.mjs');
   });
 }
+const em = emitEcmaSource('export const answer=2**3+34;', 'emission.mjs', {outputFile:'dist/result.mjs'});
+assert.equal(em.map.file, 'result.mjs');
+assert.deepEqual(em.map.sourcesContent, ['export const answer=2**3+34;']);
+assert.equal(emitEcmaProgram(em.ast, em.map.sourcesContent[0], em.filePath).code, em.code);
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(em.code))).answer, 42);
 const regexBackslash = String.fromCharCode(92);
 const regexPattern = '(?<letra>' + regexBackslash + 'p{L}+)' + regexBackslash + 'k<letra>';
 const regexpAst = parseEcmaSource('const r=/' + regexPattern + '/u; const s=/[[a-z]--[aeiou]]/v;', 'regexp.mjs');
@@ -281,7 +286,8 @@ process.stdout.write('API OK');
   const typed = join(install, 'api-check.mts');
   writeFileSync(typed, `
 import { createCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
-  scanSource, createContextualScanner, parseEcmaSource, TokenType, type ScannedToken,
+  scanSource, createContextualScanner, parseEcmaSource, emitEcmaProgram, emitEcmaSource, TokenType, type ScannedToken,
+  type EcmaEmitOptions, type EcmaEmitResult, type EcmaSourceEmission,
   type EcmaProgram, type EcmaExpression, type EcmaBinaryOperator,
   type EcmaParameter, type EcmaImportDeclaration, type EcmaImportBinding, type EcmaExportDeclaration,
   type EcmaBindingTarget, type EcmaArrayPattern, type EcmaPatternElement, type EcmaForOf, type EcmaCatchClause,
@@ -295,6 +301,11 @@ const tokens: ScannedToken[] = scanSource('0x2a', 'virtual.ts', 'compatible');
 const tokenKind: TokenType = tokens[0].type;
 const offset: number = tokens[0].start;
 const ast: EcmaProgram = parseEcmaSource('const n=2 ** 3;', 'virtual.ts');
+const emitOptions: EcmaEmitOptions = {outputFile:'output.mjs'};
+const emission: EcmaSourceEmission = emitEcmaSource('const n=2 ** 3;', 'virtual.ts', emitOptions);
+const emitted: EcmaEmitResult = emitEcmaProgram(ast, 'const n=2 ** 3;', 'virtual.ts', emitOptions);
+const emittedCode: string = emission.code;
+const emittedMapVersion: number = emitted.map.version;
 const first = ast.body[0];
 if (first.kind === 'VariableDeclaration') {
   const value: EcmaExpression | null = first.declarations[0].init;
@@ -428,7 +439,12 @@ createCompiler({ profile: 'otro' });
   assert.deepEqual(successful(node([cli, 'run', regexExample], install), 'Ejemplo CSC de regexp instalado').trim().split(/\r?\n/),
     ['AST: Program', 'Captura: regexp / u', 'Patron: (?<letra>\\p{L}+)\\k<letra>', 'Conjunto Unicode: v', 'Division: BinaryExpression',
       'Grupo sin cerrar: detectado', 'Cuantificador invalido: detectado', 'Referencia inexistente: detectada', 'Conjunto invalido: detectado']);
-  console.log('API ESM, declaraciones TypeScript y ejemplos CSC de scanners/parser instalados correctos.');
+  const emitExample = join(install, 'emision_ecmascript.csc');
+  writeFileSync(emitExample, readFileSync(join(root, 'examples', 'emision-ecmascript', 'main.csc')));
+  assert.deepEqual(successful(node([cli, 'run', emitExample], install), 'Ejemplo CSC de emisión instalado').trim().split(/\r?\n/),
+    ['AST: Program', 'JavaScript:', 'export const doble = (n) => n * 2;', 'console.log(String(doble(21)));',
+      'Mapa: ejemplo.mjs', 'Resultado: 42']);
+  console.log('API ESM, declaraciones TypeScript y ejemplos CSC de scanners/parser/emisión instalados correctos.');
 }
 
 // Probar el subpath publicado con Vite real. Vite se carga desde las

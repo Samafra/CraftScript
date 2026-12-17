@@ -3,7 +3,9 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { it } from 'node:test';
-import { createCompiler, parseEcmaSource, toCompilerDiagnostic } from '../src/index.js';
+import { createCompiler, emitEcmaProgram, parseEcmaSource, toCompilerDiagnostic } from '../src/index.js';
+
+import { normalizeEcmaAst } from './ecmascript-ast-normalize.js';
 
 const path = resolve('virtual', 'i2g.mjs');
 const parse = (source: string) => parseEcmaSource(source, path);
@@ -55,8 +57,15 @@ function expected(sources: string[], valid: boolean): void {
 function differential(sources: string[], exceptions = new Set<string>()): void {
   const ref = reference(sources);
   const differences: string[] = [];
+  const emitted: string[] = [];
   sources.forEach((source, i) => {
     const own = accepts(source);
+    if (own && ref[i]) {
+      const ast = parse(source);
+      const code = emitEcmaProgram(ast, source, path).code;
+      assert.deepEqual(normalizeEcmaAst(parse(code)), normalizeEcmaAst(ast), source + "\n" + code);
+      emitted.push(code);
+    }
     if (exceptions.has(source)) {
       // V8 acepta estos destinos de llamada durante el análisis; la
       // política del parser sigue rechazándolos. No se ejecutan para
@@ -67,6 +76,8 @@ function differential(sources: string[], exceptions = new Set<string>()): void {
     }
   });
   assert.equal(differences.length, 0, differences.slice(0, 15).join('\n'));
+  const emittedRef = reference(emitted);
+  emittedRef.forEach((valid, i) => assert.equal(valid, true, emitted[i]));
 }
 
 it('I.2.G: colisiones entre declaraciones léxicas, var, clases, funciones e imports', () => {

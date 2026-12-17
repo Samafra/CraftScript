@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.2.I: emisión estructural ECMAScript a JavaScript ESM desde AST propio mediante emitEcmaSource y emitEcmaProgram, mapas V3 con contenido fuente, pruebas de ida/vuelta y ejecución, y ejemplo CSC instalado. API experimental separada; sin activar el perfil compatible.
+
 - I.2.H: analizador propio de gramática interna de RegExp ECMAScript, con grupos, aserciones, cuantificadores, referencias, escapes, rangos, propiedades Unicode 17.0 y conjuntos v; diagnósticos dentro del patrón, matrices diferenciales y ejemplo CSC instalado. Datos Unicode estáticos con aviso MIT; no se incorpora un motor de RegExp ni se activa el compilador compatible.
 
 - I.2.G: comprobación de errores tempranos de ámbitos y declaraciones ECMAScript, parámetros, catch, for/switch, imports y exportaciones duplicadas/locales inexistentes; auditoría diferencial reproducible de 8.985 combinaciones, diagnósticos y ejemplo CSC instalado. Se documentan excepciones y deuda de regexp; AST público y compilador nativo sin cambios.

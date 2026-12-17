@@ -211,6 +211,12 @@ se subdividen en entregas pequeñas y revisables.
   1.902 consultas de alias; diferencias de versión/implementación
   explícitas (modificadores, capturas, alias Hrkt). Límite de profundidad
   512. AST, scanner léxico y compilador nativo sin cambios semánticos.
-- **Siguientes entregas I.2:** semántica, transformaciones y emisión
-  compatible con diferencias por perfil. Este parser no implica soporte de programas TypeScript, JSX
-  ni React.
+- **I.2.I — Primera emisión estructural JavaScript:** API experimental
+  sobre el AST ECMAScript propio, ESM moderno y mapas V3 por nodo,
+  sin dependencias de ejecución nuevas. Ida/vuelta de AST en las
+  matrices I.2.G, ejecución comparativa, módulos reales, mapa de error
+  y smoke instalado. No preserva trivia ni transforma árboles arbitrarios.
+  El perfil compatible sigue reservado; sin cambio en corpus I.0.
+- **Siguientes entregas I.2:** validación semántica y canalización del
+  perfil compatible, transformaciones y elección de objetivo. La API
+  experimental no implica soporte de programas TypeScript, JSX ni React.

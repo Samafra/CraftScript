@@ -1,0 +1,292 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
+  realpathSync, rmSync, symlinkSync, writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { it } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { emitEcmaSource } from '../src/index.js';
+
+const cli = resolve('src/cli.ts');
+const tsx = import.meta.resolve('tsx');
+function file(path: string, text: string): void {
+  mkdirSync(dirname(path), {recursive:true});
+  writeFileSync(path,text,'utf8');
+}
+function fixture(action: (dir: string, project: string, temp: string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(),'craft-cli-i2k-'));
+  const project = join(dir,'proyecto con espacios');
+  const temp = join(dir,'temp');
+  mkdirSync(temp);
+  file(join(project,'craftscript.json'),'{"profile":"compatible"}');
+  try { action(dir,project,temp); }
+  finally { rmSync(dir,{recursive:true,force:true}); }
+}
+function env(temp: string): NodeJS.ProcessEnv {
+  const result: NodeJS.ProcessEnv = {...process.env,TMPDIR:temp,TMP:temp,TEMP:temp,NO_COLOR:'1',NODE_DISABLE_COLORS:'1'};
+  delete result.FORCE_COLOR;
+  return result;
+}
+function craft(dir: string, temp: string, ...args: string[]) {
+  return spawnSync(process.execPath,['--import',tsx,cli,...args],{cwd:dir,env:env(temp),encoding:'utf8',timeout:20000});
+}
+function execute(dir: string,temp: string,path: string) {
+  return spawnSync(process.execPath,['--enable-source-maps',path],{cwd:dir,env:env(temp),encoding:'utf8',timeout:20000});
+}
+function clean(temp: string) {
+  assert.deepEqual(readdirSync(temp).filter(name=>name.startsWith('craftscript-')),[]);
+}
+
+it('I.2.K: CLI compatible seleccionada por config, ciclo, reexports, literales dinámicos, ESM y mapas', () => fixture((dir,project,temp) => {
+  const entry = join(project,'main.csc');
+  const dep = join(project,'sub','módulo con espacio.csc');
+  const bridge = join(project,'bridge.mjs');
+  file(entry,'import {total} from "./bridge.mjs"; const d=await import("./sub/módulo con espacio.csc"); console.log(String(total()+d.extra));');
+  file(bridge,'export {total} from "./sub/módulo con espacio.csc"; export const factor=2;');
+  file(dep,'import {factor} from "../bridge.mjs"; export const extra=2; export function total(){return 20*factor;}');
+  const check=craft(dir,temp,'check',entry,'--diagnostics-json');
+  assert.equal(check.status,0,check.stderr);
+  assert.deepEqual(JSON.parse(check.stdout),[]);
+  assert.match(check.stderr,/dinámica/);
+  const ast=craft(dir,temp,'check',entry,'--ast');
+  assert.equal(ast.status,0,ast.stderr);
+  assert.match(ast.stdout,/"kind": "ImportDeclaration"/);
+  assert.match(ast.stdout,/3 módulo\(s\)/);
+  const run=craft(dir,temp,'run',entry);
+  assert.equal(run.status,0,run.stderr);
+  assert.equal(run.stdout.trim(),'42');
+  const dist=join(dir,'salida');
+  const build=craft(dir,temp,'build',entry,'-o',dist);
+  assert.equal(build.status,0,build.stderr);
+  const js=join(dist,'main.mjs');
+  const generated=readFileSync(js,'utf8');
+  assert.match(generated,/import\("\.\/sub\/m%C3%B3dulo%20con%20espacio\.mjs"\)/);
+  assert.match(readFileSync(join(dist,'bridge.mjs'),'utf8'),/m%C3%B3dulo%20con%20espacio\.mjs/);
+  const built=execute(dir,temp,js);
+  assert.equal(built.status,0,built.stderr);
+  assert.equal(built.stdout,run.stdout);
+  const map=JSON.parse(readFileSync(js+'.map','utf8'));
+  assert.equal(map.version,3);
+  assert.equal(map.file,'main.mjs');
+  assert.equal(map.sourcesContent[0],readFileSync(entry,'utf8'));
+  assert.ok(map.mappings.startsWith(';'));
+  const again=craft(dir,temp,'build',entry,'-o',dist);
+  assert.equal(again.status,0,again.stderr);
+  clean(temp);
+}));
+
+it('I.2.K: run conserva resolución ESM de paquetes, aliases, JSON, JS relativo y dinámica calculada', () => fixture((dir,project,temp) => {
+  const pkg=(base:string,n:number)=>{
+    const root=join(base,'node_modules','fixture-esm');
+    file(join(root,'package.json'),JSON.stringify({name:'fixture-esm',type:'module',exports:{'.':{import:'./value.mjs',require:'./value.cjs'}}}));
+    file(join(root,'value.mjs'),`export const n=${n};`);
+    file(join(root,'value.cjs'),'module.exports = {n:-99};');
+  };
+  file(join(project,'package.json'),JSON.stringify({type:'module',imports:{'#data':'./local.js'}}));
+  pkg(project,10); pkg(join(project,'nested'),20);
+  file(join(project,'local.js'),'export const n=3;');
+  file(join(project,'data.json'),'{"n":4}');
+  file(join(project,'nested','worker.csc'),'import {n} from "fixture-esm"; export const worker=n;');
+  const entry=join(project,'main.csc');
+  file(entry,`import {n} from "fixture-esm"; import {n as alias} from "#data";
+import {worker} from "./nested/worker.csc"; import data from "./data.json" with {type:"json"};
+const name="./local"+".js"; const dyn=await import(name);
+const w=await import("./nested/"+"worker.csc"); console.log(String(n+alias+worker+data.n+dyn.n+w.worker-worker+2));`);
+  let actualTemp=temp;
+  if (process.platform !== 'win32') {
+    actualTemp=join(dir,'temp-alias'); symlinkSync(temp,actualTemp,'dir');
+  }
+  const run=craft(dir,actualTemp,'run',entry);
+  assert.equal(run.status,0,run.stderr);
+  assert.equal(run.stdout.trim(),'42');
+  clean(temp);
+}));
+
+it('I.2.K: build reubica activos relativos delegados, no altera paquetes y deja sus fuentes intactas', () => fixture((dir,project,temp) => {
+  file(join(project,'asset con espacios.js'),'export const n=20;');
+  file(join(project,'package.json'),'{"type":"module"}');
+  file(join(project,'data.json'),'{"n":21}');
+  const entry=join(project,'main.csc');
+  file(entry,'import {n} from "./asset con espacios.js"; import data from "./data.json" with {type:"json"}; const d=await import("./asset con espacios.js"); console.log(String(n+data.n+(d.n===n?1:0)));');
+  let dist=join(dir,'fuera','otra carpeta');
+  if(process.platform!=='win32') {
+    const physical=join(dir,'physical-out');
+    mkdirSync(physical);
+    mkdirSync(dirname(dist),{recursive:true});
+    symlinkSync(physical,dist,'dir');
+  }
+  const single=join(dist,'renombrado.mjs');
+  const result=craft(dir,temp,'build',entry,'-o',single,'--no-map');
+  assert.equal(result.status,0,result.stderr);
+  assert.equal(existsSync(single+'.map'),false);
+  assert.doesNotMatch(readFileSync(single,'utf8'),/sourceMappingURL/);
+  assert.match(readFileSync(single,'utf8'),/asset%20con%20espacios\.js/);
+  const built=execute(dir,temp,single);
+  assert.equal(built.status,0,built.stderr);
+  assert.equal(built.stdout.trim(),'42');
+  assert.equal(readFileSync(join(project,'asset con espacios.js'),'utf8'),'export const n=20;');
+}));
+
+it('I.2.K: diagnósticos JSON del enlace y parser sin ejecutar código, fmt sigue reservado', () => fixture((dir,project,temp) => {
+  const main=join(project,'main.csc'), dep=join(project,'dep.csc');
+  const marker=join(project,'marker');
+  file(dep,'export const n=21;');
+  file(main,`import {writeFileSync} from "node:fs"; writeFileSync(${JSON.stringify(marker)},"oops"); import {absent} from "./dep.csc";`);
+  const result=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(result.status,1);
+  const [diagnostic]=JSON.parse(result.stdout);
+  assert.equal(diagnostic.code,'MODULE_LINK_ERROR');
+  assert.equal(diagnostic.filePath,main);
+  assert.ok(diagnostic.column>0);
+  assert.equal(existsSync(marker),false);
+  const out=join(dir,'out');
+  assert.equal(craft(dir,temp,'build',main,'-o',out).status,1);
+  assert.equal(existsSync(out),false);
+  assert.equal(craft(dir,temp,'run',main).status,1);
+  assert.equal(existsSync(marker),false);
+  file(main,'const n:number=1;');
+  const invalid=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(invalid.status,1);
+  assert.equal(JSON.parse(invalid.stdout)[0].code,'PARSER_ERROR');
+  const formatter=craft(dir,temp,'fmt',main,'--check');
+  assert.equal(formatter.status,1);
+  assert.match(formatter.stderr,/PROFILE_NOT_IMPLEMENTED/);
+  assert.equal(readFileSync(main,'utf8'),'const n:number=1;');
+  file(main,`import {writeFileSync} from "node:fs"; writeFileSync(${JSON.stringify(marker)},"oops");`);
+  const delegated=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(delegated.status,0,delegated.stderr);
+  assert.deepEqual(JSON.parse(delegated.stdout),[]);
+  assert.match(delegated.stderr,/delegada/);
+  assert.equal(existsSync(marker),false);
+  clean(temp);
+}));
+
+it('I.2.K: configuración explícita autoritativa, rechazo de mezcla .csc y .mjs como ECMAScript', () => fixture((dir,project,temp) => {
+  const main=join(project,'main.csc');
+  const nested=join(project,'native');
+  const settings=join(nested,'craftscript.json');
+  file(settings,'{"profile":"native"}');
+  file(join(nested,'dep.csc'),'export const n=21;');
+  file(join(nested,'extra.mjs'),'export const m=21;');
+  file(main,'import {n} from "./native/dep.csc"; import {m} from "./native/extra.mjs"; console.log(String(n+m));');
+  const check=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(check.status,1);
+  const [diagnostic]=JSON.parse(check.stdout);
+  assert.equal(diagnostic.code,'PROFILE_MISMATCH');
+  assert.equal(diagnostic.filePath,settings);
+  const run=craft(dir,temp,'run',main,'--project',join(project,'craftscript.json'));
+  assert.equal(run.status,0,run.stderr);
+  assert.equal(run.stdout.trim(),'42');
+  file(main,'import {m} from "./native/extra.mjs"; console.log(String(m*2));');
+  const js=craft(dir,temp,'run',main);
+  assert.equal(js.status,0,js.stderr);
+  assert.equal(js.stdout.trim(),'42');
+  clean(temp);
+}));
+
+it('I.2.K: salida explícita, colisiones y fuentes protegidas sin escrituras parciales', () => fixture((dir,project,temp) => {
+  const entry=join(project,'main.csc'), dep=join(project,'dep.csc');
+  file(entry,'import {n} from "./dep.csc"; console.log(String(n));');
+  file(dep,'export const n=42;');
+  const ambiguous=join(dir,'single.mjs');
+  const bad=craft(dir,temp,'build',entry,'-o',ambiguous);
+  assert.equal(bad.status,1);
+  assert.match(bad.stderr,/solo se admite para un módulo/);
+  assert.equal(existsSync(ambiguous),false);
+  assert.equal(craft(dir,temp,'build',entry,'-o',join(dir,'no.js')).status,1);
+
+  const out=join(dir,'outputs');
+  file(join(out,'dep.mjs'),'// ajeno');
+  const protect=craft(dir,temp,'build',entry,'-o',out);
+  assert.equal(protect.status,1);
+  assert.match(protect.stderr,/no generado/);
+  assert.equal(existsSync(join(out,'main.mjs')),false);
+  assert.equal(readFileSync(join(out,'dep.mjs'),'utf8'),'// ajeno');
+
+  file(join(project,'dep.mjs'),'export const other=1;');
+  file(entry,'import {n} from "./dep.csc"; import {other} from "./dep.mjs"; console.log(n+other);');
+  const collision=join(dir,'collision');
+  const collide=craft(dir,temp,'build',entry,'-o',collision);
+  assert.equal(collide.status,1);
+  assert.match(collide.stderr,/Colisión/);
+  assert.equal(existsSync(collision),false);
+  assert.equal(craft(dir,temp,'run',entry).status,1);
+  clean(temp);
+
+  const original=join(project,'source.mjs');
+  const text='// Generado automáticamente por CraftScript (fuente del usuario)\nexport const n=42;';
+  file(original,text);
+  const overwrite=craft(dir,temp,'build',original,'-o',original);
+  assert.equal(overwrite.status,1);
+  assert.match(overwrite.stderr,/sobrescribiría una fuente/);
+  assert.equal(readFileSync(original,'utf8'),text);
+  if(process.platform!=='win32') {
+    const hard=join(dir,'hard.mjs'); linkSync(original,hard);
+    const protectedHard=craft(dir,temp,'build',original,'-o',hard);
+    assert.equal(protectedHard.status,1);
+    assert.match(protectedHard.stderr,/enlaces físicos/);
+    const alias=join(dir,'alias.mjs'); symlinkSync(original,alias);
+    assert.equal(craft(dir,temp,'build',original,'-o',alias).status,1);
+    assert.equal(readFileSync(original,'utf8'),text);
+  }
+}));
+
+it('I.2.K: Source Maps de run y build tras marca y reescritura, limpieza incluso al fallar Node', () => fixture((dir,project,temp) => {
+  const entry=join(project,'main.csc'), dep=join(project,'archivo con espacio.csc');
+  file(entry,'import {crash} from "./archivo con espacio.csc";\ncrash();');
+  file(dep,'// comentario\n\nexport function crash(){\n  throw new Error("mapa I.2.K");\n}');
+  let aliasTemp=temp;
+  if(process.platform!=='win32') {
+    aliasTemp=join(dir,'deep','nested','temp-alias');
+    mkdirSync(dirname(aliasTemp),{recursive:true});
+    symlinkSync(temp,aliasTemp,'dir');
+  }
+  const run=craft(dir,aliasTemp,'run',entry);
+  assert.equal(run.status,1);
+  assert.match(run.stderr,/mapa I\.2\.K/);
+  assert.ok(run.stderr.includes(realpathSync(dep)+':4:') || run.stderr.includes(pathToFileURL(realpathSync(dep)).href+':4:'),run.stderr);
+  clean(temp);
+  const out=join(dir,'dist con espacio');
+  assert.equal(craft(dir,temp,'build',entry,'-o',out).status,0);
+  const built=execute(dir,temp,join(out,'main.mjs'));
+  assert.equal(built.status,1);
+  assert.ok(built.stderr.includes(realpathSync(dep)+':4:') || built.stderr.includes(pathToFileURL(realpathSync(dep)).href+':4:'),built.stderr);
+}));
+
+it('I.2.K: un literal dinámico .csc ajeno al grafo no genera un enlace inválido en build', () => fixture((dir,project,temp) => {
+  const main=join(project,'main.csc');
+  file(main,'if (false) await import("./lazy.csc"); console.log("42");');
+  file(join(project,'lazy.csc'),'export const n=42;');
+  // No se adelanta el efecto de un import dinámico durante run.
+  const run=craft(dir,temp,'run',main);
+  assert.equal(run.status,0,run.stderr);
+  assert.equal(run.stdout.trim(),'42');
+  const out=join(dir,'out');
+  const build=craft(dir,temp,'build',main,'-o',out);
+  assert.equal(build.status,1);
+  assert.match(build.stderr,/CODEGEN_ERROR/);
+  assert.match(build.stderr,/grafo estático/);
+  assert.equal(existsSync(out),false);
+  clean(temp);
+}));
+
+it('I.2.K: reescritura de specifiers es opt-in y no modifica el AST ni literales ordinarios', () => {
+  const source='import x from "./dep.csc"; const s="./dep.csc"; export {x}; const p=import("./dep.csc");';
+  const original=emitEcmaSource(source,'main.csc');
+  const rewritten=emitEcmaSource(source,'main.csc',{
+    rewriteModuleSpecifier(node,kind) {
+      assert.equal(node.value,'./dep.csc');
+      assert.ok(kind==='static'||kind==='dynamic');
+      return './dep.mjs';
+    },
+  });
+  assert.equal(original.code.includes('./dep.mjs'),false);
+  assert.deepEqual(rewritten.ast,original.ast);
+  assert.match(rewritten.code,/from "\.\/dep\.mjs"/);
+  assert.match(rewritten.code,/const s = "\.\/dep\.csc"/);
+  assert.match(rewritten.code,/import\("\.\/dep\.mjs"\)/);
+  assert.equal(rewritten.map.sourcesContent[0],source);
+});

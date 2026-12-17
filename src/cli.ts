@@ -2,7 +2,6 @@
 
 import { spawnSync } from 'node:child_process';
 import {
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -11,10 +10,13 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { constants as osConstants, tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CompiledModule, CompiledProject, createProjectCompiler } from './compiler.js';
 import { toCompilerDiagnostic } from './compiler/diagnostics.js';
+import { loadProjectConfig } from './compiler/config.js';
+import { runCompatibleCommand } from './cli-compatible.js';
+import { writeCompiledModule, validateBuildTargets, type OutputModule } from './cli-output.js';
 
 import { VERSION } from './version.js';
 
@@ -24,16 +26,17 @@ CraftScript Compiler (craftc) v${VERSION}
 
 Uso:
   craftc run <archivo.csc> [--ast]              Compila y ejecuta con Source Maps activos
-  craftc build <archivo.csc> [-o <salida>]      Transpila a .js y genera .js.map
-  craftc check <archivo.csc>                    Valida sintaxis y tipos de todo el árbol
-  craftc fmt <archivo.csc> [--check]            Formatea el código a las normas estándar
+  craftc build <archivo.csc> [-o <salida>]      Transpila a .js (nativo) o .mjs (compatible)
+  craftc check <archivo.csc>                    Valida el grafo (tipos solo en nativo)
+  craftc fmt <archivo.csc> [--check]            Formatea el código (solo nativo)
 
 Opciones:
   -o, --out <ruta>   Carpeta de salida para 'build' (por defecto: dist/)
-                    Una ruta .js solo se admite para un proyecto de un módulo
+                    Archivo .js (nativo) o .mjs (compatible) solo para un módulo
   --project <ruta>   Elegir archivo JSON de configuración explícito
+                    profile: native (por defecto) o compatible (experimental)
   --diagnostics-json  Salida de diagnósticos JSON (solo 'check', incompatible con --ast)
-  --no-map           No generar archivos .js.map en 'build'
+  --no-map           No generar archivos de mapas en 'build'
   --check            Comprueba formato sin escribir (solo 'fmt'; 0 correcto, 1 cambios/error)
   --ast              Muestra el AST del archivo de entrada en consola
   -h, --help         Muestra esta ayuda
@@ -49,82 +52,14 @@ function toJsRelativePath(commonRoot: string, filePath: string): string {
   return rel.endsWith('.csc') ? rel.slice(0, -4) + '.js' : `${rel}.js`;
 }
 
-function writeCompiledModule(targetJsPath: string, mod: CompiledModule, includeMap: boolean): void {
-  mkdirSync(dirname(targetJsPath), { recursive: true });
-
-  if (!includeMap) {
-    writeFileSync(targetJsPath, mod.jsCode, 'utf-8');
-    return;
-  }
-
-  const jsFileName = basename(targetJsPath);
-  const mapFileName = `${jsFileName}.map`;
-  const relativeSource = relative(dirname(targetJsPath), mod.filePath);
-  const relSource = isAbsolute(relativeSource)
-    ? pathToFileURL(mod.filePath).href
-    : relativeSource.split(sep).map(segment => encodeURIComponent(segment)).join('/');
-
-  const mapPayload = {
-    ...mod.sourceMap,
-    file: jsFileName,
-    sources: [relSource],
-  };
-
-  const jsWithComment = `${mod.jsCode}\n//# sourceMappingURL=${encodeURIComponent(mapFileName)}\n`;
-  writeFileSync(targetJsPath, jsWithComment, 'utf-8');
-  writeFileSync(`${targetJsPath}.map`, JSON.stringify(mapPayload), 'utf-8');
-}
-
-interface OutputModule {
-  mod: CompiledModule;
-  target: string;
-}
-
-function planOutput(project: CompiledProject, outDir: string, singleFile?: string): OutputModule[] {
+function planOutput(project: CompiledProject, outDir: string, singleFile?: string): OutputModule<CompiledModule>[] {
   return [...project.modules.values()].map(mod => ({
     mod,
     target: singleFile ?? join(outDir, toJsRelativePath(project.commonRoot, mod.filePath)),
   }));
 }
 
-function fileExists(path: string): boolean {
-  try {
-    const stat = lstatSync(path);
-    if (!stat.isFile() || stat.isSymbolicLink()) {
-      throw new Error(`La ruta de salida no es un archivo regular: '${path}'`);
-    }
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-    throw error;
-  }
-}
-
-// Comprobar todas las rutas antes de escribir para no destruir JavaScript
-// ajeno ni seguir enlaces simbólicos al sobrescribir archivos de salida.
-function validateBuildTargets(outputs: OutputModule[], includeMap: boolean): void {
-  for (const { target } of outputs) {
-    const existing = fileExists(target);
-    if (existing && !readFileSync(target, 'utf8').startsWith('// Generado automáticamente por CraftScript ')) {
-      throw new Error(`No se sobrescribirá un archivo no generado por CraftScript: '${target}'`);
-    }
-    const mapPath = target + '.map';
-    if (includeMap && fileExists(mapPath)) {
-      let map: { version?: number; file?: string; sources?: unknown[] };
-      try {
-        map = JSON.parse(readFileSync(mapPath, 'utf8'));
-      } catch {
-        throw new Error(`No se sobrescribirá un Source Map no reconocido: '${mapPath}'`);
-      }
-      if (!existing || map?.version !== 3 || map.file !== basename(target) ||
-          !Array.isArray(map.sources) || map.sources.length !== 1) {
-        throw new Error(`No se sobrescribirá un Source Map no reconocido: '${mapPath}'`);
-      }
-    }
-  }
-}
-
-function prepareRunResolver(tempDir: string, outputs: OutputModule[]): string[] {
+function prepareRunResolver(tempDir: string, outputs: OutputModule<CompiledModule>[]): string[] {
   // Cada módulo generado mantiene como origen la ubicación de su .csc.
   // El loader solo redirige imports que el checker identificó como externos.
   // Los imports CraftScript mantienen su resolución relativa en el temporal.
@@ -273,6 +208,12 @@ function main(): void {
   }
 
   try {
+    const config = loadProjectConfig(filePath, { configFile });
+    if (config.profile === 'compatible') {
+      process.exitCode = runCompatibleCommand({ command, filePath, config, configFile, outOption,
+        diagnosticsJson, showAst, includeMap });
+      return;
+    }
     const compiler = createProjectCompiler(filePath, { configFile });
     if (command === 'fmt') {
       const fullPath = resolve(filePath);

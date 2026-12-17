@@ -630,14 +630,38 @@ main();\n`);
   const blockedConfig = join(blockedDir, 'craftscript.json');
   writeFileSync(blocked, 'print(42);');
   writeFileSync(blockedConfig, '{"profile":"compatible"}');
-  const rejectedProfile = run('check', blocked, '--diagnostics-json');
-  assert.equal(rejectedProfile.status, 1);
-  const [blockedDiagnostic] = JSON.parse(rejectedProfile.stdout);
+  const compatibleCheck = run('check', blocked, '--diagnostics-json');
+  assert.deepEqual(JSON.parse(successful(compatibleCheck, 'check compatible instalado')), []);
+  // El LSP todavía consume el API anterior; su diagnóstico de perfil
+  // no puede deducirse del CLI compatible porque ahora es válido.
+  const apiPath = join(install, 'node_modules', manifest.name, 'build', 'index.js');
+  const nativeProfile = node(['--input-type=module', '-e',
+    `import {createProjectCompiler,toCompilerDiagnostic} from ${JSON.stringify(pathToFileURL(apiPath).href)};
+     try { createProjectCompiler(${JSON.stringify(blocked)}); }
+     catch (e) { process.stdout.write(JSON.stringify(toCompilerDiagnostic(e))); }`], workspace);
+  const blockedDiagnostic = JSON.parse(successful(nativeProfile, 'diagnóstico del API nativo instalado'));
   assert.equal(blockedDiagnostic.code, 'PROFILE_NOT_IMPLEMENTED');
   assert.equal(blockedDiagnostic.filePath, blockedConfig);
   assert.equal(run('fmt', blocked).status, 1);
   assert.equal(readFileSync(blocked, 'utf8'), 'print(42);');
   assert.equal(successful(run('run', blocked, '--project', join(workspace, 'craftscript.json')), 'config explícito').trim(), '42');
+  const compatDir = join(workspace, 'compatible-app');
+  mkdirSync(compatDir);
+  for (const name of ['craftscript.json', 'main.csc', 'numeros.csc']) {
+    writeFileSync(join(compatDir, name), readFileSync(join(root, 'examples', 'cli-compatible', name)));
+  }
+  const compatEntry = join(compatDir, 'main.csc');
+  const compatOut = join(workspace, 'compatible-out');
+  assert.deepEqual(JSON.parse(successful(run('check', compatEntry, '--diagnostics-json'), 'check ESM compatible')), []);
+  assert.equal(successful(run('run', compatEntry), 'run ESM compatible').trim(), 'Perfil compatible: 42');
+  successful(run('build', compatEntry, '-o', compatOut), 'build ESM compatible');
+  assert.equal(successful(node([join(compatOut, 'main.mjs')], workspace), 'artefacto ESM compatible').trim(), 'Perfil compatible: 42');
+  assert.ok(existsSync(join(compatOut, 'numeros.mjs.map')));
+  const compatBad = join(compatDir, 'bad.csc');
+  writeFileSync(compatBad, 'import {ausente} from "./numeros.csc";');
+  const compatFailure = run('check', compatBad, '--diagnostics-json');
+  assert.equal(compatFailure.status, 1);
+  assert.equal(JSON.parse(compatFailure.stdout)[0].code, 'MODULE_LINK_ERROR');
   return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic };
 }
 

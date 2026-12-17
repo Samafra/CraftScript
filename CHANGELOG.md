@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.2.K: CLI selecciona el perfil compatible mediante configuración/--project para check, run y build ESM .mjs. Enlaces locales reescritos durante la emisión, loader de origen para ejecución, mapas con rutas físicas, prevención de colisiones/sobrescrituras y ejemplo multiarchivo. Fmt, Vite, LSP y checker compatible pendientes; perfil nativo predeterminado intacto.
+
 - I.2.J: pipeline experimental createCompatibleCompiler con contrato ECMAScript independiente, grafo local estático .csc/.mjs y overrides, ciclos, enlace de exports y stars, diagnósticos MODULE_LINK_ERROR y dependencias delegadas explícitas. Matriz de enlace contra Node, ejecución ESM y ejemplo CSC instalado. Sin activar adaptadores compatibles ni alterar el perfil nativo.
 
 - I.2.I: emisión estructural ECMAScript a JavaScript ESM desde AST propio mediante emitEcmaSource y emitEcmaProgram, mapas V3 con contenido fuente, pruebas de ida/vuelta y ejecución, y ejemplo CSC instalado. API experimental separada; sin activar el perfil compatible.

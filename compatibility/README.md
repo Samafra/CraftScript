@@ -226,7 +226,13 @@ se subdividen en entregas pequeñas y revisables.
   explícitos sin atributos ni semántica URL; los demás y el import
   dinámico no se resuelven. No se cambian specifiers ni la CLI/Vite/LSP.
   El corpus I.0 permanece fijo.
-- **Siguientes entregas I.2:** integración controlada del perfil compatible
-  en las herramientas, transformación de specifiers y objetivos de
-  emisión; posteriormente sintaxis y checker TypeScript. La API
-  experimental no implica soporte de JSX ni React.
+- **I.2.K — CLI compatible experimental:** selección por config/--project,
+  check sin emisión, build ESM .mjs con reubicación de specifiers
+  literales y mapas, run con loader de origen y limpieza, bloqueo de
+  mezclas .csc y salidas peligrosas. Node resuelve paquetes/JS delegados;
+  no se incorporan .csc dinámicos al grafo ni se reescriben imports
+  calculados. Fmt, API nativa histórica, Vite y LSP siguen reservados.
+  El corpus I.0 permanece fijo.
+- **Siguientes entregas I.2:** integración del perfil compatible en Vite
+  y demás herramientas, transformaciones/targets y sintaxis y checker
+  TypeScript. La API experimental no implica soporte de JSX ni React.

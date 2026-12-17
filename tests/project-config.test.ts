@@ -156,24 +156,29 @@ it('I.1.B: los diagnósticos preservan fase, posición, origen y errores de infr
   assert.equal(toCompilerDiagnostic(new Error('Host defectuoso')).line, undefined);
 });
 
-it('I.1.B: CLI desde cwd ajeno, perfil compatible sin ejecución, escritura ni formateo', () => fixture(dir => {
+it('I.2.K: CLI selecciona sintaxis compatible sin degradar a nativo y reserva fmt', () => fixture(dir => {
   const project = join(dir, 'project');
   const main = join(project, 'src', 'main.csc');
   const settings = join(project, configName);
-  file(main, 'print(6*7);');
+  const nativeOnly = 'fn calc():number{return 6*7;} print(calc());';
+  file(main, nativeOnly);
   const out = join(dir, 'output');
   file(settings, '{"profile":"compatible"}');
   for (const args of [
-    ['run', main], ['build', main, '-o', out], ['fmt', main], ['check', main],
+    ['run', main], ['build', main, '-o', out], ['check', main],
   ]) {
     const result = craft(dir, ...args);
     assert.equal(result.status, 1, result.stderr);
-    assert.match(result.stderr, /PROFILE_NOT_IMPLEMENTED/);
-    assert.ok(result.stderr.includes(settings));
+    assert.match(result.stderr, /PARSER_ERROR/);
+    assert.ok(result.stderr.includes(main));
     assert.equal(result.stdout, '');
   }
   assert.ok(!existsSync(out));
-  assert.equal(readFileSync(main, 'utf8'), 'print(6*7);');
+  assert.equal(readFileSync(main, 'utf8'), nativeOnly);
+  const fmt = craft(dir, 'fmt', main);
+  assert.equal(fmt.status, 1);
+  assert.match(fmt.stderr, /PROFILE_NOT_IMPLEMENTED/);
+  assert.ok(fmt.stderr.includes(settings));
   const explicit = join(dir, 'selected.json');
   file(explicit, '{"profile":"native"}');
   const run = craft(dir, 'run', main, '--project', 'selected.json');
@@ -263,7 +268,7 @@ it('I.1.B: API, CLI JSON y LSP comparten diagnóstico del módulo importado y re
     const configDiagnostic = incompatible.params!.diagnostics![0];
     assert.equal(configDiagnostic.code, 'PROFILE_NOT_IMPLEMENTED');
     assert.equal(configDiagnostic.data.filePath, settings);
-    assert.deepEqual(JSON.parse(craft(dir, 'check', main, '--diagnostics-json').stdout), [configDiagnostic.data]);
+    assert.deepEqual(diagnosticOf(() => createProjectCompiler(main)), configDiagnostic.data);
     const doc = { textDocument: { uri }, position: { line: 0, character: 9 } };
     send({ id: 2, method: 'textDocument/completion', params: doc });
     send({ id: 3, method: 'textDocument/hover', params: doc });

@@ -460,6 +460,45 @@ SourceTextModule solo para enlazar en tests, además de ejecución de un
 ciclo real y verificación de paquete instalado.
 
 
+### 2.14 Adaptador CLI compatible (I.2.K)
+
+`cli.ts` descubre config antes de seleccionar el adaptador. El contrato
+histórico del compilador sigue siendo nativo para Vite, LSP y fmt.
+`cli-compatible.ts` consume el AST y grafo propios sin convertirlos a
+CompiledModule nativo. El host verifica el perfil efectivo de .csc
+automáticos, no el de .mjs; --project explícito es autoritativo.
+CheckProject no emite; JSON mantiene stdout reservado a diagnósticos y
+advierte peticiones delegadas/dinámicas en stderr.
+
+Build planifica un .mjs por módulo desde su raíz común, verifica las
+rutas originales y de salida (incluidos alias físicos, hardlinks y
+colisiones de mayúsculas/Unicode) antes de escribir. Export/import
+estáticos se asocian a peticiones por posición UTF-16. La opción
+rewriteModuleSpecifier del emisor reescribe solo el literal al
+escribirlo, antes de contabilizar columnas del mapa; no muta el AST.
+Los imports dinámicos literales a .csc ya incluidos se reescriben,
+los .csc relativos fuera del grafo se rechazan al generar build.
+Las peticiones relativas literales delegadas se reubican hacia el
+origen sin copiar activos. Los paquetes, URL e imports calculados
+permanecen delegados. Los .mjs de salida no requieren package.json.
+La API aislada conserva specifiers por defecto.
+
+Run mantiene los specifiers originales y genera archivos temporales
+y un loader ESM: un mapa de URL generadas/canónicas a URL de origen y
+enlaces estáticos permite a Node resolver imports delegados desde
+el padre original y redirigir destinos ya compilados. No se evalúa
+durante la resolución; no se incorporan módulos dinámicos al grafo.
+Import.meta.url describe JS generado, no el .csc. Se conserva el
+código de salida del proceso y se eliminan temporales en finally.
+
+`cli-output.ts` comparte el escritor y preflight de archivos con
+el modo nativo sin cambiar su política. La marca de archivo generado
+añade una línea no mapeada; los mapas compatibles usan origen real y
+rutas relativas a salida física (absolutas en run) para soportar
+alias /var de macOS. El motor y AST nativos, formato y el corpus I.0
+quedan intactos.
+
+
 ## 3. Estructura del Repositorio
 
 ```text

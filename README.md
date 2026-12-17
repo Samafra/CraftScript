@@ -10,7 +10,8 @@ históricas del desarrollo.
 La fase I amplía el objetivo: mantener el compilador propio y las funciones
 actuales mientras se desarrolla un perfil compatible con TypeScript, JSX,
 React y Vite. La versión de referencia inicial es TypeScript 7.0.2.
-El perfil compatible aún no se ha implementado.
+Desde I.2.K la CLI admite un perfil ECMAScript compatible experimental;
+la sintaxis y el checker TypeScript completos todavía no están implementados.
 
 En el clon del repositorio, `npm run audit:typescript` comprueba la línea
 base de conformidad de I.0. Los programas y el plan de compatibilidad
@@ -94,8 +95,9 @@ La tokenización no certifica que un programa sea sintáctica o semánticamente
 válido. `scanSource` conserva su contrato no contextual: `/` se trata como
 puntuación (o comentario) y las plantillas compatibles requieren el
 scanner incremental de I.2.B. `createCompiler({ profile: 'compatible' })`,
-CLI, Vite y LSP continúan rechazando ese perfil como compilador. No hay
-fallback a TypeScript ni al parser nativo.
+Vite y LSP continúan rechazando ese perfil en su API histórica. La CLI
+dispone de un adaptador explícito desde I.2.K. No hay fallback a
+TypeScript ni al parser nativo.
 
 Ejemplo ejecutable con el compilador nativo que consume la nueva API. Se
 agrupa en su propio directorio porque importa el paquete CraftScript (no
@@ -215,17 +217,17 @@ división para continuarla; consume las llaves de interpolación mediante
 Emite `PARSER_ERROR` para fallos sintácticos de su subconjunto y conserva
 los diagnósticos `LEXER_ERROR` del scanner.
 
-**Límites tras I.2.J:** todavía no se admite sintaxis de tipos TypeScript,
+**Límites tras I.2.K:** todavía no se admite sintaxis de tipos TypeScript,
 JSX ni decoradores. Se comprueban las colisiones de declaraciones y
 exportaciones del módulo (I.2.G) y la gramática interna de regexp (I.2.H).
 I.2.I expone emisión estructural ECMAScript por API e I.2.J enlaza
 módulos ESM locales explícitos mediante un compilador experimental propio.
-Quedan pendientes la resolución de símbolos ordinarios y módulos externos,
-las transformaciones y el checker. Por tanto no es
-un validador completo de programas ECMAScript. El compilador
-`createCompiler({ profile: 'compatible' })`, CLI, Vite y LSP mantienen el
-rechazo explícito del perfil compatible. El AST nativo y su checker siguen
-intactos.
+I.2.K integra este motor en run, build y check de la CLI. Quedan
+pendientes la resolución estática de símbolos ordinarios y módulos
+externos, transformaciones de target y el checker. Por tanto no es
+un validador completo de programas ECMAScript. `createCompiler({ profile:
+'compatible' })`, Vite, LSP y fmt mantienen el rechazo explícito.
+El AST nativo y su checker siguen intactos.
 
 El ejemplo nativo analiza y muestra la forma del nuevo AST:
 
@@ -488,8 +490,9 @@ espaciado original no se conservan; los mapas son por nodo, no por
 carácter. El árbol debe corresponder al texto y al subconjunto del
 parser; no se garantiza la emisión de transformaciones arbitrarias.
 No hay selección de target, resolución de módulos, JSX, borrado de
-tipos ni checker compatible. CLI, Vite y LSP mantienen el perfil
-nativo; `compatible` continúa reservado.
+tipos ni checker compatible. El emisor aislado conserva los specifiers
+por defecto; I.2.K añade una opción explícita para reescribir literales
+de módulo con mapas correctos. Vite, LSP y fmt siguen reservados.
 
 ```sh
 npm run build
@@ -556,8 +559,8 @@ La matriz de referencia usa Node solo en tests.
 
 El motor explícito no descubre configuración y no cambia el punto
 de entrada histórico `createCompiler({ profile: 'compatible' })`,
-configuración de proyectos, CLI, Vite ni LSP: esos adaptadores
-siguen rechazando el perfil compatible hasta tener un contrato común.
+Vite ni LSP: esos adaptadores siguen rechazando el perfil compatible.
+La CLI dispone de un adaptador propio desde I.2.K.
 Esto no es aún compatibilidad TypeScript o JSX.
 
 ```sh
@@ -567,6 +570,65 @@ node build/cli.js run examples/enlace-ecmascript/main.csc
 
 El ejemplo crea un grafo temporal, ejecuta el ESM generado (42),
 detecta una exportación inexistente y elimina sus archivos temporales.
+
+## Perfil compatible en la CLI (I.2.K)
+
+Selecciona el motor con `craftscript.json`:
+
+```json
+{
+  "profile": "compatible"
+}
+```
+
+El perfil nativo permanece predeterminado si no hay configuración.
+`--project <ruta>` permite seleccionar otro config para todo el grafo.
+En búsqueda automática se rechaza un `.csc` de otro perfil con
+PROFILE_MISMATCH; un `.mjs` declara directamente su lenguaje
+ECMAScript. No hay fallback ni mezcla silenciosa de los motores.
+Los comandos admiten entradas `.csc` y `.mjs`.
+
+- `check`: sintaxis y enlace estático local, sin emisión ni ejecución.
+  El array JSON de diagnósticos conserva su contrato. Las peticiones
+  delegadas y dinámicas se advierten por stderr: `[]` no certifica
+  tipos, paquetes externos o destinos dinámicos.
+- `run`: genera ESM en un temporal y ejecuta Node con Source Maps.
+  Un loader conecta las peticiones del grafo con el JS generado y deja
+  que Node resuelva los demás specifiers desde el archivo de origen.
+  Se conservan las condiciones ESM de paquetes y aliases; los ciclos
+  del grafo y los imports dinámicos a un módulo ya compilado funcionan.
+  No incorpora nuevos módulos .csc dinámicos al grafo. El temporal se
+  limpia tras el resultado del hijo; import.meta.url apunta al artefacto.
+- `build`: conserva la estructura desde la raíz común y emite
+  exclusivamente `.mjs`, sin exigir type:module. Un archivo de salida
+  explícito `.mjs` solo se admite para un módulo. Reescribe los enlaces
+  estáticos a módulos del grafo y los imports dinámicos **literales**
+  a módulos ya incluidos, durante la emisión (no editando JS a posteriori).
+  Un literal .csc relativo que no pertenezca al grafo da CODEGEN_ERROR.
+  Las referencias relativas literales a JS o activos delegados se
+  reubican respecto de su archivo original; esos archivos no se copian.
+  Los paquetes, aliases, URL e imports dinámicos calculados se conservan:
+  deben ser resolubles desde el artefacto al ejecutarlo. No es un bundler.
+  Se comprueban todas las rutas de salida antes de escribir para detectar
+  colisiones, fuentes originales, archivos ajenos, enlaces simbólicos
+  de archivo y hardlinks. Se rechazan colisiones de mayúsculas/Unicode
+  de forma conservadora para los sistemas de archivos de macOS.
+  `--no-map` omite los nuevos mapas (no borra artefactos anteriores).
+- `--ast` muestra el AST original ECMAScript; `fmt` sigue reservado
+  porque el emisor todavía no preserva comentarios y trivia.
+
+```sh
+npm run build
+node build/cli.js check examples/cli-compatible/main.csc
+node build/cli.js run examples/cli-compatible/main.csc
+node build/cli.js build examples/cli-compatible/main.csc -o dist/ejemplo-compatible
+node dist/ejemplo-compatible/main.mjs
+```
+
+Los comandos run y node imprimen `Perfil compatible: 42`. No se
+habilita el motor en Vite, LSP ni la API nativa histórica; tampoco se
+implementan tipos TypeScript, JSX, downlevel ni resolución estática
+de paquetes por esta integración.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
@@ -583,8 +645,9 @@ cercano desde la carpeta del archivo hasta la raíz del sistema. Sin
 config (o con `{}`) se usa el perfil nativo; no se mezclan configuraciones
 de carpetas ascendentes. Solo se acepta JSON estricto (se admite BOM de
 UTF-8) y la propiedad `profile`. Los valores válidos son `native` y
-`compatible`, pero este último sigue reservado: no permite compilar,
-formatear ni ofrecer resultados semánticos nativos. Los perfiles
+`compatible`. Desde I.2.K la CLI selecciona el nuevo motor para
+run, build y check; fmt, LSP y el API histórico siguen reservados.
+No se ofrecen resultados de tipos nativos en el perfil compatible. Los perfiles
 desconocidos, opciones desconocidas y configuraciones ilegibles o inválidas
 producen errores; no se aplica un fallback silencioso.
 
@@ -603,7 +666,7 @@ o inválida también se rechaza; no se compilan grafos con perfiles mezclados.
 La API para integradores ofrece `loadProjectConfig(entryFile, options?)` y
 `createProjectCompiler(entryFile, options?)`, con `configFile` y `host`
 opcionales. La primera función valida forma y perfil y devuelve
-`{profile, filePath?}`, la segunda exige un perfil implementado.
+`{profile, filePath?}`, la segunda sigue siendo el contrato nativo y rechaza compatible.
 El compilador explícito de bajo nivel `createCompiler({profile, host})`
 no consulta configs por diseño. Las instancias de detección automática
 validan los archivos utilizados en cada operación; si se elige un config
@@ -731,10 +794,10 @@ se indica en Distribución. No se presupone que esté publicado en npm.
 | Comando | Función |
 | --- | --- |
 | `craftc run archivo.csc` | Compilar y ejecutar en Node, con Source Maps. |
-| `craftc check archivo.csc` | Validar sintaxis, tipos y dependencias sin ejecutar. |
+| `craftc check archivo.csc` | Validar sintaxis y dependencias sin ejecutar (tipos solo en nativo). |
 | `craftc build archivo.csc -o dist` | Generar archivos JS y mapas del grafo. |
-| `craftc build archivo.csc -o salida.js` | Generar una salida para un único módulo. |
-| `craftc fmt archivo.csc` | Formatear el archivo, sin resolver dependencias. |
+| `craftc build archivo.csc -o salida.js` | Generar una salida para un único módulo nativo (compatible: salida.mjs). |
+| `craftc fmt archivo.csc` | Formatear el archivo nativo, sin resolver dependencias. |
 | `craftc fmt archivo.csc --check` | Verificar formato sin escribir; salida 1 si requiere cambios o hay error. |
 | `craftc --help` / `--version` | Ayuda y versión. |
 
@@ -749,8 +812,9 @@ fn doble(n: number): number {
 print(doble(21));
 ```
 
-El JavaScript generado es ESM. En Node, el directorio de despliegue necesita
-`"type": "module"` en su package.json (o el contexto ESM equivalente) y las
+El JavaScript generado es ESM. Para el perfil nativo (.js), el directorio
+de despliegue necesita `"type": "module"` en su package.json (o el
+contexto ESM equivalente); el perfil compatible genera .mjs. Ambos necesitan las
 dependencias externas declaradas por el programa. En un navegador usar
 `<script type="module">` y un servidor HTTP; las APIs exclusivas de Node no
 están disponibles allí.

@@ -81,7 +81,7 @@ function fail(filePath: string, at: EcmaRange, message: string): never {
  * explícitos .csc/.mjs sin atributos ni semántica de URL. No inferimos
  * extensiones ni tratamos .js (posible CJS) como ECMAScript propio.
  * El specifier original se conserva en el AST y la emisión. */
-function localTarget(filePath: string, specifier: string, hasAttributes: boolean): string | null {
+export function localEcmaTarget(filePath: string, specifier: string, hasAttributes: boolean): string | null {
   if (hasAttributes || !/^\.\.?\//.test(specifier) || !/\.(?:csc|mjs)$/.test(specifier)
     || /[%?#\\\x00-\x1f\x7f]/.test(specifier)) return null;
   return resolve(dirname(filePath), specifier);
@@ -94,7 +94,7 @@ function collect(filePath: string, source: string): Record {
   };
   function request(node: EcmaStringLiteral, kind: Request['kind'], hasAttributes: boolean): Request {
     const req: Request = {
-      kind, specifier: node.value, target: localTarget(filePath, node.value, hasAttributes),
+      kind, specifier: node.value, target: localEcmaTarget(filePath, node.value, hasAttributes),
       line: node.line, column: node.column,
     };
     rec.requests.push(req);

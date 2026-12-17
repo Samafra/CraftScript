@@ -1,0 +1,304 @@
+import { spawnSync } from 'node:child_process';
+import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { constants as osConstants, tmpdir } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createCompatibleCompiler, type EcmaCompiledModule, type EcmaCompiledProject } from './compiler/compatible.js';
+import { loadProjectConfig, type ProjectConfig } from './compiler/config.js';
+import { localEcmaTarget, type EcmaLinkedProject } from './compiler/ecmascript-linker.js';
+import { nodeCompilerHost, type CompilerHost } from './compiler/host.js';
+import { emitEcmaProgram } from './codegen/ecmascript-emitter.js';
+import type { EcmaStringLiteral } from './parser/ecmascript-ast.js';
+import { CompilerProfileError, CraftError } from './utils/errors.js';
+import { validateBuildTargets, writeCompiledModule, type WritableModule, type OutputModule } from './cli-output.js';
+
+interface CommandOptions {
+  command: 'check' | 'run' | 'build' | 'fmt';
+  filePath: string;
+  config: ProjectConfig;
+  configFile?: string;
+  outOption?: string;
+  diagnosticsJson: boolean;
+  showAst: boolean;
+  includeMap: boolean;
+}
+
+/** Una selección explícita --project rige todo el grafo. En el modo
+ * automático un .csc de otro perfil no se interpreta como ECMAScript
+ * silenciosamente. .mjs ya declara su lenguaje, independientemente del
+ * config que gobierna los .csc del directorio. */
+function compatibleHost(options: CommandOptions): CompilerHost {
+  return {
+    fileExists: nodeCompilerHost.fileExists,
+    readFile(path) {
+      if (options.configFile === undefined && (path === resolve(options.filePath) || path.endsWith('.csc'))) {
+        const dependency = loadProjectConfig(path, { host: nodeCompilerHost });
+        if (dependency.profile !== 'compatible') {
+          throw new CompilerProfileError('PROFILE_MISMATCH',
+            `El módulo '${path}' pertenece al perfil '${dependency.profile}', no a 'compatible' (usa --project para una selección explícita)`,
+            dependency.filePath ?? path);
+        }
+      }
+      return nodeCompilerHost.readFile(path);
+    },
+  };
+}
+
+function rootOf(paths: string[]): string {
+  let root = dirname(paths[0]);
+  for (const path of paths) {
+    for (;;) {
+      const rel = relative(root, path);
+      if (rel && !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)) break;
+      const parent = dirname(root);
+      if (parent === root) throw new Error('No existe una raíz de salida común para el grafo');
+      root = parent;
+    }
+  }
+  return root;
+}
+
+/** Una comparación conservadora también protege el Mac con volumen
+ * insensible a mayúsculas y nombres Unicode con normalización distinta. */
+const portableKey = (path: string) => path.normalize('NFC').toLowerCase();
+
+function canonicalFuture(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    // Un enlace roto existente no se trata como una ruta nueva.
+    try {
+      lstatSync(path);
+      throw new Error('Ruta de salida existente pero no resoluble: ' + path);
+    } catch (statError) {
+      if ((statError as NodeJS.ErrnoException).code !== 'ENOENT') throw statError;
+    }
+    const parent = dirname(path);
+    if (parent === path) throw error;
+    return join(canonicalFuture(parent), basename(path));
+  }
+}
+
+interface Planned {
+  mod: EcmaCompiledModule;
+  target: string;
+}
+
+function plan(project: EcmaCompiledProject, outDir: string, singleFile?: string, includeMap = true): Planned[] {
+  const sources = [...project.modules.keys()];
+  const root = rootOf(sources);
+  const originals = new Set<string>();
+  for (const source of sources) {
+    const key = portableKey(realpathSync(source));
+    if (originals.has(key)) throw new Error('Dos módulos del grafo apuntan a la misma ruta física o colisionan por mayúsculas: ' + source);
+    originals.add(key);
+  }
+  const outputs = new Set<string>();
+  const result = sources.map(path => {
+    const rel = relative(root, path);
+    const js = rel.endsWith('.csc') ? rel.slice(0, -4) + '.mjs'
+      : rel.endsWith('.mjs') ? rel : rel + '.mjs';
+    return { mod: project.modules.get(path)!, target: singleFile ?? join(outDir, js) };
+  });
+  // Comprobar tanto nombres como destino físico antes de crear directorios.
+  // Los mapas también ocupan rutas y no deben colisionar con otra salida.
+  for (const output of result) {
+    for (const target of includeMap ? [output.target, output.target + '.map'] : [output.target]) {
+      const key = portableKey(canonicalFuture(target));
+      // Un hardlink de salida podría modificar un archivo ajeno aunque
+      // su ruta física sea distinta; no se sobrescribe en este perfil.
+      try {
+        if (statSync(target).nlink > 1) throw new Error('No se sobrescribirá un archivo con varios enlaces físicos: ' + target);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+      if (originals.has(key)) throw new Error('La salida sobrescribiría una fuente del grafo: ' + target);
+      if (outputs.has(key)) throw new Error('Colisión de rutas de salida: ' + target);
+      outputs.add(key);
+    }
+  }
+  // Detectar un destino que sea a la vez directorio de otra salida.
+  for (const output of result) {
+    let parent = dirname(output.target);
+    while (dirname(parent) !== parent) {
+      if (outputs.has(portableKey(canonicalFuture(parent)))) throw new Error('Colisión entre archivo y directorio de salida: ' + parent);
+      parent = dirname(parent);
+    }
+  }
+  return result;
+}
+
+function relativeSpecifier(from: string, to: string): string {
+  const rel = relative(dirname(from), to);
+  if (isAbsolute(rel)) return pathToFileURL(to).href;
+  const encoded = rel.split(sep).map(encodeURIComponent).join('/');
+  return encoded.startsWith('../') ? encoded : './' + encoded;
+}
+
+function fail(mod: EcmaCompiledModule, source: EcmaStringLiteral, message: string): never {
+  const error = new CraftError('Codegen', message, source.line, source.column);
+  error.filePath = mod.filePath;
+  throw error;
+}
+
+/** La marca identifica artefactos propios sin desplazar los mapas: una
+ * línea generada no mapeada precede al código emitido por el AST. */
+function writable(mod: EcmaCompiledModule, code = mod.code, map = mod.map): WritableModule {
+  return {
+    filePath: mod.filePath,
+    jsCode: '// Generado automáticamente por CraftScript (perfil compatible)\n' + code,
+    sourceMap: { ...map, mappings: ';' + map.mappings },
+  };
+}
+
+function planBuild(project: EcmaCompiledProject, outDir: string, singleFile: string | undefined,
+  includeMap: boolean): OutputModule[] {
+  const outputs = plan(project, outDir, singleFile, includeMap);
+  const targets = new Map(outputs.map(o => [o.mod.filePath, canonicalFuture(o.target)]));
+  return outputs.map(({ mod, target }) => {
+    // Solo se modifica el specifier literal, dentro del escritor de
+    // mapas. El AST original no se modifica ni se sustituye texto.
+    const physicalTarget = canonicalFuture(target);
+    const requestByPosition = new Map(mod.requests.map(r => [r.line + ':' + r.column, r]));
+    const emitted = emitEcmaProgram(mod.ast, mod.map.sourcesContent[0], mod.filePath, {
+      outputFile: target,
+      rewriteModuleSpecifier(source, kind, hasOptions) {
+        const linked = kind === 'static'
+          ? requestByPosition.get(source.line + ':' + source.column)?.target
+          : localEcmaTarget(mod.filePath, source.value, hasOptions);
+        const destination = linked ? targets.get(linked) : undefined;
+        if (destination) return relativeSpecifier(physicalTarget, destination);
+        // Un import .csc dinámico no puede convertirse en un módulo que
+        // no está en el grafo. Nunca emitir un enlace conocido como roto.
+        if (/^\.\.?\//.test(source.value) && /\.csc(?:[?#]|$)/.test(source.value)) {
+          fail(mod, source, 'El enlace .csc no pertenece al grafo estático compilado: ' + source.value);
+        }
+        // Los activos/JS externos relativos conservan su ubicación física
+        // original (no se copian). Los paquetes y URL no se alteran.
+        if (/^\.\.?\//.test(source.value)) {
+          try {
+            const url = new URL(source.value, pathToFileURL(realpathSync(mod.filePath)));
+            return relativeSpecifier(physicalTarget, fileURLToPath(url)) + url.search + url.hash;
+          } catch {
+            fail(mod, source, 'No se pudo reubicar el specifier relativo delegado: ' + source.value);
+          }
+        }
+        return undefined;
+      },
+    });
+    return { target, mod: writable(mod, emitted.code, emitted.map) };
+  });
+}
+
+/** run usa specifiers originales y un loader que conoce la identidad de
+ * cada módulo generado. Las peticiones externas las resuelve Node desde
+ * el archivo ORIGINAL, incluidos imports dinámicos; no hay createRequire,
+ * sustitución por CJS, ni resolución ejecutando el código. */
+function runCompatible(project: EcmaCompiledProject): number {
+  const temp = mkdtempSync(join(tmpdir(), 'craftscript-'));
+  try {
+    const outputs = plan(project, join(temp, 'modules'));
+    for (const { mod, target } of outputs) writeCompiledModule(target, writable(mod), true, 'absolute');
+    const targetUrls = new Map(outputs.map(o => [o.mod.filePath, pathToFileURL(realpathSync(o.target)).href]));
+    const entries = outputs.map(({ mod, target }) => ({
+      generated: pathToFileURL(target).href,
+      canonical: targetUrls.get(mod.filePath)!,
+      original: pathToFileURL(realpathSync(mod.filePath)).href,
+      links: mod.requests.flatMap(r => r.target === null ? [] : [[r.specifier, targetUrls.get(r.target)!]]),
+    }));
+    const hook = join(temp, 'resolve.mjs');
+    const bootstrap = join(temp, 'register.mjs');
+    writeFileSync(hook, `let parents, compiled;
+export function initialize(entries) {
+  parents = new Map(); compiled = new Map();
+  for (const entry of entries) {
+    entry.links = new Map(entry.links);
+    parents.set(entry.generated, entry);
+    parents.set(entry.canonical, entry);
+    compiled.set(entry.original, entry.canonical);
+  }
+}
+export async function resolve(specifier, context, nextResolve) {
+  const parent = parents.get(context.parentURL);
+  if (!parent) return nextResolve(specifier, context);
+  const hasAttributes = Object.keys(context.importAttributes ?? {}).length > 0;
+  const link = !hasAttributes && parent.links.get(specifier);
+  if (link) return nextResolve(link, context);
+  const result = await nextResolve(specifier, { ...context, parentURL: parent.original });
+  const emitted = !hasAttributes && compiled.get(result.url);
+  return emitted ? nextResolve(emitted, context) : result;
+}
+`, 'utf8');
+    writeFileSync(bootstrap, `import { register } from 'node:module';
+register(new URL('./resolve.mjs', import.meta.url), { data: ${JSON.stringify(entries)} });
+`, 'utf8');
+    const result = spawnSync(process.execPath, ['--enable-source-maps', '--import',
+      pathToFileURL(bootstrap).href, outputs.find(o => o.mod.filePath === project.entryPath)!.target], { stdio: 'inherit' });
+    if (result.error) throw result.error;
+    if (result.signal) {
+      console.error('La ejecución terminó por señal ' + result.signal);
+      return 128 + (osConstants.signals[result.signal] ?? 0);
+    }
+    return result.status ?? 1;
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+function reportAst(project: EcmaLinkedProject, showAst: boolean): void {
+  if (showAst) {
+    console.log('=== AST (archivo de entrada) ===');
+    console.log(JSON.stringify(project.modules.get(project.entryPath)!.ast, null, 2));
+    console.log('');
+  }
+}
+
+export function runCompatibleCommand(options: CommandOptions): number {
+  if (options.command === 'fmt') {
+    throw new CompilerProfileError('PROFILE_NOT_IMPLEMENTED',
+      "El formateador del perfil 'compatible' todavía no está implementado", options.config.filePath);
+  }
+  if (!/\.(?:csc|mjs)$/.test(options.filePath)) throw new Error('El perfil compatible requiere una entrada .csc o .mjs.');
+  const compiler = createCompatibleCompiler({ host: compatibleHost(options) });
+  if (options.command === 'check') {
+    const project = compiler.checkProject(options.filePath);
+    reportAst(project, options.showAst);
+    const deferred = [...project.modules.values()].reduce((count, mod) =>
+      count + mod.requests.filter(r => r.target === null).length, 0);
+    if (deferred) console.error(`Perfil compatible: ${deferred} petición(es) estática(s) delegada(s), no verificadas.`);
+    // Los imports dinámicos no son peticiones del grafo estático.
+    let dynamic = 0;
+    const pending: unknown[] = [...project.modules.values()].map(mod => mod.ast);
+    while (pending.length) {
+      const node = pending.pop();
+      if (node !== null && typeof node === 'object') {
+        if ('kind' in node && node.kind === 'ImportExpression') dynamic++;
+        for (const value of Object.values(node)) if (value !== null && typeof value === 'object') pending.push(value);
+      }
+    }
+    if (dynamic) console.error(`Perfil compatible: ${dynamic} importación(es) dinámica(s), no verificadas.`);
+    if (options.diagnosticsJson) console.log('[]');
+    else console.log(`✓ '${options.filePath}' validado (compatible: ${project.modules.size} módulo(s), 0 errores de sintaxis/enlace local; sin checker de tipos ni imports dinámicos).`);
+    return 0;
+  }
+  const project = compiler.compileProject(options.filePath);
+  reportAst(project, options.showAst);
+  if (options.command === 'run') return runCompatible(project);
+
+  if (options.outOption?.endsWith('.js')) {
+    throw new Error('El perfil compatible genera ESM .mjs; usa -o <archivo.mjs> o una carpeta.');
+  }
+  const explicit = options.outOption?.endsWith('.mjs') ? resolve(options.outOption) : undefined;
+  if (explicit && project.modules.size !== 1) {
+    throw new Error('La salida .mjs solo se admite para un módulo. Usa -o <carpeta> para proyectos multiarchivo.');
+  }
+  const outDir = explicit ? dirname(explicit) : resolve(options.outOption ?? 'dist');
+  const outputs = planBuild(project, outDir, explicit, options.includeMap);
+  validateBuildTargets(outputs, options.includeMap);
+  for (const item of outputs) writeCompiledModule(item.target, item.mod, options.includeMap, 'canonical');
+  console.log(explicit
+    ? `✓ Compilado con éxito (compatible): ${options.filePath} -> ${explicit}`
+    : `✓ Compilado con éxito (compatible): ${outputs.length} módulo(s) generados en '${outDir}'`);
+  return 0;
+}

@@ -15,8 +15,8 @@ export interface EcmaCompiledProject extends EcmaLinkedProject {
 }
 
 /** Contrato compatible propio: nunca se disfrazan AST/bindings ECMAScript
- * de tipos nativos. Esta entrada experimental aún no selecciona el motor
- * de CLI/Vite/LSP ni aplica un checker TypeScript. */
+ * de tipos nativos. La CLI tiene un adaptador propio desde I.2.K; Vite/LSP
+ * y el API nativo no seleccionan este motor ni aplican un checker TypeScript. */
 export interface CompatibleCompiler {
   readonly profile: 'compatible';
   parseSource(source: string, filePath: string): EcmaProgram;

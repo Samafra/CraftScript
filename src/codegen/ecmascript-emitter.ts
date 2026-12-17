@@ -5,7 +5,7 @@ import type {
   EcmaFunctionExpression, EcmaIdentifier, EcmaImportAttribute, EcmaImportDeclaration,
   EcmaModuleName, EcmaNode, EcmaObject, EcmaObjectPattern, EcmaParameter,
   EcmaPatternElement, EcmaProgram, EcmaRange, EcmaRestElement, EcmaSpread,
-  EcmaStatement, EcmaTemplate, EcmaVariableDeclaration,
+  EcmaStatement, EcmaStringLiteral, EcmaTemplate, EcmaVariableDeclaration,
 } from '../parser/ecmascript-ast.js';
 import { parseEcmaSource } from '../parser/ecmascript-parser.js';
 import { CraftError } from '../utils/errors.js';
@@ -15,6 +15,9 @@ import { SourceMapGenerator, type RawSourceMap } from './sourcemap.js';
  * generado en el mapa (por defecto, el nombre de entrada + .mjs). */
 export interface EcmaEmitOptions {
   outputFile?: string;
+  /** Transformación explícita de specifiers literales, antes de generar
+   * sus mapas. undefined conserva exactamente la grafía de entrada. */
+  rewriteModuleSpecifier?: (source: EcmaStringLiteral, kind: 'static' | 'dynamic', hasOptions: boolean) => string | undefined;
 }
 
 export interface EcmaEmitResult {
@@ -31,7 +34,8 @@ export interface EcmaSourceEmission extends EcmaEmitResult {
  * Primer emisor estructural del AST ECMAScript. No transpila ni reescribe
  * operadores: las agrupaciones ParenthesizedExpression del parser son
  * parte del contrato de precedencia, incluidos los límites de las cadenas
- * opcionales. Se emite sintaxis ESM moderna, sin cambiar specifiers.
+ * opcionales. Se emite sintaxis ESM moderna, conservando specifiers salvo
+ * transformación literal explícita.
  *
  * El consumidor directo proporciona un AST del parser y el texto de
  * origen correspondiente. La transformación de árboles arbitrarios,
@@ -45,7 +49,7 @@ class EcmaEmitter {
   private generatedColumn = 0;
   private indent = 0;
 
-  constructor(private readonly filePath: string) {}
+  constructor(private readonly filePath: string, private readonly options: EcmaEmitOptions) {}
 
   emit(program: EcmaProgram, source: string, options: EcmaEmitOptions): EcmaEmitResult {
     if (program.kind !== 'Program' || program.sourceType !== 'module') {
@@ -134,6 +138,12 @@ class EcmaEmitter {
     this.write(node.raw);
   }
 
+  private moduleSpecifier(node: EcmaStringLiteral, kind: 'static' | 'dynamic', hasOptions: boolean): void {
+    this.mark(node);
+    const rewritten = this.options.rewriteModuleSpecifier?.(node, kind, hasOptions);
+    this.write(rewritten === undefined || rewritten === node.value ? node.raw : JSON.stringify(rewritten));
+  }
+
   private attributes(nodes: EcmaImportAttribute[]): void {
     // Una lista vacía y la ausencia de atributos significan lo mismo.
     if (!nodes.length) return;
@@ -171,7 +181,7 @@ class EcmaEmitter {
       this.write(' }');
     }
     if (node.specifiers.length) this.write(' from ');
-    this.moduleName(node.source);
+    this.moduleSpecifier(node.source, 'static', node.attributes.length > 0);
     this.attributes(node.attributes);
     this.write(';');
   }
@@ -314,7 +324,7 @@ class EcmaEmitter {
           this.write('}');
           if (node.source) {
             this.write(' from ');
-            this.moduleName(node.source);
+            this.moduleSpecifier(node.source, 'static', node.attributes.length > 0);
             this.attributes(node.attributes);
           }
           this.write(';');
@@ -336,7 +346,7 @@ class EcmaEmitter {
           this.moduleName(node.exported);
         }
         this.write(' from ');
-        this.moduleName(node.source);
+        this.moduleSpecifier(node.source, 'static', node.attributes.length > 0);
         this.attributes(node.attributes);
         this.write(';');
         return;
@@ -615,7 +625,10 @@ class EcmaEmitter {
         if (node.argument) { this.write(' '); this.expression(node.argument); }
         return;
       case 'ImportExpression':
-        this.write('import('); this.expression(node.source);
+        this.write('import(');
+        if (node.source.kind === 'Literal' && node.source.literalKind === 'string') {
+          this.moduleSpecifier(node.source as EcmaStringLiteral, 'dynamic', node.options !== null);
+        } else this.expression(node.source);
         if (node.options) { this.write(', '); this.expression(node.options); }
         this.write(')'); return;
       case 'MetaProperty':
@@ -628,7 +641,7 @@ class EcmaEmitter {
 /** Emitir un AST del parser, con el texto de origen usado en su análisis. */
 export function emitEcmaProgram(program: EcmaProgram, source: string, filePath: string,
   options: EcmaEmitOptions = {}): EcmaEmitResult {
-  return new EcmaEmitter(resolve(filePath)).emit(program, source, options);
+  return new EcmaEmitter(resolve(filePath), options).emit(program, source, options);
 }
 
 /** Analizar y emitir en memoria, sin ejecución ni resolución de módulos. */

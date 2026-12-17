@@ -15,7 +15,7 @@ export class CraftError extends Error {
 /** Errores de selección de perfil; no representan defectos del código fuente. */
 export class CompilerProfileError extends Error {
   constructor(
-    public readonly code: 'PROFILE_NOT_IMPLEMENTED' | 'INVALID_PROFILE',
+    public readonly code: 'PROFILE_NOT_IMPLEMENTED' | 'INVALID_PROFILE' | 'PROFILE_MISMATCH',
     message: string,
     public readonly filePath?: string
   ) {

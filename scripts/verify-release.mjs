@@ -234,6 +234,14 @@ assert.throws(() => parseEcmaSource('class X{m(){return this.#missing;}}', 'clas
   const d = toCompilerDiagnostic(error);
   return d.code === 'PARSER_ERROR' && d.filePath === resolve('clases.mjs');
 });
+const auditAst = parseEcmaSource('export {x}; const x=1; {let x=2;}', 'auditoria.mjs');
+assert.deepEqual(auditAst.body.map(n => n.kind), ['ExportNamedDeclaration', 'VariableDeclaration', 'BlockStatement']);
+for (const invalid of ['let x;{var x;}', 'export {missing};', 'export default 1;export default 2;']) {
+  assert.throws(() => parseEcmaSource(invalid, 'auditoria.mjs'), error => {
+    const d = toCompilerDiagnostic(error);
+    return d.code === 'PARSER_ERROR' && d.filePath === resolve('auditoria.mjs');
+  });
+}
 const compiler = createCompiler({ profile: 'native' });
 const source = 'export const result: number = 6 * 7;';
 const mod = compiler.compileSource(source, 'virtual.csc');
@@ -399,6 +407,11 @@ createCompiler({ profile: 'otro' });
     ['AST: Program', 'ExportNamedDeclaration', 'VariableDeclaration', 'VariableDeclaration', 'ExportDefaultDeclaration',
       'Herencia: Base', 'Privado: PrivateIdentifier', 'Estatico: StaticBlock', 'Constructor: constructor',
       'Accesores: get / set', 'Instancia: NewExpression', 'Metodo objeto: ObjectMethod']);
+  const auditExample = join(install, 'parser_auditoria.csc');
+  writeFileSync(auditExample, readFileSync(join(root, 'examples', 'parser-auditoria', 'main.csc')));
+  assert.deepEqual(successful(node([cli, 'run', auditExample], install), 'Ejemplo CSC de auditoría instalado').trim().split(/\r?\n/),
+    ['AST: Program', 'Exportacion adelantada: ExportNamedDeclaration', 'Sombreado lexico: correcto',
+      'Colision lexica: detectada', 'Exportacion inexistente: detectada', 'Exportacion duplicada: detectada']);
   console.log('API ESM, declaraciones TypeScript y ejemplos CSC de scanners/parser instalados correctos.');
 }
 

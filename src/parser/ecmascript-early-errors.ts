@@ -1,0 +1,227 @@
+import type {
+  EcmaArrow, EcmaBlock, EcmaCatchClause, EcmaDefaultClassDeclaration, EcmaDefaultFunctionDeclaration,
+  EcmaExportAllDeclaration, EcmaExportDeclaration, EcmaExportDefaultDeclaration, EcmaFor, EcmaForIn,
+  EcmaForOf, EcmaFunctionExpression, EcmaIdentifier, EcmaImportDeclaration, EcmaModuleName,
+  EcmaPatternElement, EcmaProgram, EcmaRange, EcmaRestElement, EcmaStatement, EcmaStaticBlock,
+  EcmaSwitch, EcmaVariableDeclaration,
+} from './ecmascript-ast.js';
+
+type Fail = (at: EcmaRange, message: string) => never;
+
+/** BoundNames: solo los destinos del binding; nunca las claves, expresiones
+ * por defecto ni identificadores que aparecen en sus subexpresiones. */
+export function* bindingNames(target: EcmaPatternElement | EcmaRestElement, fail: Fail): Iterable<EcmaIdentifier> {
+  switch (target.kind) {
+    case 'Identifier': yield target; break;
+    case 'AssignmentPattern': yield* bindingNames(target.left, fail); break;
+    case 'RestElement': yield* bindingNames(target.argument, fail); break;
+    case 'ArrayPattern':
+      for (const el of target.elements) if (el) yield* bindingNames(el, fail);
+      break;
+    case 'ObjectPattern':
+      for (const prop of target.properties) yield* bindingNames(prop.kind === 'Property' ? prop.value : prop, fail);
+      break;
+    default: fail(target, 'Un binding no admite miembros ni paréntesis');
+  }
+}
+
+type ScopeKind = 'module' | 'function' | 'static' | 'block';
+
+interface Scope {
+  kind: ScopeKind;
+  parent: Scope | null;
+  lexical: Set<string>;
+  vars: Set<string>;
+  // Los parámetros no son declaraciones léxicas de la lista de
+  // sentencias, pero pueden impedir determinadas declaraciones allí.
+  forbidLexical: Set<string>;
+  forbidVar: Set<string>;
+}
+
+function scope(kind: ScopeKind, parent: Scope | null): Scope {
+  return { kind, parent, lexical: new Set(), vars: new Set(), forbidLexical: new Set(), forbidVar: new Set() };
+}
+
+function moduleName(node: EcmaModuleName): string {
+  return node.kind === 'Identifier' ? node.name : node.value;
+}
+
+/**
+ * Errores tempranos que requieren considerar listas completas de sentencias.
+ * Se ejecuta después de concretar los patrones de cobertura. No es el
+ * binder: no resuelve referencias ordinarias, módulos, tipos ni evalúa AST.
+ */
+export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail): void {
+  const root = scope('module', null);
+  const exports = new Set<string>();
+  const localExports: EcmaIdentifier[] = [];
+
+  function lexical(id: EcmaIdentifier, here: Scope): void {
+    if (here.lexical.has(id.name) || here.vars.has(id.name) || here.forbidLexical.has(id.name)) {
+      fail(id, 'Declaración léxica duplicada o incompatible: ' + id.name);
+    }
+    here.lexical.add(id.name);
+  }
+
+  function variable(id: EcmaIdentifier, here: Scope): void {
+    // VarDeclaredNames se propaga por los bloques/for/switch/catch
+    // contenedores hasta la frontera var (módulo, función, bloque static).
+    // No asciende a los scopes que contienen esa frontera.
+    let current: Scope | null = here;
+    while (current) {
+      if (current.lexical.has(id.name) || current.forbidVar.has(id.name)) {
+        fail(id, 'Declaración var incompatible con binding léxico: ' + id.name);
+      }
+      current.vars.add(id.name);
+      if (current.kind !== 'block') break;
+      current = current.parent;
+    }
+  }
+
+  function declaredExport(name: string, at: EcmaRange): void {
+    if (exports.has(name)) fail(at, 'Nombre de exportación duplicado: ' + name);
+    exports.add(name);
+  }
+
+  function declarationNames(decl: EcmaVariableDeclaration | EcmaDefaultFunctionDeclaration | EcmaDefaultClassDeclaration): EcmaIdentifier[] {
+    if (decl.kind === 'VariableDeclaration') return decl.declarations.flatMap(d => [...bindingNames(d.id, fail)]);
+    return decl.id ? [decl.id] : [];
+  }
+
+  function functionBody(node: EcmaDefaultFunctionDeclaration | EcmaFunctionExpression | EcmaArrow, parent: Scope): void {
+    const here = scope('function', parent);
+    for (const param of node.params) {
+      for (const id of bindingNames(param, fail)) here.forbidLexical.add(id.name);
+      visit(param, here);
+    }
+    if (node.body.kind === 'BlockStatement') visitStatements(node.body.body, here);
+    else visit(node.body, here);
+  }
+
+  function visitStatements(statements: EcmaStatement[], here: Scope): void {
+    for (const statement of statements) visit(statement, here);
+  }
+
+  function visitChildren(node: object, here: Scope): void {
+    // Solo se recorren los hijos del AST, nunca se ejecutan expresiones.
+    for (const child of Object.values(node)) visit(child, here);
+  }
+
+  function visit(value: unknown, here: Scope): void {
+    if (!value || typeof value !== 'object') return;
+    if (Array.isArray(value)) { for (const child of value) visit(child, here); return; }
+    if (!('kind' in value)) return;
+
+    switch (value.kind) {
+      case 'VariableDeclaration': {
+        const node = value as EcmaVariableDeclaration;
+        for (const id of declarationNames(node)) {
+          if (node.declarationKind === 'var') variable(id, here);
+          else lexical(id, here);
+        }
+        visitChildren(node, here);
+        return;
+      }
+      case 'FunctionDeclaration': {
+        const node = value as EcmaDefaultFunctionDeclaration;
+        // TopLevelLexicallyDeclaredNames en módulos; las funciones
+        // directamente en cuerpos de función o static son VarScopedDeclarations.
+        if (node.id) {
+          if (here.kind === 'function' || here.kind === 'static') variable(node.id, here);
+          else lexical(node.id, here);
+        }
+        functionBody(node, here);
+        return;
+      }
+      case 'FunctionExpression':
+      case 'ArrowFunctionExpression':
+        functionBody(value as EcmaFunctionExpression | EcmaArrow, here);
+        return;
+      case 'ClassDeclaration': {
+        const node = value as EcmaDefaultClassDeclaration;
+        if (node.id) lexical(node.id, here);
+        visitChildren(node, here);
+        return;
+      }
+      case 'BlockStatement':
+        visitStatements((value as EcmaBlock).body, scope('block', here));
+        return;
+      case 'StaticBlock':
+        visitStatements((value as EcmaStaticBlock).body, scope('static', here));
+        return;
+      case 'ForStatement':
+      case 'ForInStatement':
+      case 'ForOfStatement': {
+        // La declaración léxica del encabezado comparte la comprobación
+        // de var con el cuerpo, pero un bloque del cuerpo puede sombrearla.
+        const node = value as EcmaFor | EcmaForIn | EcmaForOf;
+        visitChildren(node, scope('block', here));
+        return;
+      }
+      case 'SwitchStatement': {
+        const node = value as EcmaSwitch;
+        visit(node.discriminant, here);
+        // Todos los case/default pertenecen a la misma lista léxica.
+        const inner = scope('block', here);
+        for (const branch of node.cases) {
+          visit(branch.test, inner);
+          visitStatements(branch.consequent, inner);
+        }
+        return;
+      }
+      case 'CatchClause': {
+        const node = value as EcmaCatchClause;
+        const inner = scope('block', here);
+        if (node.param) {
+          for (const id of bindingNames(node.param, fail)) {
+            inner.forbidLexical.add(id.name);
+            // catch(e) permite var e; un patrón catch({e}) no.
+            if (node.param.kind !== 'Identifier') inner.forbidVar.add(id.name);
+          }
+          visit(node.param, inner);
+        }
+        visitStatements(node.body.body, inner);
+        return;
+      }
+      case 'ImportDeclaration': {
+        const node = value as EcmaImportDeclaration;
+        for (const specifier of node.specifiers) lexical(specifier.local, here);
+        return;
+      }
+      case 'ExportNamedDeclaration': {
+        const node = value as EcmaExportDeclaration;
+        if (node.declaration) {
+          for (const id of declarationNames(node.declaration)) declaredExport(id.name, id);
+          visit(node.declaration, here);
+        }
+        for (const specifier of node.specifiers) {
+          declaredExport(moduleName(specifier.exported), specifier.exported);
+          if (!node.source && specifier.local.kind === 'Identifier') localExports.push(specifier.local);
+        }
+        return;
+      }
+      case 'ExportDefaultDeclaration': {
+        const node = value as EcmaExportDefaultDeclaration;
+        declaredExport('default', node);
+        visit(node.declaration, here);
+        return;
+      }
+      case 'ExportAllDeclaration': {
+        const node = value as EcmaExportAllDeclaration;
+        if (node.exported) declaredExport(moduleName(node.exported), node.exported);
+        return;
+      }
+      default:
+        visitChildren(value, here);
+    }
+  }
+
+  visitStatements(program.body, root);
+  // Las referencias a exportaciones locales pueden ser adelantadas. No se
+  // busca fuera del módulo ni se resuelve el contenido de un reexport.
+  for (const id of localExports) {
+    if (!root.lexical.has(id.name) && !root.vars.has(id.name)) {
+      fail(id, 'Exportación local sin declaración: ' + id.name);
+    }
+  }
+}

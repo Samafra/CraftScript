@@ -215,10 +215,11 @@ división para continuarla; consume las llaves de interpolación mediante
 Emite `PARSER_ERROR` para fallos sintácticos de su subconjunto y conserva
 los diagnósticos `LEXER_ERROR` del scanner.
 
-**Límites tras I.2.F:** todavía no se admite sintaxis de tipos TypeScript,
-JSX ni decoradores. Los errores tempranos dependientes de
-bindings (p. ej. colisiones de declaraciones/exportaciones), la gramática
-interna de regexp y la comprobación de tipos se reservan. Por tanto no es
+**Límites tras I.2.G:** todavía no se admite sintaxis de tipos TypeScript,
+JSX ni decoradores. Se comprueban las colisiones de declaraciones y
+exportaciones del módulo (véase I.2.G), pero quedan pendientes la
+gramática interna de regexp, la resolución de símbolos/módulos y la
+comprobación de tipos. Por tanto no es
 un validador completo de programas ECMAScript. El compilador
 `createCompiler({ profile: 'compatible' })`, CLI, Vite y LSP mantienen el
 rechazo explícito del perfil compatible. El AST nativo y su checker siguen
@@ -272,8 +273,8 @@ unión discriminada de Identifier, AssignmentPattern y RestElement;
 exportación. Las funciones incorporan `async` y `generator` (las flechas
 no son generadoras). No cambia el AST ni el compilador nativo.
 
-La resolución de módulos, la comprobación de exportaciones duplicadas o
-inexistentes y otras colisiones entre declaraciones quedan para el binder.
+La resolución de módulos queda para el binder. I.2.G incorpora las
+comprobaciones de exportaciones locales y colisiones entre declaraciones.
 Los patrones de desestructuración y estructuras de control se amplían
 en I.2.E. Los métodos, clases y new se amplían en I.2.F; tipos TS y JSX
 siguen pendientes.
@@ -326,8 +327,8 @@ el flag await. La forma del AST nativo no cambia.
 El parser detecta duplicados dentro de parámetros, bindings léxicos de
 una misma declaración o catch, rest fuera de lugar, patrones inválidos,
 default duplicado en switch y transferencias de control fuera de su
-contexto. Las colisiones entre declaraciones y errores tempranos que
-dependen de ámbitos completos se reservan al binder. No se resuelven ni
+contexto. Las colisiones entre declaraciones y errores tempranos de
+ámbitos completos se amplían en I.2.G. No se resuelven ni
 ejecutan programas en este perfil experimental.
 
 ```sh
@@ -372,6 +373,48 @@ modificadores TypeScript y JSX se reservan para entregas posteriores.
 ```sh
 npm run build
 node build/cli.js run examples/parser-clases/main.csc
+```
+
+## Auditoría y consolidación ECMAScript (I.2.G)
+
+El mismo `parseEcmaSource` ejecuta una comprobación propia de
+errores tempranos una vez finalizada la traducción de los patrones
+de cobertura. Se consideran:
+
+- Declaraciones léxicas, imports, clases y funciones, y la propagación
+  de var a través de bloques hasta el módulo, función o bloque static.
+- Colisiones de parámetros con declaraciones léxicas del cuerpo;
+  bindings de catch, encabezados de iteración y el ámbito común de
+  los case de un switch. El sombreado válido sigue permitido.
+- Exportaciones locales adelantadas, nombres exportados únicos
+  (incluidos default, alias, reexportaciones y nombres de cadena),
+  exportaciones locales inexistentes y bindings Unicode decodificados.
+
+La API conserva el AST, sus rangos y `PARSER_ERROR`. No incorpora
+un resolver de imports, un binder de referencias de expresiones ni un
+checker. Tampoco ejecuta código de entrada.
+
+Ejecutar solo la auditoría sintáctica, integrada también en los tests
+generales:
+
+```sh
+node --import tsx --test tests/ecmascript-conformance.test.ts
+```
+
+Las dos matrices originales contienen 5.324 combinaciones de ámbitos
+y 3.661 combinaciones de expresiones y cobertura. Node se usa
+exclusivamente en los tests para analizar módulos sin enlazarlos ni
+evaluarlos. Se identifican 16 casos de destinos de llamada que
+V8 acepta durante el análisis pero CraftScript rechaza deliberadamente.
+La gramática interna de regexp sigue pendiente (por ejemplo `/(/` y
+`/\k<a>/u`); esas dos muestras documentan una deuda explícita, no
+una certificación. No se infiere un porcentaje de compatibilidad a
+partir de las matrices. El corpus diferencial I.0 del perfil nativo
+sigue sin cambios.
+
+```sh
+npm run build
+node build/cli.js run examples/parser-auditoria/main.csc
 ```
 
 ## Configuración de proyectos y diagnósticos (I.1.B)

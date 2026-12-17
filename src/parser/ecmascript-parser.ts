@@ -3,6 +3,7 @@ import { createContextualScanner, type ContextualScanner, type EcmaLexicalGoal }
 import type { ScannedToken } from '../compiler/scan.js';
 import { KEYWORDS, TokenType as T } from '../lexer/token.js';
 import { CraftError } from '../utils/errors.js';
+import { bindingNames, validateEcmaEarlyErrors } from './ecmascript-early-errors.js';
 import type {
   EcmaRange, EcmaNode, EcmaProgram, EcmaStatement, EcmaExpression, EcmaIdentifier,
   EcmaLiteral, EcmaBlock, EcmaVariableDeclaration, EcmaVariableDeclarator,
@@ -77,7 +78,7 @@ function unparenthesize(expression: EcmaExpression): EcmaExpression {
 }
 
 /**
- * Parser descendente del subconjunto ECMAScript de I.2.F. El objetivo
+ * Parser descendente del subconjunto ECMAScript de I.2.G. El objetivo
  * regexp se elige al iniciar una expresión, normal al continuarla;
  * template-tail solo al cerrar la expresión interpolada. No utiliza
  * TypeScript/V8 como parser ni traduce los nodos al AST nativo.
@@ -118,8 +119,10 @@ export class EcmaParser {
     // o dos __proto__. Solo son legales si se convirtió a ObjectPattern.
     this.validateCover(body);
     this.validatePrivateUses();
-    return this.node('Program', { start: 0, end: 0, line: 1, column: 1, endLine: 1, endColumn: 1 },
+    const program = this.node('Program', { start: 0, end: 0, line: 1, column: 1, endLine: 1, endColumn: 1 },
       { sourceType: 'module' as const, body }, eof);
+    validateEcmaEarlyErrors(program, (at, message) => this.error(at, message));
+    return program;
   }
 
   private validateCover(value: unknown): void {
@@ -535,7 +538,7 @@ export class EcmaParser {
     const source = this.stringLiteral();
     const attributes = this.importAttributes();
     this.semicolon();
-    // Colisiones entre declaraciones distintas se reservan al binder.
+    // Los errores entre declaraciones se comprueban al finalizar el módulo.
     const names = new Set<string>();
     for (const specifier of specifiers) {
       if (names.has(specifier.local.name)) this.error(specifier.local, 'Binding importado duplicado');
@@ -656,26 +659,10 @@ export class EcmaParser {
     return this.bindingIdentifier();
   }
 
-  /** Recorre solo destinos (no claves calculadas ni inicializadores). */
-  private *bindingNames(target: EcmaPatternElement | EcmaRestElement): Iterable<EcmaIdentifier> {
-    switch (target.kind) {
-      case 'Identifier': yield target; break;
-      case 'AssignmentPattern': yield* this.bindingNames(target.left); break;
-      case 'RestElement': yield* this.bindingNames(target.argument); break;
-      case 'ArrayPattern':
-        for (const el of target.elements) if (el) yield* this.bindingNames(el);
-        break;
-      case 'ObjectPattern':
-        for (const prop of target.properties) yield* this.bindingNames(prop.kind === 'Property' ? prop.value : prop);
-        break;
-      default: this.error(target, 'Un binding no admite miembros ni paréntesis');
-    }
-  }
-
   private validateBindingNames(targets: (EcmaPatternElement | EcmaRestElement)[], duplicate?: string): void {
     const names = new Set<string>();
     for (const target of targets) {
-      for (const id of this.bindingNames(target)) {
+      for (const id of bindingNames(target, (at, message) => this.error(at, message))) {
         if (id.name === 'eval' || id.name === 'arguments') this.error(id, 'Binding no permitido en modo estricto');
         if (duplicate && names.has(id.name)) this.error(id, duplicate);
         names.add(id.name);

@@ -250,11 +250,11 @@ El parser limita la producción de flecha a la posición de asignación
 (la precedencia de binarios/unarios no puede absorber una flecha).
 Para la forma sin paréntesis queda un lookahead corto con checkpoint.
 
-La API no se conecta aún al compilador compatible. El binder resolverá
-módulos, colisiones de bindings entre declaraciones y exportaciones
-duplicadas/inexistentes. Se dejan para fases siguientes la
-desestructuración, métodos, clases, new, otras sentencias y la gramática
-TS/JSX; no se valida la gramática interna de regexp. Pruebas de estructura,
+La API no se conecta aún al compilador compatible. Se aplaza la
+resolución de módulos al binder; las colisiones de declaraciones y
+exportaciones duplicadas/inexistentes se amplían en I.2.G. En I.2.D
+quedaban desestructuración, métodos, clases, new, otras sentencias y la
+gramática TS/JSX; no se valida la gramática interna de regexp. Pruebas de estructura,
 rangos, no ejecución, sintaxis positiva/negativa contra Node y consumo
 del ejemplo CSC desde el paquete instalado.
 
@@ -275,7 +275,7 @@ WeakSet conserva las comas finales para rechazar rest no final, sin
 alterar el AST público. La conversión verifica destinos simples,
 diferencia bindings de miembros de asignación, mantiene huecos y
 rangos y detecta nombres repetidos en parámetros, una misma declaración
-léxica o catch. Las colisiones entre ámbitos completos se aplazan.
+léxica o catch. Las colisiones entre ámbitos completos se amplían en I.2.G.
 
 ForStatement, ForInStatement, ForOfStatement (flag await) retienen sus
 campos específicos y delimitadores. El objetivo gramatical In se
@@ -332,6 +332,36 @@ rangos y nodos, y comprueban el ejemplo CSC y los tipos públicos desde
 el paquete instalado. No se resuelven ni ejecutan las clases del AST
 experimental: binder, checker, semántica y emisión compatible quedan
 pendientes. El compilador nativo permanece sin cambios.
+
+---
+
+### 2.10 Errores tempranos de ámbitos y auditoría (I.2.G)
+
+`ecmascript-early-errors.ts` aplica las comprobaciones sintácticas
+estáticas que necesitan listas completas de sentencias, después de
+validar cobertura y usos privados. Comparte con el parser el recorrido
+de BoundNames para no confundir claves o inicializadores con bindings.
+Las declaraciones léxicas pertenecen al ámbito inmediato; las var se
+registran en los bloques contenedores hasta una frontera de módulo,
+función o static. Las funciones directamente contenidas en cuerpos de
+función o static son var-scoped; las funciones de módulos y bloques
+léxicos se registran como léxicas. Se distinguen las restricciones de
+parámetros y catch simple/desestructurado, y los ámbitos de for/switch.
+
+Los nombres exportados explícitos se comparan por valor decodificado.
+Tras recorrer el módulo se comprueba que las exportaciones locales
+tengan declaración, incluidas las var de sentencias anidadas; los
+reexports no implican resolución de dependencias. Se conservan el AST
+público y los diagnósticos localizados. El análisis no es el binder,
+no resuelve referencias de expresiones ni realiza inferencia de tipos.
+
+La auditoría contiene matrices reproducibles (5.324 casos de ámbitos
+y 3.661 de expresiones/cobertura), fixtures de regresión y pruebas de
+la API desde el tarball. Node es solo referencia de sintaxis en tests;
+las excepciones a su aceptación de destinos invalidables en ejecución
+se registran explícitamente (16 casos de llamada). Sigue pendiente la
+gramática interna de regexp, además de semántica/emisión compatible.
+No se modifica el compilador nativo ni el corpus I.0.
 
 ---
 

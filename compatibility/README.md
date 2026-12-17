@@ -196,7 +196,16 @@ se subdividen en entregas pequeñas y revisables.
   léxicos, precedencia, rangos, diagnósticos y pruebas contra Node y el
   paquete instalado. Sin ejecución ni compilación compatible; el corpus
   I.0 permanece fijo.
-- **Siguientes entregas I.2:** auditoría y consolidación de la gramática,
-  expresiones/errores tempranos pendientes, conectar emisión y diferencias
-  semánticas por perfil. Este parser no implica soporte de programas TypeScript, JSX
+- **I.2.G — Auditoría y consolidación de gramática ECMAScript:** validación
+  de errores tempranos entre declaraciones, ámbitos, parámetros, catch,
+  for/switch, imports, exportaciones duplicadas y locales inexistentes
+  (sin resolver módulos). Matrices sintácticas reproducibles: 5.324
+  combinaciones de ámbitos y 3.661 de expresiones/cobertura, con 16
+  excepciones explícitas en destinos de llamada aceptados por V8.
+  Dos casos documentan la deuda de gramática interna de regexp;
+  no se consideran cobertura certificada. Node es un oráculo solo
+  de tests, la API y el compilador nativo no cambian.
+- **Siguientes entregas I.2:** gramática interna de regexp y cierre de
+  errores tempranos pendientes; semántica, transformaciones y emisión
+  compatible con diferencias por perfil. Este parser no implica soporte de programas TypeScript, JSX
   ni React.

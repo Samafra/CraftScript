@@ -4,6 +4,7 @@ import type { ScannedToken } from '../compiler/scan.js';
 import { KEYWORDS, TokenType as T } from '../lexer/token.js';
 import { CraftError } from '../utils/errors.js';
 import { bindingNames, validateEcmaEarlyErrors } from './ecmascript-early-errors.js';
+import { validateRegExpPattern } from './ecmascript-regexp.js';
 import type {
   EcmaRange, EcmaNode, EcmaProgram, EcmaStatement, EcmaExpression, EcmaIdentifier,
   EcmaLiteral, EcmaBlock, EcmaVariableDeclaration, EcmaVariableDeclarator,
@@ -78,7 +79,7 @@ function unparenthesize(expression: EcmaExpression): EcmaExpression {
 }
 
 /**
- * Parser descendente del subconjunto ECMAScript de I.2.G. El objetivo
+ * Parser descendente del subconjunto ECMAScript de I.2.H. El objetivo
  * regexp se elige al iniciar una expresión, normal al continuarla;
  * template-tail solo al cerrar la expresión interpolada. No utiliza
  * TypeScript/V8 como parser ni traduce los nodos al AST nativo.
@@ -1354,7 +1355,13 @@ export class EcmaParser {
       case T.NULL:
         this.assertWord(token);
         return this.node('Literal', token, { literalKind: 'null' as const, value: null, raw: token.raw }, token);
-      case T.REGEXP: return this.node('Literal', token, { literalKind: 'regexp' as const, value: token.regexp!, raw: token.raw }, token);
+      case T.REGEXP:
+        validateRegExpPattern(token.regexp!, (offset, message) => {
+          // Un literal regexp no contiene saltos de línea. El patrón
+          // empieza tras la barra y su offset/kind no altera el AST.
+          this.error({ ...token, column: token.column + 1 + offset }, 'Expresión regular: ' + message);
+        });
+        return this.node('Literal', token, { literalKind: 'regexp' as const, value: token.regexp!, raw: token.raw }, token);
       default: return this.error(token, 'Se esperaba un literal ECMAScript');
     }
   }

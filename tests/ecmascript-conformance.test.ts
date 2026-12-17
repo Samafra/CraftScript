@@ -228,11 +228,8 @@ it('I.2.G: errores a través de ámbitos conservan coordenadas UTF-16 y diagnós
 });
 
 it('I.2.G: límites explícitos de referencia y sin dependencia de ejecución', () => {
-  // Estas dos muestras identifican la gramática interna de regexp como
-  // deuda pendiente. Si se implementa, se debe promover el caso a reject.
-  const pendingRegexp = ['const x = /(/;', 'const x = /\\k<a>/u;'];
-  assert.deepEqual(reference(pendingRegexp), [false, false]);
-  for (const source of pendingRegexp) assert.equal(accepts(source), true);
+  // I.2.H promueve las dos deudas anteriores a regresiones negativas.
+  expected(['const x = /(/;', 'const x = /\\k<a>/u;'], false);
 
   const runtimeTargets = ['f()=1;', '++f();', 'f()++;', 'for(f() of xs){}'];
   // No dependemos de que una versión futura de Node siga aceptándolos.

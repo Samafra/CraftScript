@@ -242,6 +242,17 @@ for (const invalid of ['let x;{var x;}', 'export {missing};', 'export default 1;
     return d.code === 'PARSER_ERROR' && d.filePath === resolve('auditoria.mjs');
   });
 }
+const regexBackslash = String.fromCharCode(92);
+const regexPattern = '(?<letra>' + regexBackslash + 'p{L}+)' + regexBackslash + 'k<letra>';
+const regexpAst = parseEcmaSource('const r=/' + regexPattern + '/u; const s=/[[a-z]--[aeiou]]/v;', 'regexp.mjs');
+assert.deepEqual(regexpAst.body[0].declarations[0].init.value, { pattern: regexPattern, flags: 'u' });
+assert.deepEqual(regexpAst.body[1].declarations[0].init.value, { pattern: '[[a-z]--[aeiou]]', flags: 'v' });
+for (const invalid of ['const r=/(/;', 'const r=/a{4,2}/;', 'const r=/' + regexBackslash + 'k<a>/u;', 'const r=/[a&&&]/v;']) {
+  assert.throws(() => parseEcmaSource(invalid, 'regexp.mjs'), error => {
+    const d = toCompilerDiagnostic(error);
+    return d.code === 'PARSER_ERROR' && d.filePath === resolve('regexp.mjs');
+  });
+}
 const compiler = createCompiler({ profile: 'native' });
 const source = 'export const result: number = 6 * 7;';
 const mod = compiler.compileSource(source, 'virtual.csc');
@@ -412,6 +423,11 @@ createCompiler({ profile: 'otro' });
   assert.deepEqual(successful(node([cli, 'run', auditExample], install), 'Ejemplo CSC de auditoría instalado').trim().split(/\r?\n/),
     ['AST: Program', 'Exportacion adelantada: ExportNamedDeclaration', 'Sombreado lexico: correcto',
       'Colision lexica: detectada', 'Exportacion inexistente: detectada', 'Exportacion duplicada: detectada']);
+  const regexExample = join(install, 'parser_regexp.csc');
+  writeFileSync(regexExample, readFileSync(join(root, 'examples', 'parser-regexp', 'main.csc')));
+  assert.deepEqual(successful(node([cli, 'run', regexExample], install), 'Ejemplo CSC de regexp instalado').trim().split(/\r?\n/),
+    ['AST: Program', 'Captura: regexp / u', 'Patron: (?<letra>\\p{L}+)\\k<letra>', 'Conjunto Unicode: v', 'Division: BinaryExpression',
+      'Grupo sin cerrar: detectado', 'Cuantificador invalido: detectado', 'Referencia inexistente: detectada', 'Conjunto invalido: detectado']);
   console.log('API ESM, declaraciones TypeScript y ejemplos CSC de scanners/parser instalados correctos.');
 }
 

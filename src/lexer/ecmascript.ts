@@ -237,8 +237,8 @@ function scanString(source: string, start: number, fail: Fail): ScannedLexeme {
 
 /**
  * Localizar el cierre de un literal regexp sin ejecutar ni compilar el
- * patrón. La gramática de grupos, clases y cuantificadores se validará
- * después; aquí se validan delimitadores, saltos y flags.
+ * patrón. I.2.H valida grupos, clases y cuantificadores en el parser;
+ * aquí se validan únicamente delimitadores, saltos y flags.
  */
 function scanRegExp(source: string, start: number, fail: Fail): ScannedLexeme {
   let index = start + 1;

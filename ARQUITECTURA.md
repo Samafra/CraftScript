@@ -359,9 +359,45 @@ La auditoría contiene matrices reproducibles (5.324 casos de ámbitos
 y 3.661 de expresiones/cobertura), fixtures de regresión y pruebas de
 la API desde el tarball. Node es solo referencia de sintaxis en tests;
 las excepciones a su aceptación de destinos invalidables en ejecución
-se registran explícitamente (16 casos de llamada). Sigue pendiente la
-gramática interna de regexp, además de semántica/emisión compatible.
+se registran explícitamente (16 casos de llamada). I.2.H incorpora la
+gramática interna de regexp; semántica y emisión compatible quedan pendientes.
 No se modifica el compilador nativo ni el corpus I.0.
+
+---
+
+### 2.11 Gramática interna de RegExp (I.2.H)
+
+`ecmascript-regexp.ts` valida Pattern al consumir el literal REGEXP del
+scanner contextual, sin delegar la sintaxis en RegExp del host. Conserva
+los valores raw, pattern y flags del AST de I.2.C. Un recorrido previo
+cuenta capturas fuera de clases/escapes para distinguir referencias
+decimales adelantadas y escapes legado; el descenso comprueba grupos,
+disyunciones, aserciones, cuantificadores y escapes. El contexto
+Unicode distingue u/v del anexo B. Se comparan cuantificadores enteros
+por longitud/grafía normalizada para evitar pérdida de precisión.
+Los nombres de captura se decodifican y se verifica su exclusividad
+por identidad y rama de disyunción (MightBothParticipate de ECMA-262).
+
+Las clases tradicionales distinguen caracteres de conjuntos para
+validar rangos. Las clases v distinguen unión, intersección y resta,
+operandos/rangos, puntuación reservada y MayContainStrings de clases
+anidadas, cadenas q y propiedades Unicode de cadenas. Se conserva el
+valor de carácter para comparar los extremos de rango. Las tablas de
+alias Unicode 17.0 de `ecmascript-regexp-unicode.ts` son datos estáticos
+con aviso MIT en LICENSE (sin dependencias adicionales de ejecución).
+La posición de un fallo interno se traduce del offset UTF-16 del patrón
+a la columna del literal en el diagnóstico PARSER_ERROR. El scanner
+sigue rechazando delimitación/flags con LEXER_ERROR. Se limita la
+profundidad a 512 grupos/clases para evitar RangeError de la pila.
+
+Pruebas diferenciales: 40.533 combinaciones comunes, 61.259 generadas
+determinísticamente y 1.902 consultas de alias, además de fixtures y
+smoke desde tarball. Las dos deudas regexp de I.2.G son regresiones
+negativas. Las diferencias de versiones de Node (modificadores y
+capturas homónimas exclusivas, versión de Unicode y alias Hrkt) se
+hacen explícitas. Se conserva la regla de exclusividad incluso cuando
+V8 permite algunas capturas simultáneas. No se ejecutan los patrones
+ni se activa el compilador compatible; falta emisión/semántica.
 
 ---
 

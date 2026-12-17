@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.2.H: analizador propio de gramática interna de RegExp ECMAScript, con grupos, aserciones, cuantificadores, referencias, escapes, rangos, propiedades Unicode 17.0 y conjuntos v; diagnósticos dentro del patrón, matrices diferenciales y ejemplo CSC instalado. Datos Unicode estáticos con aviso MIT; no se incorpora un motor de RegExp ni se activa el compilador compatible.
+
 - I.2.G: comprobación de errores tempranos de ámbitos y declaraciones ECMAScript, parámetros, catch, for/switch, imports y exportaciones duplicadas/locales inexistentes; auditoría diferencial reproducible de 8.985 combinaciones, diagnósticos y ejemplo CSC instalado. Se documentan excepciones y deuda de regexp; AST público y compilador nativo sin cambios.
 
 - I.2.F: clases ECMAScript (declaraciones/expresiones, herencia, constructores, campos públicos/privados, métodos y bloques estáticos, accesores), métodos de objetos, new, super, new.target y private-in; validación sintáctica contextual y ámbitos privados. AST experimental, pruebas de referencia y ejemplo CSC instalado; compilador compatible aún reservado.

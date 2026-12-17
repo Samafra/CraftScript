@@ -202,10 +202,15 @@ se subdividen en entregas pequeñas y revisables.
   (sin resolver módulos). Matrices sintácticas reproducibles: 5.324
   combinaciones de ámbitos y 3.661 de expresiones/cobertura, con 16
   excepciones explícitas en destinos de llamada aceptados por V8.
-  Dos casos documentan la deuda de gramática interna de regexp;
-  no se consideran cobertura certificada. Node es un oráculo solo
-  de tests, la API y el compilador nativo no cambian.
-- **Siguientes entregas I.2:** gramática interna de regexp y cierre de
-  errores tempranos pendientes; semántica, transformaciones y emisión
+  Dos casos de deuda de regexp pasan a regresiones negativas en I.2.H.
+  Node es un oráculo solo de tests, la API y el compilador nativo no cambian.
+- **I.2.H — Gramática interna de RegExp:** grupos, disyunciones,
+  cuantificadores, aserciones, referencias, escapes, rangos, propiedades
+  Unicode 17.0 y conjuntos v, con diagnóstico UTF-16 dentro del literal.
+  Verificación de 40.533 combinaciones comunes, 61.259 deterministas y
+  1.902 consultas de alias; diferencias de versión/implementación
+  explícitas (modificadores, capturas, alias Hrkt). Límite de profundidad
+  512. AST, scanner léxico y compilador nativo sin cambios semánticos.
+- **Siguientes entregas I.2:** semántica, transformaciones y emisión
   compatible con diferencias por perfil. Este parser no implica soporte de programas TypeScript, JSX
   ni React.

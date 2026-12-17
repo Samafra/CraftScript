@@ -54,7 +54,7 @@ it('I.2.B: límites de regexp, escapes, clases y flags se conservan sin ejecutar
       [0, source.length, 1, source.length + 1]);
     assert.deepEqual(shape(input.next()), [T.PLUS, '+']);
   }
-  // No se prometen todavía errores de gramática interna de RegExp.
+  // El scanner solo delimita el literal; I.2.H valida la gramática en el parser.
   assert.throws(() => new Script('(/(?/)'), SyntaxError);
   assert.deepEqual(scanner('/(?/').next('regexp').regexp, { pattern: '(?', flags: '' });
 });

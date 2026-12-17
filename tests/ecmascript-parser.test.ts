@@ -276,8 +276,9 @@ it('I.2.C: delimitación explícita de capacidades pendientes y no ejecución de
     assert.throws(() => parse(source), error => toCompilerDiagnostic(error).code === 'PARSER_ERROR', source);
   }
   assert.throws(() => createCompiler({ profile: 'compatible' }), error => toCompilerDiagnostic(error).code === 'PROFILE_NOT_IMPLEMENTED');
-  // La validación de la gramática interna de regexp se aplaza (I.2.B).
-  const regex = expr('/(?/');
+  // Desde I.2.H la frontera léxica no basta: el parser rechaza el grupo.
+  assert.throws(() => expr('/(?/'), error => toCompilerDiagnostic(error).code === 'PARSER_ERROR');
+  const regex = expr('/(?:a)/');
   assert.ok(regex.kind === 'Literal' && regex.literalKind === 'regexp');
   const marker = '__craftscript_parser_no_execute__';
   assert.equal(Object.hasOwn(globalThis, marker), false);

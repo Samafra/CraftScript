@@ -215,11 +215,11 @@ división para continuarla; consume las llaves de interpolación mediante
 Emite `PARSER_ERROR` para fallos sintácticos de su subconjunto y conserva
 los diagnósticos `LEXER_ERROR` del scanner.
 
-**Límites tras I.2.G:** todavía no se admite sintaxis de tipos TypeScript,
+**Límites tras I.2.H:** todavía no se admite sintaxis de tipos TypeScript,
 JSX ni decoradores. Se comprueban las colisiones de declaraciones y
-exportaciones del módulo (véase I.2.G), pero quedan pendientes la
-gramática interna de regexp, la resolución de símbolos/módulos y la
-comprobación de tipos. Por tanto no es
+exportaciones del módulo (I.2.G) y la gramática interna de regexp (I.2.H),
+pero quedan pendientes la resolución de símbolos/módulos, la semántica,
+la emisión compatible y la comprobación de tipos. Por tanto no es
 un validador completo de programas ECMAScript. El compilador
 `createCompiler({ profile: 'compatible' })`, CLI, Vite y LSP mantienen el
 rechazo explícito del perfil compatible. El AST nativo y su checker siguen
@@ -406,9 +406,8 @@ y 3.661 combinaciones de expresiones y cobertura. Node se usa
 exclusivamente en los tests para analizar módulos sin enlazarlos ni
 evaluarlos. Se identifican 16 casos de destinos de llamada que
 V8 acepta durante el análisis pero CraftScript rechaza deliberadamente.
-La gramática interna de regexp sigue pendiente (por ejemplo `/(/` y
-`/\k<a>/u`); esas dos muestras documentan una deuda explícita, no
-una certificación. No se infiere un porcentaje de compatibilidad a
+Las dos muestras de deuda de regexp (`/(/` y `/\k<a>/u`) se convierten
+en regresiones negativas en I.2.H; no son una certificación global. No se infiere un porcentaje de compatibilidad a
 partir de las matrices. El corpus diferencial I.0 del perfil nativo
 sigue sin cambios.
 
@@ -416,6 +415,46 @@ sigue sin cambios.
 npm run build
 node build/cli.js run examples/parser-auditoria/main.csc
 ```
+
+## Gramática interna de expresiones regulares (I.2.H)
+
+El scanner contextual conserva su contrato léxico: delimita el patrón y
+los flags. Al consumir un literal, `parseEcmaSource` comprueba su gramática
+con un analizador propio; el AST conserva exactamente `{ pattern, flags }`
+sin construir ni ejecutar un RegExp del programa de entrada.
+
+Se validan grupos, alternativas, cuantificadores y aserciones; capturas
+con nombre y referencias adelantadas, escapes decimales/octales de modo
+legado, escapes de caracteres, rangos, propiedades Unicode y conjuntos
+v (intersección, resta, clases anidadas, cadenas q). Los errores internos
+son `PARSER_ERROR` con coordenadas UTF-16 dentro del patrón. Las fronteras
+léxicas y flags inválidos siguen siendo `LEXER_ERROR`.
+
+Las tablas de alias Unicode 17.0 son datos estáticos con aviso MIT en
+LICENSE; no se añade dependencia de ejecución. La gramática sigue las
+reglas de [ECMA-262, patrones de RegExp](https://tc39.es/ecma262/multipage/text-processing.html#sec-patterns),
+incluidos modificadores locales y capturas homónimas solamente en
+alternativas mutuamente excluyentes. Node 22 no acepta esas dos
+extensiones modernas que sí acepta Node 24; el parser no negocia todavía
+el objetivo de emisión. V8 acepta algunos nombres duplicados que la
+regla MightBothParticipate rechaza, y rechaza los alias Hrkt y
+Katakana_Or_Hiragana del fichero Unicode PropertyValueAliases.
+Los tests registran estas diferencias y las variaciones de versión
+Unicode; no se interpretan como una certificación de runtime. Existe
+un límite explícito de 512 niveles de grupos/clases para proteger la pila.
+
+```sh
+node --import tsx --test tests/ecmascript-regexp.test.ts
+npm run build
+node build/cli.js run examples/parser-regexp/main.csc
+```
+
+La auditoría contiene 40.533 combinaciones de patrones comunes y
+61.259 combinaciones pseudoaleatorias deterministas, además de 1.902
+consultas de alias y casos de regresión. Solo los tests construyen
+expresiones regulares de referencia para clasificar su sintaxis, nunca
+las ejecutan contra cadenas. No se modifica la compilación nativa ni
+la línea base I.0.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

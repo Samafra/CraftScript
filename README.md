@@ -13,7 +13,10 @@ React y Vite. La versión de referencia inicial es TypeScript 7.0.2.
 Desde I.2.K la CLI, I.2.L Vite e I.2.M los diagnósticos del LSP admiten un perfil ECMAScript compatible experimental;
 la sintaxis y el checker TypeScript completos todavía no están implementados.
 
-En el clon del repositorio, `npm run audit:typescript` comprueba la línea
+En el clon del repositorio, `npm run audit:ecmascript` ejecuta la auditoría
+diferencial del motor y sus adaptadores (I.2.N). Consulta
+[la auditoría de consolidación](compatibility/AUDIT-I2N.md).
+`npm run audit:typescript` comprueba la línea
 base de conformidad de I.0. Los programas y el plan de compatibilidad
 viven en el directorio `compatibility/` del repositorio. La auditoría
 distingue aceptación, rechazo y diferencias de ejecución; no certifica
@@ -217,7 +220,7 @@ división para continuarla; consume las llaves de interpolación mediante
 Emite `PARSER_ERROR` para fallos sintácticos de su subconjunto y conserva
 los diagnósticos `LEXER_ERROR` del scanner.
 
-**Límites tras I.2.M:** todavía no se admite sintaxis de tipos TypeScript,
+**Límites tras I.2.N:** todavía no se admite sintaxis de tipos TypeScript,
 JSX ni decoradores. Se comprueban las colisiones de declaraciones y
 exportaciones del módulo (I.2.G) y la gramática interna de regexp (I.2.H).
 I.2.I expone emisión estructural ECMAScript por API e I.2.J enlaza
@@ -600,6 +603,8 @@ Los comandos admiten entradas `.csc` y `.mjs`.
   que Node resuelva los demás specifiers desde el archivo de origen.
   Se conservan las condiciones ESM de paquetes y aliases; los ciclos
   del grafo y los imports dinámicos a un módulo ya compilado funcionan.
+  Desde I.2.N un módulo ESM delegado que vuelve a importar una fuente
+  ya compilada reutiliza también la misma instancia y sus bindings vivos.
   No incorpora nuevos módulos .csc dinámicos al grafo. El temporal se
   limpia tras el resultado del hijo; import.meta.url apunta al artefacto.
 - `build`: conserva la estructura desde la raíz común y emite
@@ -612,6 +617,10 @@ Los comandos admiten entradas `.csc` y `.mjs`.
   reubican respecto de su archivo original; esos archivos no se copian.
   Los paquetes, aliases, URL e imports dinámicos calculados se conservan:
   deben ser resolubles desde el artefacto al ejecutarlo. No es un bundler.
+  Si un import delegado vuelve a importar un MJS original copiado en la
+  salida, puede existir una segunda instancia; se advierte al combinar
+  MJS copiados con peticiones delegadas/dinámicas no incluidas. Para
+  conservar esa identidad usa run o Vite en ese caso.
   Se comprueban todas las rutas de salida antes de escribir para detectar
   colisiones, fuentes originales, archivos ajenos, enlaces simbólicos
   de archivo y hardlinks. Se rechazan colisiones de mayúsculas/Unicode
@@ -633,6 +642,19 @@ histórica sigue reservada; Vite se integra en I.2.L y los diagnósticos
 del LSP en I.2.M. Tampoco se
 implementan tipos TypeScript, JSX, downlevel ni resolución estática
 de paquetes por esta integración.
+
+### Consolidación ECMAScript (I.2.N)
+
+```sh
+npm run audit:ecmascript
+node build/cli.js run examples/auditoria-ecmascript/main.csc
+```
+
+El ejemplo imprime `Auditoría ECMAScript: 42` y verifica que una
+importación desde JS delegado y otra desde CSC comparten el mismo
+objeto y binding vivo de un MJS. El ejemplo utiliza run (loader ESM),
+no el build CLI independiente. Los casos autocontenidos se verifican
+con ambos comandos y también con Vite y Node.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
@@ -844,7 +866,11 @@ en la URL local del servidor se muestra **42** y el botón repite el cálculo.
   No se infieren extensiones CSC en el perfil compatible.
 - Se rechazan redirecciones de enlaces locales ya comprobados a otro
   archivo y grafos que nombren dos veces un mismo archivo físico mediante
-  enlaces simbólicos. No se certifican combinaciones arbitrarias de plugins
+  enlaces simbólicos. Desde I.2.N ese segundo rechazo y la comprobación
+  de bases relativas físicas se aplican en el linker compartido; en
+  detección automática el perfil CSC debe concordar también en el
+  destino físico. Los hosts virtuales sin canonicalPath siguen
+  utilizando identidad léxica. No se certifican combinaciones arbitrarias de plugins
   que alteren el contenido de las fuentes.
 - Los cambios, altas y bajas en dependencias observadas y configuraciones
   dentro del proyecto invalidan el grafo de Vite y disparan recarga completa.

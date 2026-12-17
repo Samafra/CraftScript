@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { createCompatibleCompiler } from './compiler/compatible.js';
 import { createCompatibleProjectHost, type CompatibleCompilerHost } from './compiler/compatible-host.js';
-import { nodeCompilerHost } from './compiler/host.js';
+import { canonicalSourcePath, nodeCompilerHost } from './compiler/host.js';
 
 /** Estado de una validación, incluso si termina con error. No contiene
  * resultados de tipos ni conserva ASTs entre operaciones. */
@@ -15,6 +15,12 @@ export interface CompatibleValidation {
 export function checkCompatibleDocument(path: string, overrides: ReadonlyMap<string, string>,
   state: CompatibleValidation): void {
   const host: CompatibleCompilerHost = {
+    canonicalPath(filePath) {
+      const physical = canonicalSourcePath(filePath);
+      state.observed.add(resolve(filePath));
+      state.observed.add(physical);
+      return physical;
+    },
     fileExists(filePath) {
       state.observed.add(resolve(filePath));
       return nodeCompilerHost.fileExists(filePath);

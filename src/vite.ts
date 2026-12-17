@@ -5,7 +5,7 @@ import { createProjectCompiler } from './compiler.js';
 import { PROJECT_CONFIG_NAME, loadProjectConfig } from './compiler/config.js';
 import { createCompatibleCompiler } from './compiler/compatible.js';
 import { createCompatibleProjectHost } from './compiler/compatible-host.js';
-import { nodeCompilerHost, type CompilerHost } from './compiler/host.js';
+import { canonicalSourcePath, nodeCompilerHost, type CompilerHost } from './compiler/host.js';
 import { CraftError } from './utils/errors.js';
 import { toCompilerDiagnostic } from './compiler/diagnostics.js';
 
@@ -95,6 +95,14 @@ export function craftscriptVite(options: CraftScriptViteOptions = {}): Plugin {
           }
         };
         const host: CompilerHost = {
+          canonicalPath(path) {
+            const physical = canonicalSourcePath(path);
+            // Registrar también el destino alternativo que puede causar
+            // un fallo antes de completar el grafo (p. ej. un MJS ausente).
+            watch(path, false);
+            if (physical !== path) watch(physical, false);
+            return physical;
+          },
           fileExists: path => {
             const exists = nodeCompilerHost.fileExists(path);
             watch(path, exists);
@@ -121,18 +129,6 @@ export function craftscriptVite(options: CraftScriptViteOptions = {}): Plugin {
         // Vite conserva su resolver (aliases y plugins); no certificar
         // un grafo distinto si un alias redirige esas mismas peticiones.
         if ('project' in result) {
-          const physicalModules = new Map<string, string>();
-          for (const path of result.project.modules.keys()) {
-            const physical = physicalPath(path);
-            const previous = physicalModules.get(physical);
-            if (previous !== undefined && previous !== path) {
-              const error = new CraftError('ModuleLinker',
-                `Dos rutas del grafo compatible identifican el mismo archivo físico: '${previous}' y '${path}'`, 1, 1);
-              error.filePath = path;
-              throw error;
-            }
-            physicalModules.set(physical, path);
-          }
           for (const mod of result.project.modules.values()) {
             for (const req of mod.requests) {
               if (req.target === null) continue;

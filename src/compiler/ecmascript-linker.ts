@@ -246,10 +246,32 @@ export function linkEcmaProject(entryFile: string, host: CompatibleCompilerHost,
     throw new Error(`No se encontró el archivo: '${entryFile}'`);
   }
   const records = new Map<string, Record>();
+  // La identidad es por proyecto, no por instancia del compilador.
+  // Los hosts virtuales no tienen por qué representar un sistema físico.
+  const identities = new Map<string, string>();
+  const canonicalPaths = new Map<string, string>();
+  const canonical = (path: string): string => {
+    const cached = canonicalPaths.get(path);
+    if (cached !== undefined) return cached;
+    const physical = host.canonicalPath?.(path) ?? path;
+    canonicalPaths.set(path, physical);
+    return physical;
+  };
   const queue = [entryPath];
   const scheduled = new Set(queue);
   for (let i = 0; i < queue.length; i++) {
     const path = queue[i];
+    const physical = canonical(path);
+    const previous = identities.get(physical);
+    if (previous !== undefined && previous !== path) {
+      // No certificar bindings diferentes para un mismo módulo ESM físico.
+      // CLI, Vite y LSP aplican la misma política, incluso en check.
+      const error = new CraftError('ModuleLinker',
+        `Dos rutas del grafo compatible identifican el mismo archivo físico: '${previous}' y '${path}'`, 1, 1);
+      error.filePath = path;
+      throw error;
+    }
+    identities.set(physical, path);
     // El perfil se comprueba aun si el texto procede de un buffer.
     host.checkModule?.(path);
     const rec = collect(path, overrides?.get(path) ?? host.readFile(path));
@@ -257,14 +279,29 @@ export function linkEcmaProject(entryFile: string, host: CompatibleCompilerHost,
     // Las dependencias se comprueban en el lugar de la petición, no
     // con un error inventado del parser de la entrada.
     for (const req of rec.requests) {
-      if (req.target === null || scheduled.has(req.target)) continue;
-      if (!overrides?.has(req.target) && !host.fileExists(req.target)) {
+      if (req.target === null) continue;
+      if (!scheduled.has(req.target) && !overrides?.has(req.target) && !host.fileExists(req.target)) {
         const error = new CraftError('ModuleLinker', 'No se encontró el módulo: ' + req.specifier, req.line, req.column);
         error.filePath = path;
         throw error;
       }
-      scheduled.add(req.target);
-      queue.push(req.target);
+      // Los runtimes ESM normalmente canonicalizan el importador antes
+      // de resolver sus relativos. Un enlace de archivo a otra carpeta
+      // puede hacer que el grafo léxico y el físico tengan otro destino.
+      if (physical !== path) {
+        const fromPhysical = localEcmaTarget(physical, req.specifier, false)!;
+        if (canonical(fromPhysical) !== canonical(req.target)) {
+          const error = new CraftError('ModuleLinker',
+            `El enlace '${req.specifier}' desde '${path}' tiene un destino distinto desde su origen físico '${physical}'`,
+            req.line, req.column);
+          error.filePath = path;
+          throw error;
+        }
+      }
+      if (!scheduled.has(req.target)) {
+        scheduled.add(req.target);
+        queue.push(req.target);
+      }
     }
   }
 

@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.2.N: auditoría ECMAScript (136 sondas sintácticas y 179 de ejecución), paridad entre adaptadores, comando audit:ecmascript y ejemplo instalado. El loader de run reutiliza módulos ESM compilados desde importadores delegados; el linker comparte la comprobación de identidades y bases físicas (incluidos perfiles de destino). Build avisa de posibles instancias duplicadas al cruzar la frontera de módulos delegados con MJS copiados. Corpus I.0 y perfil nativo sin cambios.
+
 - I.2.M: diagnósticos ECMAScript compatibles en el LSP incluido en el VSIX; selección por config, buffers CSC/MJS sin guardar, revalidación selectiva de importadores y configuraciones, origen de errores transitivos y rangos UTF-16. Comprobación de perfil también en overrides, ejemplo ejecutable y pruebas de cliente/protocolo/VSIX. Formato y servicios semánticos compatibles pendientes; perfil nativo intacto.
 
 - I.2.L: Vite selecciona el motor ECMAScript compatible por configuración, transformación en memoria con enlace local y mapas, resolución delegada a Vite, comprobación de aliases contradictorios, recarga completa de fuentes/configs observados y ejemplo HTML con callbacks. Pruebas de build, servidor HTTP y tarball instalado; JSX, React y LSP compatibles pendientes.

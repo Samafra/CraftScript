@@ -245,8 +245,14 @@ se subdividen en entregas pequeñas y revisables.
   errores relacionados y rangos UTF-16. Política de perfil incluso con
   overrides. Pruebas de protocolo, cliente y VSIX aislado; servicios
   semánticos y formato compatibles pendientes. Corpus I.0 fijo.
-- **I.2.N — Consolidación ECMAScript:** revisión diferencial del motor,
-  coherencia de los adaptadores y límites explícitos antes de I.3.
+- **I.2.N — Consolidación ECMAScript:** auditoría diferencial de 136
+  fuentes sintácticas y 179 de ejecución, paridad de diagnósticos y
+  grafos reales API/CLI/Vite/LSP. Identidad ESM desde importadores
+  delegados en run, política física compartida en el linker, advertencia
+  de límites del build sin bundler y ejemplo instalado. Ver
+  [AUDIT-I2N.md](AUDIT-I2N.md); corpus I.0 fijo.
+- **I.3.A — Base sintáctica TypeScript:** infraestructura de AST de tipos
+  y anotaciones básicas en el parser compatible, paso previo al checker.
 - **Siguientes entregas:** sintaxis y checker TypeScript, resolución,
   transformaciones/targets y demás herramientas. La API experimental no
   implica soporte de JSX ni React.

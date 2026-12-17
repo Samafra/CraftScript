@@ -18,17 +18,22 @@ export function createCompatibleProjectHost(entryFile: string, options: Omit<Pro
   return {
     fileExists: path => host.fileExists(path),
     readFile: path => host.readFile(path),
+    ...(host.canonicalPath ? { canonicalPath: (path: string) => host.canonicalPath!(path) } : {}),
     checkModule(path) {
       host.checkModule?.(path);
       if (options.configFile === undefined && (path === entry || path.endsWith('.csc'))) {
-        const dependency = loadProjectConfig(path, { host });
-        if (dependency.profile !== 'compatible') {
-          throw new CompilerProfileError('PROFILE_MISMATCH',
-            `El módulo '${path}' pertenece al perfil '${dependency.profile}', no a 'compatible' (selecciona un config explícito para todo el grafo)`,
-            dependency.filePath ?? path);
+        // Un alias no debe ocultar un config incompatible en el destino.
+        // Un config explícito sigue siendo autoritativo para todo el grafo.
+        const physical = host.canonicalPath?.(path) ?? path;
+        for (const candidate of new Set([path, physical])) {
+          const dependency = loadProjectConfig(candidate, { host });
+          if (dependency.profile !== 'compatible') {
+            throw new CompilerProfileError('PROFILE_MISMATCH',
+              `El módulo '${candidate}' pertenece al perfil '${dependency.profile}', no a 'compatible' (selecciona un config explícito para todo el grafo)`,
+              dependency.filePath ?? candidate);
+          }
         }
       }
-
     },
   };
 }

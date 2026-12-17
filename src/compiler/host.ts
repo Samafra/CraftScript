@@ -1,4 +1,5 @@
-import { lstatSync, readFileSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 
 /**
  * Acceso síncrono a fuentes. El compilador entrega rutas absolutas
@@ -8,6 +9,25 @@ import { lstatSync, readFileSync } from 'node:fs';
 export interface CompilerHost {
   fileExists(filePath: string): boolean;
   readFile(filePath: string): string;
+  /** Identidad física opcional. Para un buffer nuevo, resolver el ancestro
+   * existente sin exigir que el archivo se haya guardado. Un host virtual
+   * puede omitirla y conservar la identidad léxica de sus rutas. */
+  canonicalPath?(filePath: string): string;
+}
+
+/** Canonicalizar fuentes y buffers nuevos, sin ocultar permisos denegados.
+ * No modifica las rutas de diagnóstico ni las claves originales del grafo. */
+export function canonicalSourcePath(filePath: string): string {
+  const path = resolve(filePath);
+  try {
+    return realpathSync(path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
+    const parent = dirname(path);
+    if (parent === path) return path;
+    return join(canonicalSourcePath(parent), basename(path));
+  }
 }
 
 /** Host por defecto para CLI, LSP y consumidores de Node.js. */
@@ -24,4 +44,5 @@ export const nodeCompilerHost: CompilerHost = {
     }
   },
   readFile: (filePath) => readFileSync(filePath, 'utf-8'),
+  canonicalPath: canonicalSourcePath,
 };

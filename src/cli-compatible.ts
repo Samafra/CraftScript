@@ -8,7 +8,7 @@ import type { ProjectConfig } from './compiler/config.js';
 import { localEcmaTarget, type EcmaLinkedProject } from './compiler/ecmascript-linker.js';
 import { createCompatibleProjectHost } from './compiler/compatible-host.js';
 import { emitEcmaProgram } from './codegen/ecmascript-emitter.js';
-import type { EcmaStringLiteral } from './parser/ecmascript-ast.js';
+import type { EcmaImportExpression, EcmaStringLiteral } from './parser/ecmascript-ast.js';
 import { CompilerProfileError, CraftError } from './utils/errors.js';
 import { validateBuildTargets, writeCompiledModule, type WritableModule, type OutputModule } from './cli-output.js';
 
@@ -200,11 +200,13 @@ export function initialize(entries) {
 }
 export async function resolve(specifier, context, nextResolve) {
   const parent = parents.get(context.parentURL);
-  if (!parent) return nextResolve(specifier, context);
   const hasAttributes = Object.keys(context.importAttributes ?? {}).length > 0;
-  const link = !hasAttributes && parent.links.get(specifier);
+  const link = !hasAttributes && parent?.links.get(specifier);
   if (link) return nextResolve(link, context);
-  const result = await nextResolve(specifier, { ...context, parentURL: parent.original });
+  // Un módulo delegado conserva su propio resolvedor, pero si su
+  // resolución apunta a una fuente ya compilada, reutilizar la misma
+  // instancia. También cubre ciclos desde JS/npm externos hacia el grafo.
+  const result = await nextResolve(specifier, parent ? { ...context, parentURL: parent.original } : context);
   const emitted = !hasAttributes && compiled.get(result.url);
   return emitted ? nextResolve(emitted, context) : result;
 }
@@ -223,6 +225,28 @@ register(new URL('./resolve.mjs', import.meta.url), { data: ${JSON.stringify(ent
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
+}
+
+// Los imports dinámicos no son peticiones del grafo estático.
+function countDynamicImports(project: EcmaLinkedProject, onlyDelegated = false): number {
+  let dynamic = 0;
+  for (const mod of project.modules.values()) {
+    const pending: unknown[] = [mod.ast];
+    while (pending.length) {
+      const node = pending.pop();
+      if (node !== null && typeof node === 'object') {
+        if ('kind' in node && node.kind === 'ImportExpression') {
+          const { source, options } = node as EcmaImportExpression;
+          const literal = source.kind === 'Literal' && source.literalKind === 'string';
+          const target = literal ? localEcmaTarget(mod.filePath, source.value as string, options !== null) : null;
+          if (!onlyDelegated || (!literal || !String(source.value).startsWith('node:')) &&
+              (target === null || !project.modules.has(target))) dynamic++;
+        }
+        for (const value of Object.values(node)) if (value !== null && typeof value === 'object') pending.push(value);
+      }
+    }
+  }
+  return dynamic;
 }
 
 function reportAst(project: EcmaLinkedProject, showAst: boolean): void {
@@ -246,16 +270,7 @@ export function runCompatibleCommand(options: CommandOptions): number {
     const deferred = [...project.modules.values()].reduce((count, mod) =>
       count + mod.requests.filter(r => r.target === null).length, 0);
     if (deferred) console.error(`Perfil compatible: ${deferred} petición(es) estática(s) delegada(s), no verificadas.`);
-    // Los imports dinámicos no son peticiones del grafo estático.
-    let dynamic = 0;
-    const pending: unknown[] = [...project.modules.values()].map(mod => mod.ast);
-    while (pending.length) {
-      const node = pending.pop();
-      if (node !== null && typeof node === 'object') {
-        if ('kind' in node && node.kind === 'ImportExpression') dynamic++;
-        for (const value of Object.values(node)) if (value !== null && typeof value === 'object') pending.push(value);
-      }
-    }
+    const dynamic = countDynamicImports(project);
     if (dynamic) console.error(`Perfil compatible: ${dynamic} importación(es) dinámica(s), no verificadas.`);
     if (options.diagnosticsJson) console.log('[]');
     else console.log(`✓ '${options.filePath}' validado (compatible: ${project.modules.size} módulo(s), 0 errores de sintaxis/enlace local; sin checker de tipos ni imports dinámicos).`);
@@ -275,6 +290,14 @@ export function runCompatibleCommand(options: CommandOptions): number {
   const outDir = explicit ? dirname(explicit) : resolve(options.outOption ?? 'dist');
   const outputs = planBuild(project, outDir, explicit, options.includeMap);
   validateBuildTargets(outputs, options.includeMap);
+  const modules = [...project.modules.values()];
+  if (modules.some(mod => mod.filePath.endsWith('.mjs')) &&
+      (modules.some(mod => mod.requests.some(req => req.target === null && !req.specifier.startsWith('node:'))) ||
+        countDynamicImports(project, true) > 0)) {
+    // build no empaqueta JS ajeno ni puede redirigir las importaciones
+    // dentro de esos módulos. A diferencia de run, no instala un loader.
+    console.error('Perfil compatible: build no empaqueta imports delegados/dinámicos; si un módulo externo vuelve a importar un MJS original copiado, puede crear una segunda instancia. Usa run o Vite para conservar esa identidad.');
+  }
   for (const item of outputs) writeCompiledModule(item.target, item.mod, options.includeMap, 'canonical');
   console.log(explicit
     ? `✓ Compilado con éxito (compatible): ${options.filePath} -> ${explicit}`

@@ -691,6 +691,13 @@ main();\n`);
   const lspMain = join(lspDir, 'main.csc');
   const lspDependency = join(lspDir, 'factor.mjs');
   assert.equal(successful(run('run', lspMain), 'ejemplo LSP compatible instalado').trim(), 'LSP compatible: 42');
+  const auditDir = join(workspace, 'compatible-audit');
+  mkdirSync(auditDir);
+  for (const name of ['craftscript.json', 'package.json', 'main.csc', 'estado.mjs', 'puente.js']) {
+    writeFileSync(join(auditDir, name), readFileSync(join(root, 'examples', 'auditoria-ecmascript', name)));
+  }
+  assert.equal(successful(run('run', join(auditDir, 'main.csc')), 'identidad ESM del loader instalado').trim(),
+    'Auditoría ECMAScript: 42');
   return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency };
 }
 

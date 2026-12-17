@@ -560,6 +560,34 @@ información a VS Code. Se valida el protocolo, las notificaciones del
 cliente, el VSIX extraído en Node 16 y la ejecución del ejemplo aislado.
 No se modifica el corpus I.0 ni la versión candidata 1.2.0.
 
+
+### 2.17 Consolidación ECMAScript (I.2.N)
+
+El linker comprueba identidad física por operación con el hook opcional
+`canonicalPath` del host. Los hosts Node, Vite y LSP lo implementan;
+los virtuales conservan rutas léxicas. Se rechazan dos rutas distintas
+al mismo archivo físico y enlaces locales cuyo destino cambia al
+canonicalizar la base del importador. La selección automática CSC
+comprueba la configuración de origen y destino físico; un config
+explícito sigue siendo autoritativo. Las rutas de AST, grafo y
+diagnósticos originales no se reescriben.
+
+El loader de run remapea resultados de resolución ESM que pertenecen al
+grafo compilado también desde importadores delegados, conservando
+identidad y bindings vivos. Build CLI conserva sus límites de emisión
+sin bundler; avisa sobre el riesgo de segunda instancia al cruzar el
+límite de módulos delegados con MJS copiados. Vite sigue contrastando
+su resolver para enlaces comprobados; LSP y Vite observan las rutas
+físicas alternativas alcanzadas durante el enlace.
+
+Se conserva el corpus TypeScript I.0. La auditoría diferencial nueva
+incluye 136 casos sintácticos y 179 de ejecución, además de paridad de
+diagnósticos y grafos reales entre adaptadores. El comando
+`npm run audit:ecmascript` reúne estas y las matrices anteriores.
+`compatibility/AUDIT-I2N.md` describe hallazgos, límites y puerta a
+I.3.A (AST de tipos y anotaciones TypeScript básicas). No cambia
+la versión candidata ni el comportamiento nativo.
+
 ## 3. Estructura del Repositorio
 
 ```text

@@ -233,3 +233,18 @@ it('I.2.L: el ejemplo HTML compatible calcula 42 y ejecuta el callback', async (
     else Reflect.deleteProperty(globalThis, 'document');
   }
 });
+
+it('I.3.A: Vite transforma CSC con anotaciones y enlaza dependencias sin delegar tipos a esbuild', async () => fixture(async dir => {
+  const { main, dep }=project(dir);
+  const source='import {value} from "./con espacio/dep.csc"; export const result:number=((n:number):number=>n*2)(value);';
+  file(main,source); file(dep,'export const value:number=21;');
+  const built=await build(buildConfig(dir,main));
+  const output=Array.isArray(built)?built[0]:built;
+  assert.ok(output && 'output' in output);
+  const chunk=output.output.find(f=>f.type==='chunk');
+  assert.ok(chunk?.type==='chunk' && chunk.map);
+  assert.ok(chunk.map.sourcesContent?.includes(source));
+  assert.equal((await import('data:text/javascript,'+encodeURIComponent(chunk.code))).result,42);
+  file(dep,'export const value: =21;');
+  await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*dep\.csc/s);
+}));

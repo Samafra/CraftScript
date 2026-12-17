@@ -264,13 +264,30 @@ it('I.2.M: cambio de perfil, configuración anidada y JSON sin guardar respetan 
   assert.deepEqual(diagnostics(await c.batch(() => c.watch(childConfig, 3)), main), []);
   file(config, native);
   // El mismo documento vuelve a recibir diagnósticos reales del checker
-  // nativo; la anotación no se interpreta como ECMAScript.
+  // nativo; I.3.A interpreta la anotación pero no comprueba el tipo.
   const nativeText = 'const n:number="bad";';
   const nativeMessages = await c.batch(() => { c.watch(config, 2); c.change(main, nativeText); });
   assert.equal(diagnostics(nativeMessages, main)[0].code, 'TYPE_CHECKER_ERROR');
   file(config, compatible);
-  assert.equal(diagnostics(await c.batch(() => c.watch(config, 2)), main)[0].code, 'PARSER_ERROR');
+  assert.deepEqual(diagnostics(await c.batch(() => c.watch(config, 2)), main), []);
   assert.deepEqual(diagnostics(await c.batch(() => c.change(main, text)), main), []);
   await c.batch(() => c.closeDoc(main));
   assert.deepEqual(await c.batch(() => c.change(dep, 'export const other=1;')).then(m => m.filter(x => x.params?.uri === uri(main))), []);
+}));
+
+it('I.3.A: LSP valida anotaciones CSC en buffers y recupera errores de tipo sintácticos', async () => fixture(async (dir,c) => {
+  const main=join(dir,'main.csc'), dep=join(dir,'dep.csc');
+  file(join(dir,'craftscript.json'),compatible);
+  const source='import {f} from "./dep.csc"; const n:number=f(21);';
+  const valid='export const f=(n:number):number=>n*2;';
+  file(main,source); file(dep,valid);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(main,source)),main),[]);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(dep,valid)),dep),[]);
+  const bad='export const f=(n:):number=>n*2;';
+  const messages=await c.batch(()=>c.change(dep,bad));
+  assert.equal(diagnostics(messages,dep)[0].code,'PARSER_ERROR');
+  assert.equal(diagnostics(messages,main)[0].code,'PARSER_ERROR');
+  const recovered=await c.batch(()=>c.change(dep,valid));
+  assert.deepEqual(diagnostics(recovered,dep),[]);
+  assert.deepEqual(diagnostics(recovered,main),[]);
 }));

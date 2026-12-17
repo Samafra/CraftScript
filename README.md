@@ -11,7 +11,8 @@ La fase I amplía el objetivo: mantener el compilador propio y las funciones
 actuales mientras se desarrolla un perfil compatible con TypeScript, JSX,
 React y Vite. La versión de referencia inicial es TypeScript 7.0.2.
 Desde I.2.K la CLI, I.2.L Vite e I.2.M los diagnósticos del LSP admiten un perfil ECMAScript compatible experimental;
-la sintaxis y el checker TypeScript completos todavía no están implementados.
+I.3.A añade las primeras anotaciones de tipos TypeScript al perfil compatible;
+el checker y la sintaxis completa siguen pendientes.
 
 En el clon del repositorio, `npm run audit:ecmascript` ejecuta la auditoría
 diferencial del motor y sus adaptadores (I.2.N). Consulta
@@ -220,8 +221,9 @@ división para continuarla; consume las llaves de interpolación mediante
 Emite `PARSER_ERROR` para fallos sintácticos de su subconjunto y conserva
 los diagnósticos `LEXER_ERROR` del scanner.
 
-**Límites tras I.2.N:** todavía no se admite sintaxis de tipos TypeScript,
-JSX ni decoradores. Se comprueban las colisiones de declaraciones y
+**Límites de `parseEcmaSource`:** esta API sigue siendo ECMAScript estricta,
+sin sintaxis TypeScript, JSX ni decoradores. I.3.A ofrece una API sintáctica
+TypeScript separada. Se comprueban las colisiones de declaraciones y
 exportaciones del módulo (I.2.G) y la gramática interna de regexp (I.2.H).
 I.2.I expone emisión estructural ECMAScript por API e I.2.J enlaza
 módulos ESM locales explícitos mediante un compilador experimental propio.
@@ -626,7 +628,7 @@ Los comandos admiten entradas `.csc` y `.mjs`.
   de archivo y hardlinks. Se rechazan colisiones de mayúsculas/Unicode
   de forma conservadora para los sistemas de archivos de macOS.
   `--no-map` omite los nuevos mapas (no borra artefactos anteriores).
-- `--ast` muestra el AST original ECMAScript; `fmt` sigue reservado
+- `--ast` muestra el AST original compatible (incluidas las anotaciones I.3.A); `fmt` sigue reservado
   porque el emisor todavía no preserva comentarios y trivia.
 
 ```sh
@@ -639,9 +641,8 @@ node dist/ejemplo-compatible/main.mjs
 
 Los comandos run y node imprimen `Perfil compatible: 42`. La API nativa
 histórica sigue reservada; Vite se integra en I.2.L y los diagnósticos
-del LSP en I.2.M. Tampoco se
-implementan tipos TypeScript, JSX, downlevel ni resolución estática
-de paquetes por esta integración.
+del LSP en I.2.M. I.3.A añade anotaciones sintácticas (no checker); JSX, downlevel y resolución
+estática de paquetes siguen pendientes.
 
 ### Consolidación ECMAScript (I.2.N)
 
@@ -655,6 +656,46 @@ importación desde JS delegado y otra desde CSC comparten el mismo
 objeto y binding vivo de un MJS. El ejemplo utiliza run (loader ESM),
 no el build CLI independiente. Los casos autocontenidos se verifican
 con ambos comandos y también con Vite y Node.
+
+### Base sintáctica TypeScript (I.3.A)
+
+Con `{"profile":"compatible"}` en `craftscript.json`, los archivos CSC
+admiten anotaciones en variables, parámetros (incluidos opcionales,
+default, rest y patrones), retornos de funciones/flechas/métodos y campos
+de clases. Se reconocen tipos primitivos, referencias cualificadas,
+literales, arrays, unión, intersección y paréntesis. El AST conserva
+los tipos y sus rangos; el emisor estructural los borra, sin cambiar el
+orden de evaluación ni los Source Maps.
+
+```ts
+import { parseTypeScriptSource, emitTypeScriptSource } from 'craftscript';
+const source = 'const doble = (n: number): number => n * 2;';
+const ast = parseTypeScriptSource(source, 'virtual.csc');
+const { code, map } = emitTypeScriptSource(source, 'virtual.csc');
+```
+
+`parseEcmaSource` y `emitEcmaSource` permanecen estrictamente JS; los MJS
+del grafo también se analizan como JS. La API compatible de proyecto, CLI,
+Vite y LSP comparten el mismo parser CSC. El perfil nativo no cambia.
+
+```sh
+npm run build
+node build/cli.js check examples/tipos-typescript-basicos/main.csc
+node build/cli.js run examples/tipos-typescript-basicos/main.csc
+```
+
+Salida: `Sintaxis TypeScript: 42`.
+
+**Límites:** no se comprueban tipos/asignaciones ni se resuelven nombres
+de tipos; `const n: number = "texto";` pasa el análisis sintáctico aunque
+TypeScript lo rechace semánticamente. Aún no se admiten alias, interfaces,
+objetos/tuplas de tipo, genéricos, aserciones, import/export de tipos,
+anotaciones catch, modificadores TS, JSX/TSX ni la compilación de archivos
+TS/TSX como fuentes propias. En el brazo verdadero de un ternario, una
+flecha con retorno anotado pero parámetros no anotados requiere rodearse
+de paréntesis si la lista también es una expresión JS válida; evita
+confundir los dos puntos del ternario. No hay formateador ni servicios
+semánticos compatibles. El corpus I.0 permanece fijo.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

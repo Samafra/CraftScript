@@ -142,7 +142,7 @@
       "patterns": [
         {
           "name": "support.type.primitive.craftscript",
-          "match": "\\b(number|string|boolean|void|null|Promise)\\b"
+          "match": "\\b(number|string|boolean|void|null|Promise|any|unknown|never|undefined|bigint|symbol|object)\\b"
         },
         {
           "name": "entity.name.type.craftscript",

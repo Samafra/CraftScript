@@ -21,11 +21,12 @@ export type { Token, TemplateTokenPart } from './lexer/token.js';
 export { createContextualScanner } from './compiler/contextual-scanner.js';
 export type { ContextualScanner, ScannerCheckpoint, EcmaLexicalGoal } from './compiler/contextual-scanner.js';
 export type { RegExpLexeme, EcmaTemplateSegment } from './lexer/token.js';
-export { parseEcmaSource } from './parser/ecmascript-parser.js';
+export { parseEcmaSource, parseTypeScriptSource } from './parser/ecmascript-parser.js';
 export type * from './parser/ecmascript-ast.js';
+export type * from './parser/typescript-ast.js';
 // I.2.I: emisor ECMAScript experimental; el perfil compatible del
 // compilador permanece reservado hasta integrar semántica y checker.
-export { emitEcmaProgram, emitEcmaSource } from './codegen/ecmascript-emitter.js';
+export { emitEcmaProgram, emitEcmaSource, emitTypeScriptSource } from './codegen/ecmascript-emitter.js';
 export type { EcmaEmitOptions, EcmaEmitResult, EcmaSourceEmission } from './codegen/ecmascript-emitter.js';
 // I.2.J: pipeline experimental de módulo ESM con contrato propio.
 export { createCompatibleCompiler } from './compiler/compatible.js';

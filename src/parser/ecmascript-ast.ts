@@ -1,3 +1,4 @@
+import type { TsTypeAnnotation, TsParameterSyntax } from './typescript-ast.js';
 import type { EcmaTemplateSegment, RegExpLexeme } from '../lexer/token.js';
 
 /**
@@ -193,7 +194,7 @@ export interface EcmaPatternProperty extends EcmaNode<'Property'> {
 export interface EcmaObjectPattern extends EcmaNode<'ObjectPattern'> {
   properties: (EcmaPatternProperty | EcmaRestElement)[];
 }
-export type EcmaParameter = EcmaBindingTarget | EcmaAssignmentPattern | EcmaRestElement;
+export type EcmaParameter = (EcmaBindingTarget | EcmaAssignmentPattern | EcmaRestElement) & TsParameterSyntax;
 
 export interface EcmaAwait extends EcmaNode<'AwaitExpression'> {
   argument: EcmaExpression;
@@ -226,6 +227,7 @@ export interface EcmaMethodDefinition extends EcmaNode<'MethodDefinition'> {
   value: EcmaFunctionExpression;
 }
 export interface EcmaPropertyDefinition extends EcmaNode<'PropertyDefinition'> {
+  typeAnnotation?: TsTypeAnnotation;
   key: EcmaExpression;
   computed: boolean;
   static: boolean;
@@ -257,12 +259,14 @@ export interface EcmaFunctionExpression extends EcmaNode<'FunctionExpression'> {
   async: boolean;
   generator: boolean;
   params: EcmaParameter[];
+  returnType?: TsTypeAnnotation;
   body: EcmaBlock;
 }
 
 export interface EcmaArrow extends EcmaNode<'ArrowFunctionExpression'> {
   async: boolean;
   params: EcmaParameter[];
+  returnType?: TsTypeAnnotation;
   body: EcmaBlock | EcmaExpression;
   expression: boolean;
 }
@@ -276,6 +280,7 @@ export type EcmaExpression =
   | EcmaNewExpression | EcmaSuper | EcmaPrivateIdentifier;
 
 export interface EcmaVariableDeclarator extends EcmaNode<'VariableDeclarator'> {
+  typeAnnotation?: TsTypeAnnotation;
   id: EcmaBindingTarget;
   init: EcmaExpression | null;
 }
@@ -290,6 +295,7 @@ export interface EcmaDefaultFunctionDeclaration extends EcmaNode<'FunctionDeclar
   async: boolean;
   generator: boolean;
   params: EcmaParameter[];
+  returnType?: TsTypeAnnotation;
   body: EcmaBlock;
 }
 

@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.3.A: AST propio de tipos y anotaciones TypeScript básicas (variables, parámetros, retornos y campos; primitivas, referencias, literales, array, unión e intersección). APIs parseTypeScriptSource/emitTypeScriptSource, borrado estructural y mapas; CLI/Vite/LSP compatible para CSC, MJS/ECMAScript estricto y perfil nativo intactos. Comparación de ejecución con TypeScript 7.0.2 y ejemplo instalado. Sin checker compatible.
+
 - I.2.N: auditoría ECMAScript (136 sondas sintácticas y 179 de ejecución), paridad entre adaptadores, comando audit:ecmascript y ejemplo instalado. El loader de run reutiliza módulos ESM compilados desde importadores delegados; el linker comparte la comprobación de identidades y bases físicas (incluidos perfiles de destino). Build avisa de posibles instancias duplicadas al cruzar la frontera de módulos delegados con MJS copiados. Corpus I.0 y perfil nativo sin cambios.
 
 - I.2.M: diagnósticos ECMAScript compatibles en el LSP incluido en el VSIX; selección por config, buffers CSC/MJS sin guardar, revalidación selectiva de importadores y configuraciones, origen de errores transitivos y rangos UTF-16. Comprobación de perfil también en overrides, ejemplo ejecutable y pruebas de cliente/protocolo/VSIX. Formato y servicios semánticos compatibles pendientes; perfil nativo intacto.

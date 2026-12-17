@@ -167,7 +167,7 @@ function smokeApi(install) {
   writeFileSync(script, `
 import assert from 'node:assert/strict';
 import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
-  CompilerProfileError, CraftError, formatCraftScript, scanSource, createContextualScanner, parseEcmaSource, emitEcmaProgram, emitEcmaSource, TokenType } from 'craftscript';
+  CompilerProfileError, CraftError, formatCraftScript, scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType } from 'craftscript';
 import { resolve } from 'node:path';
 import { craftscriptVite } from 'craftscript/vite';
 assert.equal(craftscriptVite().name, 'craftscript');
@@ -187,6 +187,15 @@ assert.equal(contextual.next('type-close').raw, '>');
 assert.equal(contextual.next().raw, '=');
 contextual.restore(mark);
 assert.equal(contextual.next('regexp').type, TokenType.REGEXP);
+const typedSource = 'export const result:number=((n:number):number=>n*2)(21);';
+const typedAst = parseTypeScriptSource(typedSource, 'virtual.csc');
+const typedEmission = emitTypeScriptSource(typedSource, 'virtual.csc');
+assert.deepEqual(typedEmission.ast, typedAst);
+assert.equal(typedAst.body[0].declaration.declarations[0].typeAnnotation.type.kind, 'TsKeywordType');
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(typedEmission.code))).result, 42);
+assert.deepEqual(typedEmission.map.sourcesContent, [typedSource]);
+assert.throws(() => parseEcmaSource(typedSource, 'virtual.csc'), CraftError);
+assert.equal(createCompatibleCompiler().compileSource(typedSource, 'virtual.csc').code, typedEmission.code);
 const ast = parseEcmaSource('export const result=2 ** 3 ** 2; if(result) /a/.test("a");', 'virtual.ts');
 assert.deepEqual(ast.body.map(n => n.kind), ['ExportNamedDeclaration', 'IfStatement']);
 const power = ast.body[0].declaration.declarations[0].init;
@@ -310,8 +319,8 @@ process.stdout.write('API OK');
   const typed = join(install, 'api-check.mts');
   writeFileSync(typed, `
 import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
-  scanSource, createContextualScanner, parseEcmaSource, emitEcmaProgram, emitEcmaSource, TokenType, type ScannedToken,
-  type EcmaEmitOptions, type EcmaEmitResult, type EcmaSourceEmission,
+  scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType, type ScannedToken,
+  type EcmaEmitOptions, type EcmaEmitResult, type EcmaSourceEmission, type TsType, type TsTypeAnnotation, type TsParameterSyntax,
   type CompatibleCompiler, type CompatibleCompilerOptions, type EcmaLinkedProject, type EcmaCompiledProject,
   type EcmaLinkedModule, type EcmaCompiledModule, type EcmaTransformedModule, type EcmaExportResolution, type EcmaModuleRequest, type EcmaBindingCheck,
   type EcmaProgram, type EcmaExpression, type EcmaBinaryOperator,
@@ -326,6 +335,13 @@ const options: CompilerOptions = { profile: 'native', host };
 const tokens: ScannedToken[] = scanSource('0x2a', 'virtual.ts', 'compatible');
 const tokenKind: TokenType = tokens[0].type;
 const offset: number = tokens[0].start;
+const typedAst: EcmaProgram = parseTypeScriptSource('const n:number=42;', 'virtual.csc');
+const typedBody = typedAst.body[0];
+if (typedBody.kind !== 'VariableDeclaration') throw Error('AST TypeScript');
+const annotation: TsTypeAnnotation | undefined = typedBody.declarations[0].typeAnnotation;
+const syntax: TsParameterSyntax = { typeAnnotation: annotation };
+const type: TsType | undefined = syntax.typeAnnotation?.type;
+const typedEmission: EcmaSourceEmission = emitTypeScriptSource('const n:number=42;', 'virtual.csc');
 const ast: EcmaProgram = parseEcmaSource('const n=2 ** 3;', 'virtual.ts');
 const emitOptions: EcmaEmitOptions = {outputFile:'output.mjs'};
 const emission: EcmaSourceEmission = emitEcmaSource('const n=2 ** 3;', 'virtual.ts', emitOptions);
@@ -698,7 +714,19 @@ main();\n`);
   }
   assert.equal(successful(run('run', join(auditDir, 'main.csc')), 'identidad ESM del loader instalado').trim(),
     'Auditoría ECMAScript: 42');
-  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency };
+  const typesDir = join(workspace, 'compatible-types');
+  mkdirSync(typesDir);
+  for (const name of ['craftscript.json', 'main.csc', 'calculos.csc']) {
+    writeFileSync(join(typesDir, name), readFileSync(join(root, 'examples', 'tipos-typescript-basicos', name)));
+  }
+  const typesMain = join(typesDir, 'main.csc');
+  const expectedTypes = 'Sintaxis TypeScript: 42';
+  assert.equal(successful(run('run', typesMain), 'ejemplo TypeScript instalado').trim(), expectedTypes);
+  const typesOut = join(workspace, 'types-output');
+  successful(run('build', typesMain, '-o', typesOut), 'build TypeScript instalado');
+  assert.equal(successful(node([join(typesOut, 'main.mjs')], workspace), 'JS de tipos instalado').trim(), expectedTypes);
+  assert.deepEqual(JSON.parse(readFileSync(join(typesOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(typesMain, 'utf8')]);
+  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain };
 }
 
 function smokeVsix(extensionRoot, workspace, fixture) {
@@ -710,6 +738,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const blockedUri = pathToFileURL(fixture.blocked).href;
   const compatibleUri = pathToFileURL(fixture.lspMain).href;
   const dependencyUri = pathToFileURL(fixture.lspDependency).href;
+  const typesUri = pathToFileURL(fixture.typesMain).href;
   const badUri = pathToFileURL(fixture.bad).href;
   const badDefaultUri = pathToFileURL(fixture.badDefault).href;
   const badCallbackUri = pathToFileURL(fixture.badCallback).href;
@@ -745,6 +774,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
       open(goodUri, goodText),
       open(blockedUri, readFileSync(fixture.blocked, 'utf8')),
       open(compatibleUri, readFileSync(fixture.lspMain, 'utf8')),
+      open(typesUri, readFileSync(fixture.typesMain, 'utf8')),
       open(dependencyUri, 'export const other=1;'),
       { jsonrpc: '2.0', method: 'textDocument/didChange', params: {
         textDocument: { uri: dependencyUri }, contentChanges: [{ text: 'export const factor=2;' }],
@@ -799,6 +829,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const diagnostics = uri => responses.find(r => r.method === 'textDocument/publishDiagnostics' && r.params.uri === uri)?.params.diagnostics;
   assert.deepEqual(diagnostics(goodUri), []);
   assert.deepEqual(diagnostics(blockedUri), []);
+  assert.deepEqual(diagnostics(typesUri), []);
   assert.deepEqual(responses.find(r => r.id === 11)?.error?.data, fixture.blockedDiagnostic);
   const compatibleHistory = responses.filter(r =>
     r.method === 'textDocument/publishDiagnostics' && r.params.uri === compatibleUri).map(r => r.params.diagnostics);

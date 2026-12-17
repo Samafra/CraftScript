@@ -252,7 +252,12 @@ se subdividen en entregas pequeñas y revisables.
   de límites del build sin bundler y ejemplo instalado. Ver
   [AUDIT-I2N.md](AUDIT-I2N.md); corpus I.0 fijo.
 - **I.3.A — Base sintáctica TypeScript:** infraestructura de AST de tipos
-  y anotaciones básicas en el parser compatible, paso previo al checker.
+  y anotaciones básicas en el parser compatible (variables, parámetros,
+  retornos y campos). AST y rangos propios, borrado estructural, integración
+  de CLI/Vite/LSP, pruebas de ejecución contra TypeScript y API estricta JS
+  conservada. No comprueba tipos. Ver README y arquitectura (2.18).
+- **I.3.B — Sintaxis de tipos estructurales:** ampliar AST/parser con
+  alias, tipos de objeto y tuplas, antes de añadir la resolución/checker.
 - **Siguientes entregas:** sintaxis y checker TypeScript, resolución,
   transformaciones/targets y demás herramientas. La API experimental no
   implica soporte de JSX ni React.

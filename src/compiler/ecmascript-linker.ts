@@ -1,7 +1,7 @@
 import { dirname, resolve } from 'node:path';
 import type { EcmaModuleName, EcmaProgram, EcmaRange, EcmaStringLiteral } from '../parser/ecmascript-ast.js';
 import { bindingNames } from '../parser/ecmascript-early-errors.js';
-import { parseEcmaSource } from '../parser/ecmascript-parser.js';
+import { parseCompatibleSource } from '../parser/ecmascript-parser.js';
 import { CraftError } from '../utils/errors.js';
 import type { CompatibleCompilerHost } from './compatible-host.js';
 
@@ -88,7 +88,7 @@ export function localEcmaTarget(filePath: string, specifier: string, hasAttribut
 }
 
 function collect(filePath: string, source: string): Record {
-  const ast = parseEcmaSource(source, filePath);
+  const ast = parseCompatibleSource(source, filePath);
   const rec: Record = {
     filePath, source, ast, requests: [], imports: new Map(), explicit: new Map(), stars: [], checks: [],
   };

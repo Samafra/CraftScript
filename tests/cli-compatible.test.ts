@@ -147,14 +147,14 @@ it('I.2.K: diagnósticos JSON del enlace y parser sin ejecutar código, fmt sigu
   assert.equal(existsSync(out),false);
   assert.equal(craft(dir,temp,'run',main).status,1);
   assert.equal(existsSync(marker),false);
-  file(main,'const n:number=1;');
+  file(main,'const n: = 1;');
   const invalid=craft(dir,temp,'check',main,'--diagnostics-json');
   assert.equal(invalid.status,1);
   assert.equal(JSON.parse(invalid.stdout)[0].code,'PARSER_ERROR');
   const formatter=craft(dir,temp,'fmt',main,'--check');
   assert.equal(formatter.status,1);
   assert.match(formatter.stderr,/PROFILE_NOT_IMPLEMENTED/);
-  assert.equal(readFileSync(main,'utf8'),'const n:number=1;');
+  assert.equal(readFileSync(main,'utf8'),'const n: = 1;');
   file(main,`import {writeFileSync} from "node:fs"; writeFileSync(${JSON.stringify(marker)},"oops");`);
   const delegated=craft(dir,temp,'check',main,'--diagnostics-json');
   assert.equal(delegated.status,0,delegated.stderr);
@@ -290,3 +290,23 @@ it('I.2.K: reescritura de specifiers es opt-in y no modifica el AST ni literales
   assert.match(rewritten.code,/import\("\.\/dep\.mjs"\)/);
   assert.equal(rewritten.map.sourcesContent[0],source);
 });
+
+it('I.3.A: CLI check, run, AST y build borran tipos CSC y conservan los mapas originales', () => fixture((dir,project,temp) => {
+  const main=join(project,'main.csc'), dep=join(project,'dep.csc');
+  const source='import {f} from "./dep.csc"; const n:number=f(21); console.log(n);';
+  file(main,source); file(dep,'export function f(n:number):number{return n*2;}');
+  const checked=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(checked.status,0,checked.stderr); assert.deepEqual(JSON.parse(checked.stdout),[]);
+  const ast=craft(dir,temp,'check',main,'--ast');
+  assert.equal(ast.status,0,ast.stderr); assert.match(ast.stdout,/TsTypeAnnotation/);
+  const run=craft(dir,temp,'run',main);
+  assert.equal(run.status,0,run.stderr); assert.equal(run.stdout.trim(),'42');
+  const out=join(dir,'out');
+  const built=craft(dir,temp,'build',main,'-o',out);
+  assert.equal(built.status,0,built.stderr);
+  const emitted=join(out,'main.mjs');
+  assert.equal(execute(dir,temp,emitted).stdout.trim(),'42');
+  assert.deepEqual(JSON.parse(readFileSync(emitted+'.map','utf8')).sourcesContent,[source]);
+  assert.doesNotMatch(readFileSync(emitted,'utf8'),/:\s*number/);
+  clean(temp);
+}));

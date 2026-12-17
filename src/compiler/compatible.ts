@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { emitEcmaProgram, type EcmaEmitResult } from '../codegen/ecmascript-emitter.js';
-import { parseEcmaSource } from '../parser/ecmascript-parser.js';
+import { parseCompatibleSource } from '../parser/ecmascript-parser.js';
 import type { EcmaProgram } from '../parser/ecmascript-ast.js';
 import { linkEcmaProject, type EcmaLinkedModule, type EcmaLinkedProject } from './ecmascript-linker.js';
 import { nodeCompilerHost } from './host.js';
@@ -50,7 +50,7 @@ export function createCompatibleCompiler(options: CompatibleCompilerOptions = {}
   }
   const compiler: CompatibleCompiler = {
     profile: 'compatible',
-    parseSource: parseEcmaSource,
+    parseSource: parseCompatibleSource,
     checkProject: (entryFile, overrides) => linkEcmaProject(entryFile, host, overrides).project,
     compileProject,
     transformSource(source, filePath, overrides) {

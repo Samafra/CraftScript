@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { it } from 'node:test';
 import { build, type InlineConfig } from 'vite';
-import { createCompatibleCompiler, emitEcmaSource, loadProjectConfig, toCompilerDiagnostic, type CompilerDiagnostic } from '../src/index.js';
+import { createCompatibleCompiler, emitEcmaSource, emitTypeScriptSource, loadProjectConfig, toCompilerDiagnostic, type CompilerDiagnostic } from '../src/index.js';
 import { createCompatibleProjectHost } from '../src/compiler/compatible-host.js';
 import { craftscriptVite } from '../src/vite.js';
 import { normalizeEcmaAst } from './ecmascript-ast-normalize.js';
@@ -204,6 +204,9 @@ it('I.2.N: auditoría sintáctica diferencial de contextos y estabilidad del emi
       return;
     }
     const emitted = emitEcmaSource(source, path);
+    const typed = emitTypeScriptSource(source, path);
+    assert.deepEqual(typed.ast, emitted.ast, source);
+    assert.equal(typed.code, emitted.code, source);
     assert.deepEqual(normalizeEcmaAst(parseEcmaSource(emitted.code, path)), normalizeEcmaAst(emitted.ast), source);
     assert.equal(emitEcmaSource(emitted.code, path).code, emitted.code, source);
     generated.push(emitted.code);
@@ -245,7 +248,13 @@ it('I.2.N: ejecución diferencial ECMAScript — valores especiales, efectos, cl
   const expected = reference(sources, true);
   assert.ok(expected.every(r => r.accepted));
   assert.ok(expected.some(r => r.error) && expected.some(r => r.value));
-  const actual = reference(sources.map(source => emitEcmaSource(source, path).code), true);
+  const actual = reference(sources.map(source => {
+    const emitted = emitEcmaSource(source, path);
+    const typed = emitTypeScriptSource(source, path);
+    assert.deepEqual(typed.ast, emitted.ast, source);
+    assert.equal(typed.code, emitted.code, source);
+    return emitted.code;
+  }), true);
   for (let i = 0; i < sources.length; i++) assert.deepEqual(actual[i], expected[i], sources[i]);
 });
 

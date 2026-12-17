@@ -7,7 +7,7 @@ import type {
   EcmaPatternElement, EcmaProgram, EcmaRange, EcmaRestElement, EcmaSpread,
   EcmaStatement, EcmaStringLiteral, EcmaTemplate, EcmaVariableDeclaration,
 } from '../parser/ecmascript-ast.js';
-import { parseEcmaSource } from '../parser/ecmascript-parser.js';
+import { parseEcmaSource, parseTypeScriptSource } from '../parser/ecmascript-parser.js';
 import { CraftError } from '../utils/errors.js';
 import { SourceMapGenerator, type RawSourceMap } from './sourcemap.js';
 
@@ -648,5 +648,13 @@ export function emitEcmaProgram(program: EcmaProgram, source: string, filePath: 
 export function emitEcmaSource(source: string, filePath: string,
   options: EcmaEmitOptions = {}): EcmaSourceEmission {
   const ast = parseEcmaSource(source, filePath);
+  return { ...emitEcmaProgram(ast, source, filePath, options), ast };
+}
+
+/** Analizar el subconjunto de tipos I.3.A y borrar las anotaciones mediante
+ * la emisión estructural, conservando el AST original y su source map. */
+export function emitTypeScriptSource(source: string, filePath: string,
+  options: EcmaEmitOptions = {}): EcmaSourceEmission {
+  const ast = parseTypeScriptSource(source, filePath);
   return { ...emitEcmaProgram(ast, source, filePath, options), ast };
 }

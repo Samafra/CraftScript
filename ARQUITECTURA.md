@@ -588,6 +588,33 @@ diagnósticos y grafos reales entre adaptadores. El comando
 I.3.A (AST de tipos y anotaciones TypeScript básicas). No cambia
 la versión candidata ni el comportamiento nativo.
 
+### 2.18 Base sintáctica TypeScript (I.3.A)
+
+`typescript-ast.ts` define nodos de tipos exclusivamente sintácticos
+(con rango UTF-16): keyword, referencia cualificada, literal, array,
+paréntesis, unión/intersección y anotación. Son independientes del
+checker nativo. El parser ECMAScript tiene un modo explícito TS; utiliza
+el mismo scanner contextual y reglas de ejecución. El parser de tipos
+tiene precedencia propia (array > intersección > unión) y límite de
+anidamiento de paréntesis. La gramática de cobertura de flechas conserva
+las anotaciones hasta confirmar => y no admite tipos en llamadas ni
+agrupaciones ordinarias. Una flecha con retorno explícito y parámetros
+sin anotación en el consecuente ambiguo de un ternario debe parentetizarse.
+Los parámetros conservan sus rangos de binding y el de tipo por separado.
+
+`parseTypeScriptSource` y `emitTypeScriptSource` son API públicas de
+texto. `parseCompatibleSource` selecciona TS básico únicamente para
+CSC del perfil compatible, tanto en el parser de API como en el linker:
+MJS no admite anotaciones y el resto de dependencias sigue delegado.
+La emisión no copia texto ni invoca TS: ignora los metadatos de tipos
+y usa los rangos de ejecución del mismo AST. CLI, Vite y LSP consumen
+el grafo resultante; no adquieren servicios de tipos. La referencia
+TypeScript 7.0.2 se usa solo para pruebas diferenciales. La auditoría
+JS I.2.N comprueba además identidad de AST y emisión para los casos JS
+aceptados en ambos modos. Los tipos estructurales, alias, interfaces,
+genéricos, resolución/binder/checker, JSX y transformaciones se reservan
+para fases posteriores. I.0 y el perfil nativo permanecen intactos.
+
 ## 3. Estructura del Repositorio
 
 ```text

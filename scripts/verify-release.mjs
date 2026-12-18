@@ -220,6 +220,18 @@ assert.deepEqual([...callbackModule.exports.keys()], ['result']);
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(callbackModule.code))).result, 42);
 assert.deepEqual(callbackModule.map.sourcesContent, [callbackSource]);
 assert.throws(() => parseEcmaSource(callbackSource, 'virtual.csc'), CraftError);
+const interfaceSource = 'export interface A { n:number } export default interface B extends A { next():this } class C implements A { n=42; } export const result=new C().n;';
+const interfaceAst = parseTypeScriptSource(interfaceSource, 'virtual.csc');
+assert.equal(interfaceAst.body[1].kind, 'TsInterfaceDeclaration');
+assert.equal(interfaceAst.body[1].defaultExport, true);
+assert.equal(interfaceAst.body[1].extends[0].name[0].name, 'A');
+assert.equal(interfaceAst.body[1].body.members[0].returnType.kind, 'TsThisType');
+assert.equal(interfaceAst.body[2].implements[0].name[0].name, 'A');
+const interfaceModule = createCompatibleCompiler().compileSource(interfaceSource, 'virtual.csc');
+assert.deepEqual([...interfaceModule.exports.keys()], ['result']);
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(interfaceModule.code))).result, 42);
+assert.deepEqual(interfaceModule.map.sourcesContent, [interfaceSource]);
+assert.throws(() => parseEcmaSource(interfaceSource, 'virtual.csc'), CraftError);
 const ast = parseEcmaSource('export const result=2 ** 3 ** 2; if(result) /a/.test("a");', 'virtual.ts');
 assert.deepEqual(ast.body.map(n => n.kind), ['ExportNamedDeclaration', 'IfStatement']);
 const power = ast.body[0].declaration.declarations[0].init;
@@ -345,7 +357,7 @@ process.stdout.write('API OK');
 import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
   scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType, type ScannedToken,
   type EcmaEmitOptions, type EcmaEmitResult, type EcmaSourceEmission, type TsType, type TsTypeAnnotation, type TsParameterSyntax,
-  type TsTypeAliasDeclaration, type TsObjectType, type TsPropertySignature, type TsIndexSignature, type TsObjectMember,
+  type TsInterfaceDeclaration, type TsThisType, type TsTypeReference, type TsTypeAliasDeclaration, type TsObjectType, type TsPropertySignature, type TsIndexSignature, type TsObjectMember,
   type TsTupleType, type TsTupleElement, type TsReadonlyType,
   type TsSignature, type TsSignatureParameter, type TsFunctionType, type TsConstructorType,
   type TsMethodSignature, type TsCallSignature, type TsConstructSignature,
@@ -403,6 +415,17 @@ if (callMember.kind !== 'TsCallSignature' || constructMember.kind !== 'TsConstru
 const callSignature: TsCallSignature = callMember;
 const constructSignature: TsConstructSignature = constructMember;
 const methodSignature: TsMethodSignature = methodMember;
+const interfaceTree = parseTypeScriptSource('interface A extends B.C { m():this } class C implements A {}', 'virtual.csc');
+const interfaceDecl = interfaceTree.body[0];
+if (interfaceDecl.kind !== 'TsInterfaceDeclaration') throw Error('interface');
+const contract: TsInterfaceDeclaration = interfaceDecl;
+const parentType: TsTypeReference = contract.extends[0];
+const interfaceMember = contract.body.members[0];
+if (interfaceMember.kind !== 'TsMethodSignature' || interfaceMember.returnType?.kind !== 'TsThisType') throw Error('this type');
+const receiverType: TsThisType = interfaceMember.returnType;
+const implementingClass = interfaceTree.body[1];
+if (implementingClass.kind !== 'ClassDeclaration' || !implementingClass.implements) throw Error('implements');
+const implementedType: TsTypeReference = implementingClass.implements[0];
 const ast: EcmaProgram = parseEcmaSource('const n=2 ** 3;', 'virtual.ts');
 const emitOptions: EcmaEmitOptions = {outputFile:'output.mjs'};
 const emission: EcmaSourceEmission = emitEcmaSource('const n=2 ** 3;', 'virtual.ts', emitOptions);
@@ -626,6 +649,14 @@ const callbackOutput = Array.isArray(callbackOutputs) ? callbackOutputs[0] : cal
 const callbackChunk = callbackOutput.output.find(file => file.type === 'chunk');
 assert.ok(callbackChunk.map.sourcesContent.includes(callbackSource));
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(callbackChunk.code))).result, 42);
+writeFileSync(join(root, 'dep.csc'), 'export interface Only { n:number } export const value=21;');
+const interfaceSource = 'import {value} from "./dep.csc"; interface A { n:number } interface B extends A {} class C implements B { n=value*2; } export const result=new C().n;';
+writeFileSync(join(root, 'main.csc'), interfaceSource);
+const interfaceOutputs = await build(config);
+const interfaceOutput = Array.isArray(interfaceOutputs) ? interfaceOutputs[0] : interfaceOutputs;
+const interfaceChunk = interfaceOutput.output.find(file => file.type === 'chunk');
+assert.ok(interfaceChunk.map.sourcesContent.includes(interfaceSource));
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(interfaceChunk.code))).result, 42);
 process.stdout.write('Vite OK');
 `);
   assert.equal(successful(node([script], install), 'Vite y adaptador instalado'), 'Vite OK');
@@ -830,7 +861,20 @@ main();\n`);
   assert.equal(successful(node([join(callbackOut, 'main.mjs')], workspace), 'JS de callbacks instalado').trim(), expectedCallbacks);
   assert.deepEqual(JSON.parse(readFileSync(join(callbackOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(callbackMain, 'utf8')]);
   assert.ok(!readFileSync(join(callbackOut, 'calculos.mjs'), 'utf8').includes('Transformador'));
-  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain };
+  const interfaceDir = join(workspace, 'compatible-interfaces');
+  mkdirSync(interfaceDir);
+  for (const name of ['craftscript.json', 'main.csc', 'modelo.csc']) {
+    writeFileSync(join(interfaceDir, name), readFileSync(join(root, 'examples', 'interfaces-typescript', name)));
+  }
+  const interfaceMain = join(interfaceDir, 'main.csc');
+  const expectedInterfaces = 'Interfaces TypeScript: 42';
+  assert.equal(successful(run('run', interfaceMain), 'ejemplo interfaces instalado').trim(), expectedInterfaces);
+  const interfaceOut = join(workspace, 'interface-output');
+  successful(run('build', interfaceMain, '-o', interfaceOut), 'build interfaces instalado');
+  assert.equal(successful(node([join(interfaceOut, 'main.mjs')], workspace), 'JS de interfaces instalado').trim(), expectedInterfaces);
+  assert.deepEqual(JSON.parse(readFileSync(join(interfaceOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(interfaceMain, 'utf8')]);
+  assert.ok(!readFileSync(join(interfaceOut, 'modelo.mjs'), 'utf8').includes('Puntuacion'));
+  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain };
 }
 
 function smokeVsix(extensionRoot, workspace, fixture) {
@@ -845,6 +889,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const typesUri = pathToFileURL(fixture.typesMain).href;
   const structuralUri = pathToFileURL(fixture.structuralMain).href;
   const callbackUri = pathToFileURL(fixture.callbackMain).href;
+  const interfaceUri = pathToFileURL(fixture.interfaceMain).href;
   const badUri = pathToFileURL(fixture.bad).href;
   const badDefaultUri = pathToFileURL(fixture.badDefault).href;
   const badCallbackUri = pathToFileURL(fixture.badCallback).href;
@@ -883,6 +928,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
       open(typesUri, readFileSync(fixture.typesMain, 'utf8')),
       open(structuralUri, readFileSync(fixture.structuralMain, 'utf8')),
       open(callbackUri, readFileSync(fixture.callbackMain, 'utf8')),
+      open(interfaceUri, readFileSync(fixture.interfaceMain, 'utf8')),
       open(dependencyUri, 'export const other=1;'),
       { jsonrpc: '2.0', method: 'textDocument/didChange', params: {
         textDocument: { uri: dependencyUri }, contentChanges: [{ text: 'export const factor=2;' }],
@@ -940,6 +986,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   assert.deepEqual(diagnostics(typesUri), []);
   assert.deepEqual(diagnostics(structuralUri), []);
   assert.deepEqual(diagnostics(callbackUri), []);
+  assert.deepEqual(diagnostics(interfaceUri), []);
   assert.deepEqual(responses.find(r => r.id === 11)?.error?.data, fixture.blockedDiagnostic);
   const compatibleHistory = responses.filter(r =>
     r.method === 'textDocument/publishDiagnostics' && r.params.uri === compatibleUri).map(r => r.params.diagnostics);

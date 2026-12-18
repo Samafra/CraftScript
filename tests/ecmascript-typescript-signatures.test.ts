@@ -217,7 +217,7 @@ it('I.3.C: errores localizados de firmas y exclusión explícita de defaults, ge
     'type F={ (n:number):number f(n:number):number };',
     'type F={ new(n:number) => number };','type F={ f(n:number=1):number };',
     'type F=<T>(n:T)=>T;', 'type F={f<T>(n:T):T};','type F={ <T>(n:T):T };',
-    'type F={ get n():number };','interface A{ f():void }',
+    'type F={ get n():number };','interface A<T>{ f():T }',
     'function f(this:{x:number}){}',
     'const f=(x:number): (y:number)=>number;',
   ];

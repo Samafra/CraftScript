@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.3.D: interfaces locales/exportadas/default, herencia múltiple, propiedades/firmas estructurales, `implements` de clases y expresiones de clase y tipo polimórfico `this`. AST, borrado sin bindings ESM, conservación de rangos/directivas y profundidad. API/CLI/Vite/LSP/paquetes y comparación con TS 7.0.2; sin fusión, genéricos ni checker compatible.
+
 - I.3.C: tipos de función/callback y constructor (incluido abstract new), firmas de método, llamada y construcción en objetos; parámetros anotados, opcionales, rest, desestructuración sin expresiones y this de firma. AST propio, precedencia, borrado estructural y protección de profundidad; comparación con TS 7.0.2 y pruebas API/CLI/Vite/LSP/paquetes. Sin checker compatible.
 
 - I.3.B: alias de tipo locales y exportados, objetos de tipo con propiedades opcionales/readonly y firmas de índice, tuplas etiquetadas/opcionales/rest y arrays/tuplas readonly. Nodos propios y rangos, borrado de declaraciones sin exports de ejecución, protección de directivas y profundidad. API/CLI/Vite/LSP y paquetes instalados verificados, comparación con TS 7.0.2. Sin resolución/checker de tipos.

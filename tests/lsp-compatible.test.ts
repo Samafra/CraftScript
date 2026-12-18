@@ -330,3 +330,23 @@ it('I.3.C: LSP valida firmas de callback no guardadas, propaga diagnóstico y se
   const semanticOnly='import {apply} from "./dep.csc"; type F=(n:number)=>number; const f:F="texto";';
   assert.deepEqual(diagnostics(await c.batch(()=>c.change(main,semanticOnly)),main),[]);
 }));
+
+it('I.3.D: el LSP valida interfaces de buffers, propaga errores y distingue exportaciones de valor', async () => fixture(async (dir,c) => {
+  const main=join(dir,'main.csc'), dep=join(dir,'dep.csc');
+  file(join(dir,'craftscript.json'),compatible);
+  const source='import {value} from "./dep.csc"; interface Base { n:number } interface A extends Base {} class B implements A { n=value; } const b:A=new B();';
+  const valid='export interface Only { n:number } export const value=42;';
+  file(main,source); file(dep,valid);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(main,source)),main),[]);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(dep,valid)),dep),[]);
+  const invalid='export interface Only extends {} export const value=42;';
+  const messages=await c.batch(()=>c.change(dep,invalid));
+  assert.equal(diagnostics(messages,dep)[0].code,'PARSER_ERROR');
+  assert.equal(diagnostics(messages,main)[0].code,'PARSER_ERROR');
+  const recovered=await c.batch(()=>c.change(dep,valid));
+  assert.deepEqual(diagnostics(recovered,dep),[]);
+  assert.deepEqual(diagnostics(recovered,main),[]);
+  const badImport=await c.batch(()=>c.change(main,'import {Only} from "./dep.csc"; console.log(Only);'));
+  assert.equal(diagnostics(badImport,main)[0].code,'MODULE_LINK_ERROR');
+  assert.deepEqual(diagnostics(await c.batch(()=>c.change(main,source)),main),[]);
+}));

@@ -281,3 +281,19 @@ it('I.3.C: Vite empaqueta callbacks y firmas de método compatibles sin pasar ti
   file(dep,'type F=()=>; export const value=21;');
   await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*dep\.csc/s);
 }));
+
+it('I.3.D: Vite empaqueta clases con interfaces y propaga un error de extensión CSC', async () => fixture(async dir => {
+  const { main, dep }=project(dir);
+  const source='import {value} from "./con espacio/dep.csc"; interface A { n:number } interface B extends A { result():number } class C implements B { n=value; result():number{return this.n*2;} } export const result=new C().result();';
+  file(main,source);
+  file(dep,'export interface Only { n:number } export const value=21;');
+  const built=await build(buildConfig(dir,main));
+  const output=Array.isArray(built)?built[0]:built;
+  assert.ok(output && 'output' in output);
+  const chunk=output.output.find(f=>f.type==='chunk');
+  assert.ok(chunk?.type==='chunk' && chunk.map);
+  assert.ok(chunk.map.sourcesContent?.includes(source));
+  assert.equal((await import('data:text/javascript,'+encodeURIComponent(chunk.code))).result,42);
+  file(dep,'export interface Only extends {} export const value=21;');
+  await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*dep\.csc/s);
+}));

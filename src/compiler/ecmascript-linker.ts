@@ -109,7 +109,8 @@ function collect(filePath: string, source: string): Record {
   }
   for (const statement of ast.body) {
     switch (statement.kind) {
-      case 'TsTypeAliasDeclaration': break; // export type no crea un binding ESM.
+      case 'TsInterfaceDeclaration':
+      case 'TsTypeAliasDeclaration': break; // Las declaraciones de tipo no crean bindings ESM.
       case 'ImportDeclaration': {
         const req = request(statement.source, 'import', statement.attributes.length > 0);
         for (const specifier of statement.specifiers) {

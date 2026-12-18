@@ -147,7 +147,7 @@ it('I.3.A: diagnósticos de anotaciones incompletas, bindings inválidos y sinta
     'const f=(n:number);', 'async(n:number);', 'f(n:number);',
     'const n:number=1; const n:string="x";', 'class X{constructor():number{}}',
     'class X{set x(v:number):void{}}', 'for(const n:number of xs){}',
-    'interface T{}', 'const a: Array<number> = [];', 'const n = 1 as number;',
+    'interface T<X>{}', 'const a: Array<number> = [];', 'const n = 1 as number;',
     'let n: ' + '('.repeat(129) + 'number' + ')'.repeat(129) + ';',
   ];
   for (const source of rejected) {

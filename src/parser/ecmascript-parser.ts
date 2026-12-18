@@ -3,7 +3,7 @@ import { createContextualScanner, type ContextualScanner, type EcmaLexicalGoal }
 import type { ScannedToken } from '../compiler/scan.js';
 import { KEYWORDS, TokenType as T } from '../lexer/token.js';
 import type { TsKeyword, TsType, TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsObjectMember, TsObjectType, TsTupleElement, TsTupleType,
-  TsSignature, TsSignatureParameter, TsFunctionType, TsConstructorType } from './typescript-ast.js';
+  TsSignature, TsSignatureParameter, TsFunctionType, TsConstructorType, TsInterfaceDeclaration, TsTypeReference } from './typescript-ast.js';
 import { CraftError } from '../utils/errors.js';
 import { bindingNames, validateEcmaEarlyErrors } from './ecmascript-early-errors.js';
 import { validateRegExpPattern } from './ecmascript-regexp.js';
@@ -137,7 +137,7 @@ export class EcmaParser {
   private validateCover(value: unknown): void {
     if (!value || typeof value !== 'object') return;
     if (Array.isArray(value)) { value.forEach(v => this.validateCover(v)); return; }
-    if ('kind' in value && (value.kind === 'TsTypeAnnotation' || value.kind === 'TsTypeAliasDeclaration')) return;
+    if ('kind' in value && (value.kind === 'TsTypeAnnotation' || value.kind === 'TsTypeAliasDeclaration' || value.kind === 'TsInterfaceDeclaration')) return;
     if ('kind' in value && value.kind === 'ObjectExpression') {
       const problem = this.coverErrors.get(value as EcmaObject);
       if (problem) this.error(problem.at, problem.message);
@@ -268,6 +268,10 @@ export class EcmaParser {
         if (!declarationsAllowed) this.error(first, 'Un alias de tipo necesita una lista de sentencias');
         return this.typeAlias(first, false);
       }
+    }
+    if (this.typescript && this.isWord('interface')) {
+      if (!declarationsAllowed) this.error(first, 'Una interfaz necesita una lista de sentencias');
+      return this.interfaceDeclaration(first, false, false);
     }
     if (this.isWord('let') || this.isWord('const') || this.isWord('var')) {
       if (!declarationsAllowed && !this.isWord('var')) {
@@ -567,7 +571,9 @@ export class EcmaParser {
   private exportDeclaration(): EcmaStatement {
     const first = this.word('export');
     if (this.typescript && this.peek().raw === 'type') return this.typeAlias(first, true);
+    if (this.typescript && this.isWord('interface')) return this.interfaceDeclaration(first, true, false);
     if (this.optionalWord('default')) {
+      if (this.typescript && this.isWord('interface')) return this.interfaceDeclaration(first, true, true);
       if (this.isWord('class')) {
         const declaration = this.classDeclaration(true);
         return this.node('ExportDefaultDeclaration', first, { declaration });
@@ -637,7 +643,29 @@ export class EcmaParser {
     return this.node('TsTypeAliasDeclaration', first, { id, type, exported });
   }
 
-  /** I.3.A–C: la gramática de tipos no pasa por la de expresiones.
+  private interfaceDeclaration(first: EcmaRange, exported: boolean, defaultExport: boolean): TsInterfaceDeclaration {
+    this.word('interface');
+    if (this.peek().lineBreakBefore) this.error(this.peek(), 'El nombre de la interfaz debe seguir a interface');
+    const id = this.identifier(this.expect(T.IDENTIFIER, 'Se esperaba un identificador de interfaz'));
+    const bases = this.optionalWord('extends') ? this.heritageTypes() : [];
+    const body = this.nestedType(this.peek(), () => this.objectType());
+    this.validateTypeDepth(body);
+    return this.node('TsInterfaceDeclaration', first, { id, extends: bases, body, exported, defaultExport });
+  }
+
+  /** I.3.D: solo referencias nominales/cualificadas, no expresiones ni
+   * argumentos genéricos. La resolución de nombres será del checker. */
+  private heritageTypes(): TsTypeReference[] {
+    const types: TsTypeReference[] = [];
+    do {
+      const first = this.peek();
+      if (tsKeywords.has(first.lexeme as TsKeyword)) this.error(first, 'Se esperaba una referencia de tipo en la herencia');
+      types.push(this.typeReference());
+    } while (this.match(T.COMMA) && !this.at(T.LBRACE));
+    return types;
+  }
+
+  /** I.3.A–D: la gramática de tipos no pasa por la de expresiones.
    * Intersección liga más fuerte que unión; [] más fuerte que ambas. */
   private annotation(): TsTypeAnnotation | undefined {
     if (!this.typescript || !this.at(T.COLON)) return undefined;
@@ -658,6 +686,11 @@ export class EcmaParser {
 
   private type(): TsType {
     const type = this.unionType();
+    this.validateTypeDepth(type);
+    return type;
+  }
+
+  private validateTypeDepth(type: TsType): void {
     const pending = [{ type, depth: 1 }];
     while (pending.length) {
       const { type: node, depth } = pending.pop()!;
@@ -686,7 +719,6 @@ export class EcmaParser {
           break;
       }
     }
-    return type;
   }
 
   private unionType(): TsType {
@@ -903,18 +935,22 @@ export class EcmaParser {
       this.take();
       return this.node('TsKeywordType', first, { name: first.raw as TsKeyword });
     }
+    if (this.optionalWord('this')) return this.node('TsThisType', first, {});
     const negative = this.match(T.MINUS);
     const token = this.peek();
     if ((negative ? [T.NUMBER, T.BIGINT] : [T.STRING, T.NUMBER, T.BIGINT, T.TRUE, T.FALSE]).includes(token.type)) {
       const literal = this.literal(this.take());
       return this.node('TsLiteralType', first, { literal, negative });
     }
-    if (!negative && first.type === T.IDENTIFIER) {
-      const name = [this.identifier(this.take())];
-      while (this.match(T.DOT)) name.push(this.identifierName());
-      return this.node('TsTypeReference', first, { name });
-    }
-    return this.error(token, 'Se esperaba un tipo TypeScript del subconjunto I.3.C');
+    if (!negative && first.type === T.IDENTIFIER) return this.typeReference();
+    return this.error(token, 'Se esperaba un tipo TypeScript del subconjunto I.3.D');
+  }
+
+  private typeReference(): TsTypeReference {
+    const first = this.expect(T.IDENTIFIER, 'Se esperaba una referencia de tipo');
+    const name = [this.identifier(first)];
+    while (this.match(T.DOT)) name.push(this.identifierName());
+    return this.node('TsTypeReference', first, { name });
   }
 
   private objectType(): TsObjectType {
@@ -1240,8 +1276,9 @@ export class EcmaParser {
     // La herencia se analiza en el ámbito exterior. Los privados de la
     // clase nueva solo se encuentran en su cuerpo (incluidas claves).
     const superClass = this.optionalWord('extends') ? this.chain(false) : null;
+    const implemented = this.typescript && this.optionalWord('implements') ? this.heritageTypes() : undefined;
     const body = this.classBody(superClass !== null);
-    return { first, fields: { id, superClass, body } };
+    return { first, fields: { id, superClass, body, ...(implemented ? { implements: implemented } : {}) } };
   }
 
   private classDeclaration(): EcmaClassDeclaration;

@@ -1,4 +1,4 @@
-import type { TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration } from './typescript-ast.js';
+import type { TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsInterfaceDeclaration, TsTypeReference } from './typescript-ast.js';
 import type { EcmaTemplateSegment, RegExpLexeme } from '../lexer/token.js';
 
 /**
@@ -243,11 +243,15 @@ export interface EcmaClassBody extends EcmaNode<'ClassBody'> {
 export interface EcmaClassExpression extends EcmaNode<'ClassExpression'> {
   id: EcmaIdentifier | null;
   superClass: EcmaExpression | null;
+  /** I.3.D: referencias de tipo; no se evalúan ni se emiten. */
+  implements?: TsTypeReference[];
   body: EcmaClassBody;
 }
 export interface EcmaDefaultClassDeclaration extends EcmaNode<'ClassDeclaration'> {
   id: EcmaIdentifier | null;
   superClass: EcmaExpression | null;
+  /** I.3.D: referencias de tipo; no se evalúan ni se emiten. */
+  implements?: TsTypeReference[];
   body: EcmaClassBody;
 }
 export interface EcmaClassDeclaration extends EcmaDefaultClassDeclaration {
@@ -429,6 +433,7 @@ export interface EcmaDebugger extends EcmaNode<'DebuggerStatement'> {}
 
 export type EcmaStatement =
   | TsTypeAliasDeclaration
+  | TsInterfaceDeclaration
   | EcmaVariableDeclaration | EcmaFunctionDeclaration | EcmaClassDeclaration | EcmaExportDeclaration
   | EcmaImportDeclaration | EcmaExportDefaultDeclaration | EcmaExportAllDeclaration
   | EcmaBlock | EcmaEmpty | EcmaExpressionStatement | EcmaIf | EcmaWhile

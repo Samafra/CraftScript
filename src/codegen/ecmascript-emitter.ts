@@ -105,12 +105,12 @@ class EcmaEmitter {
 
   private statements(nodes: readonly EcmaStatement[]): void {
     // Borrar declaraciones exclusivamente de tipo, sin introducir líneas
-    // ni mappings ficticios. Si un alias rompía el prólogo de directivas,
-    // borrar el alias no debe convertir el siguiente literal en directiva
+    // ni mappings ficticios. Si una declaración de tipo rompía el prólogo de directivas,
+    // borrarla no debe convertir el siguiente literal en directiva
     // ("use strict" con parámetros no simples produciría JS inválido).
     let prologue = true, erasedBarrier = false;
     for (const node of nodes) {
-      if (node.kind === 'TsTypeAliasDeclaration') {
+      if (node.kind === 'TsTypeAliasDeclaration' || node.kind === 'TsInterfaceDeclaration') {
         erasedBarrier ||= prologue;
         continue;
       }
@@ -126,7 +126,7 @@ class EcmaEmitter {
 
   private body(nodes: readonly EcmaStatement[]): void {
     this.write('{');
-    if (nodes.some(node => node.kind !== 'TsTypeAliasDeclaration')) {
+    if (nodes.some(node => node.kind !== 'TsTypeAliasDeclaration' && node.kind !== 'TsInterfaceDeclaration')) {
       this.write('\n');
       this.indent++;
       this.statements(nodes);
@@ -305,8 +305,9 @@ class EcmaEmitter {
   private statement(node: EcmaStatement, preventDirective = false): void {
     this.mark(node);
     switch (node.kind) {
+      case 'TsInterfaceDeclaration':
       case 'TsTypeAliasDeclaration':
-        return this.fail(node, 'Un alias de tipo solo puede emitirse en una lista de sentencias');
+        return this.fail(node, 'Una declaración de tipo solo puede emitirse en una lista de sentencias');
       case 'EmptyStatement': this.write(';'); return;
       case 'DebuggerStatement': this.write('debugger;'); return;
       case 'BlockStatement': this.block(node); return;

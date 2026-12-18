@@ -650,8 +650,8 @@ CLI/Vite/LSP usan el mismo parser y linker; las pruebas cubren
 declaraciones privadas/exportadas, exportación de valor homónima,
 módulos solo de tipos y referencia TypeScript 7.0.2. Todavía no se
 comprueban semánticamente tipos. I.3.C amplía las firmas de función;
-interfaces, genéricos e import/export de tipos mediante cláusulas siguen
-pendientes.
+I.3.D añade interfaces. Genéricos e import/export de tipos mediante
+cláusulas siguen pendientes.
 
 ### 2.20 Tipos de función y callbacks (I.3.C)
 
@@ -685,9 +685,33 @@ forma estructural. Se verifican tipos anidados y retornos de flecha,
 callbacks por defecto en funciones reales, tipos de constructor y
 firmas de objeto mediante TS 7.0.2, API, CLI, Vite, LSP y paquetes
 instalados. Genéricos, declaraciones de sobrecarga de implementación,
-interfaces/accesores, patrones de firma con expresiones y parámetros
+accesores, patrones de firma con expresiones y parámetros
 this de funciones de ejecución quedan pendientes. El corpus I.0,
 modo JS estricto y perfil nativo permanecen intactos.
+
+### 2.21 Interfaces TypeScript (I.3.D)
+
+`TsInterfaceDeclaration` conserva identificador, bases ordenadas
+(`TsTypeReference[]`), cuerpo `TsObjectType` y banderas export/default.
+Es una sentencia de tipo local o exportada, no una declaración de
+valor. El cuerpo usa el mismo parser y validación de altura que los
+tipos de objeto, reutilizando miembros y firmas. La lista de herencia
+acepta referencias simples/cualificadas sin argumentos genéricos;
+`TsThisType` distingue el tipo polimórfico del receptor de firma y
+la expresión runtime. Las clases y expresiones de clase conservan
+`implements?: TsTypeReference[]` de forma independiente de
+`superClass`; la primera se borra y la segunda conserva la evaluación.
+
+El emisor omite las interfaces de todas las listas de sentencias y
+mantiene la barrera de directivas I.3.B. Los early errors y el linker
+no registran sus nombres en el espacio de valor, ni siquiera en
+`export default interface`; los nombres homónimos de valor se
+mantienen. No se fusionan redeclaraciones ni se comprueban
+implementaciones, bases, tipos o ámbito semántico de this. El binder,
+checker, genéricos y cláusulas de import/export de tipos quedan
+pendientes. API, CLI, Vite, LSP y paquetes instalados usan el mismo
+motor; se compara la ejecución con TypeScript 7.0.2. El perfil nativo,
+MJS, modo ECMAScript estricto y corpus I.0 permanecen intactos.
 
 ## 3. Estructura del Repositorio
 

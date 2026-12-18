@@ -115,6 +115,7 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail): void 
     switch (value.kind) {
       // La comprobación de ámbitos de valores no resuelve tipos ni los
       // registra como bindings/exportaciones de ejecución.
+      case 'TsInterfaceDeclaration':
       case 'TsTypeAliasDeclaration':
       case 'TsTypeAnnotation': return;
       case 'VariableDeclaration': {

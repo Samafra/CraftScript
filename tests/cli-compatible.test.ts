@@ -358,3 +358,25 @@ it('I.3.C: CLI conserva AST de callbacks/firma y ejecuta el grafo con borrado de
   assert.equal(JSON.parse(bad.stdout)[0].filePath,dep);
   clean(temp);
 }));
+
+it('I.3.D: CLI conserva interfaces y clases en el AST y borra contratos de tipos al construir', () => fixture((dir,project,temp) => {
+  const main=join(project,'main.csc'), dep=join(project,'dep.csc'), only=join(project,'types.csc');
+  const source='import "./types.csc"; import {value} from "./dep.csc"; interface A { n:number } interface B extends A {} class Row implements B { n=value; } console.log(new Row().n);';
+  const dependency='export interface Only { n:number } export const value=42;';
+  file(main,source); file(dep,dependency); file(only,'export default interface Shape { x:number }');
+  const checked=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(checked.status,0,checked.stderr); assert.deepEqual(JSON.parse(checked.stdout),[]);
+  const ast=craft(dir,temp,'check',main,'--ast');
+  assert.equal(ast.status,0,ast.stderr); assert.match(ast.stdout,/TsInterfaceDeclaration/); assert.match(ast.stdout,/"implements"/);
+  const run=craft(dir,temp,'run',main);
+  assert.equal(run.status,0,run.stderr); assert.equal(run.stdout.trim(),'42');
+  const out=join(dir,'out'), built=craft(dir,temp,'build',main,'-o',out);
+  assert.equal(built.status,0,built.stderr);
+  assert.equal(execute(dir,temp,join(out,'main.mjs')).stdout.trim(),'42');
+  assert.deepEqual(JSON.parse(readFileSync(join(out,'main.mjs.map'),'utf8')).sourcesContent,[source]);
+  assert.doesNotMatch(readFileSync(join(out,'main.mjs'),'utf8'),/interface |implements /);
+  file(main,'import {Only} from "./dep.csc"; console.log(Only);');
+  const bad=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(bad.status,1,bad.stderr); assert.equal(JSON.parse(bad.stdout)[0].code,'MODULE_LINK_ERROR');
+  clean(temp);
+}));

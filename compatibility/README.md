@@ -268,7 +268,11 @@ se subdividen en entregas pequeñas y revisables.
   profundidad controladas, borrado y pruebas con TS 7.0.2, CLI/Vite/LSP
   y paquetes instalados. Sin checker de tipos.
 - **I.3.D — Interfaces TypeScript:** declaraciones de interfaces,
-  extensión y miembros reutilizando los tipos estructurales/firmas.
+  extensión múltiple y miembros reutilizando tipos estructurales/firmas,
+  exportación nombrada/default sin valor ESM, `implements` de clase
+  y tipo `this`. AST propio y borrado verificados en API/CLI/Vite/LSP,
+  paquetes instalados y comparación con TS 7.0.2. Sin fusión ni checker.
+- **I.3.E — Genéricos:** parámetros y argumentos de tipo.
 - **Siguientes entregas:** sintaxis y checker TypeScript, resolución,
   transformaciones/targets y demás herramientas. La API experimental no
   implica soporte de JSX ni React.

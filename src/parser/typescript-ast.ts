@@ -1,9 +1,10 @@
 import type { EcmaBindingTarget, EcmaIdentifier, EcmaLiteral, EcmaNode } from './ecmascript-ast.js';
 
-/** Sintaxis de tipos I.3.A–C. No representa tipos resueltos ni inferidos. */
+/** Sintaxis de tipos I.3.A–D. No representa tipos resueltos ni inferidos. */
 export type TsKeyword = 'any' | 'unknown' | 'never' | 'void' | 'undefined'
   | 'null' | 'boolean' | 'number' | 'string' | 'bigint' | 'symbol' | 'object';
 
+export interface TsThisType extends EcmaNode<'TsThisType'> {}
 export interface TsKeywordType extends EcmaNode<'TsKeywordType'> { name: TsKeyword }
 export interface TsTypeReference extends EcmaNode<'TsTypeReference'> { name: EcmaIdentifier[] }
 export interface TsArrayType extends EcmaNode<'TsArrayType'> { elementType: TsType }
@@ -76,7 +77,7 @@ export interface TsReadonlyType extends EcmaNode<'TsReadonlyType'> {
   type: TsTupleType | TsArrayType;
 }
 
-export type TsType = TsKeywordType | TsTypeReference | TsArrayType | TsParenthesizedType
+export type TsType = TsThisType | TsKeywordType | TsTypeReference | TsArrayType | TsParenthesizedType
   | TsUnionType | TsIntersectionType | TsLiteralType
   | TsObjectType | TsTupleType | TsReadonlyType | TsFunctionType | TsConstructorType;
 
@@ -96,4 +97,14 @@ export interface TsTypeAliasDeclaration extends EcmaNode<'TsTypeAliasDeclaration
   id: EcmaIdentifier;
   type: TsType;
   exported: boolean;
+}
+
+/** Contrato de tipo, sin binding de valor. Las redeclaraciones se conservan
+ * como nodos independientes hasta introducir el binder/checker. */
+export interface TsInterfaceDeclaration extends EcmaNode<'TsInterfaceDeclaration'> {
+  id: EcmaIdentifier;
+  extends: TsTypeReference[];
+  body: TsObjectType;
+  exported: boolean;
+  defaultExport: boolean;
 }

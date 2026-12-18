@@ -15,7 +15,8 @@ I.3.A añade las primeras anotaciones de tipos TypeScript al perfil compatible;
 I.3.B añade alias, tipos de objeto y tuplas; I.3.C añade tipos de función,
 constructores y firmas de llamada/método; I.3.D añade interfaces, herencia e
 implementación de contratos en clases; I.3.E incorpora genéricos en
-declaraciones, firmas y expresiones. El checker y la sintaxis completa
+declaraciones, firmas y expresiones; I.3.F incorpora tipos avanzados y
+operadores de tipo. El checker y la sintaxis completa
 siguen pendientes.
 
 En el clon del repositorio, `npm run audit:ecmascript` ejecuta la auditoría
@@ -633,7 +634,7 @@ Los comandos admiten entradas `.csc` y `.mjs`.
   de archivo y hardlinks. Se rechazan colisiones de mayúsculas/Unicode
   de forma conservadora para los sistemas de archivos de macOS.
   `--no-map` omite los nuevos mapas (no borra artefactos anteriores).
-- `--ast` muestra el AST original compatible (incluidas anotaciones y declaraciones de tipo I.3.A–E); `fmt` sigue reservado
+- `--ast` muestra el AST original compatible (incluidas anotaciones y declaraciones de tipo I.3.A–F); `fmt` sigue reservado
   porque el emisor todavía no preserva comentarios y trivia.
 
 ```sh
@@ -646,7 +647,7 @@ node dist/ejemplo-compatible/main.mjs
 
 Los comandos run y node imprimen `Perfil compatible: 42`. La API nativa
 histórica sigue reservada; Vite se integra en I.2.L y los diagnósticos
-del LSP en I.2.M. I.3.A–E añaden sintaxis de tipos (no checker); JSX, downlevel y resolución
+del LSP en I.2.M. I.3.A–F añaden sintaxis de tipos (no checker); JSX, downlevel y resolución
 estática de paquetes siguen pendientes.
 
 ### Consolidación ECMAScript (I.2.N)
@@ -695,8 +696,8 @@ Salida: `Sintaxis TypeScript: 42`.
 de tipos; `const n: number = "texto";` pasa el análisis sintáctico aunque
 TypeScript lo rechace semánticamente. Desde I.3.B se admiten alias, objetos
 y tuplas de tipo; I.3.C añade tipos de función y firmas, I.3.D interfaces
-e I.3.E genéricos. Aún no se admiten aserciones,
-importaciones de tipos ni cláusulas de exportación de tipos,
+e I.3.E genéricos; I.3.F añade operadores y tipos avanzados. Aún no se admiten aserciones,
+cláusulas explícitas de importación/exportación de tipos,
 anotaciones catch, modificadores TS, JSX/TSX ni la compilación de archivos
 TS/TSX como fuentes propias. En el brazo verdadero de un ternario, una
 flecha con retorno anotado pero parámetros no anotados requiere rodearse
@@ -739,7 +740,7 @@ Salida: `Tipos estructurales: 42`.
 **Límites:** I.3.B sigue siendo sintaxis y borrado, no comprueba
 asignaciones, nombres de tipos, restricciones de índices/tuplas ni
 modificadores semánticos. No admite aún propiedades de tipo sin
-anotación, claves calculadas, `import type`
+anotación, claves calculadas arbitrarias (I.3.F añade claves estáticas), `import type`
 ni `export type { … }`. I.3.C amplía las firmas de función/método/llamada;
 I.3.D reutiliza estas firmas en interfaces e I.3.E admite alias y firmas genéricos.
 El modo ECMAScript estricto, MJS y el perfil nativo no cambian.
@@ -880,12 +881,55 @@ Salida: `Genéricos TypeScript: 42`.
 
 **Límites:** no se resuelven ni sustituyen parámetros, no se infieren
 tipos ni se verifica la aridad, restricciones, defaults o varianza.
-Los tipos condicionales, mapeados, indexados y operadores avanzados
-de tipo, aserciones, JSX/TSX, declaraciones de sobrecarga de
+I.3.F añade tipos condicionales, mapeados, indexados y operadores avanzados
+de tipo. Aserciones, JSX/TSX, declaraciones de sobrecarga de
 implementación y cláusulas explícitas de import/export de tipos
 siguen pendientes. Las ambigüedades con expresiones se cubren con
 un subconjunto probado frente a TS 7.0.2; no se certifica todavía
 toda la gramática. ECMAScript estricto, MJS y perfil nativo no cambian.
+
+### Tipos avanzados y operadores de tipo (I.3.F)
+
+El parser propio reconoce tipos condicionales con `infer` (incluidas
+restricciones), acceso indexado, `keyof`, `unique`, consultas `typeof`,
+tipos mapeados con remapeo `as` y modificadores `readonly` y `?`
+(con signos + y -), plantillas de tipos y referencias de tipo
+`import("m").T` y `typeof import("m").valor`.
+
+```ts
+type Editable<T> = { -readonly [K in keyof T]-?: T[K] };
+type Elemento<T> = T extends readonly (infer U)[] ? U : never;
+type Getters<T> = { [K in keyof T as `leer${Capitalize<K & string>}`]: () => T[K] };
+type Evento<T> = `${keyof T & string}Actualizado`;
+type Modelo = import("./modelo.csc").Modelo;
+type Valor = Modelo["valor"];
+```
+
+El AST conserva la estructura, precedencia, rangos y grafía de los
+modificadores. Las referencias de tipo admiten atributos estáticos
+`with` y no provocan importación dinámica, carga ni enlace ESM.
+Los miembros de objetos e interfaces admiten claves calculadas
+estáticas: nombres simples/cualificados y literales de cadena/número.
+La emisión sigue borrando los tipos sin invocar TypeScript; los
+mapas apuntan a la fuente CSC original.
+
+```sh
+npm run build
+node build/cli.js run examples/tipos-avanzados-typescript/main.csc
+```
+
+Salida: `Tipos avanzados TypeScript: 42`.
+
+**Límites:** I.3.F reconoce sintaxis, no evalúa condicionales,
+inferencias, remapeos, operadores ni referencias de tipo. No resuelve
+ni comprueba imports exclusivamente de tipo, atributos ni nombres.
+Las claves calculadas arbitrarias y los miembros adicionales en
+un tipo mapeado quedan fuera del subconjunto. Las aserciones,
+predicados de tipo, cláusulas explícitas import/export de tipos,
+declaraciones restantes y JSX/TSX se abordarán en entregas posteriores.
+Se verifican los casos incorporados contra TS 7.0.2; no se certifica
+todavía toda la gramática. ECMAScript estricto, perfil nativo y
+corpus I.0 no cambian.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

@@ -612,7 +612,7 @@ el grafo resultante; no adquieren servicios de tipos. La referencia
 TypeScript 7.0.2 se usa solo para pruebas diferenciales. La auditoría
 JS I.2.N comprueba además identidad de AST y emisión para los casos JS
 aceptados en ambos modos. La fase I.3.B amplía esta base con tipos
-estructurales, I.3.D interfaces e I.3.E genéricos. Resolución/binder/checker,
+estructurales, I.3.D interfaces, I.3.E genéricos e I.3.F tipos avanzados. Resolución/binder/checker,
 JSX y transformaciones se reservan para fases posteriores. I.0 y el perfil
 nativo permanecen intactos.
 
@@ -745,6 +745,39 @@ tipo. No se resuelven todavía aridad, restricciones, sustitución,
 inferencia, defaults, varianza ni nombres. El corpus diferencial
 TypeScript 7.0.2 y las pruebas de API/CLI/Vite/LSP/paquetes validan
 los casos incorporados; I.0, modo JS y perfil nativo no cambian.
+
+### 2.23 Tipos avanzados y operadores de tipo (I.3.F)
+
+La entrada de tipos analiza condicionales con asociatividad derecha,
+por encima de la gramática de unión/intersección. Los operadores
+`keyof` y `unique` envuelven su operando con acceso indexado/array
+postfijo; `TsIndexedAccessType` conserva objeto e índice separados.
+`TsConditionalType` contiene prueba, restricción y ambas ramas.
+`TsInferType` conserva el nombre y la restricción opcional; el
+checkpoint de sintaxis de tipo distingue una restricción de un
+condicional sobre `infer`. La restricción de un condicional no
+admite directamente otro condicional sin agrupación, mientras
+los tipos anidados tienen su propio contexto.
+
+`TsMappedType` conserva parámetro, restricción, remapeo nullable,
+tipo de valor nullable y modificadores (ausente, plain, +, -).
+El parser distingue el inicio [K in ...] de una firma de índice
+[k: ...] y reconoce claves computadas estáticas en objetos e interfaces.
+`TsTemplateLiteralType` reutiliza el scanner contextual de plantillas
+pero analiza las sustituciones como tipos, no como expresiones.
+`TsTypeQuery` conserva un nombre de valor y sus argumentos de tipo;
+`TsImportType` distingue typeof, cualificación, argumentos y
+atributos estáticos. Estas referencias no crean solicitudes ESM,
+bindings ni dependencias runtime; su resolución se reserva al binder.
+
+La guarda de recursión y el recorrido de altura incluyen los nuevos
+nodos. El emisor y linker existentes omiten la información exclusivamente
+de tipo; no requieren una transformación nueva. API/CLI/Vite/LSP y los
+paquetes instalados prueban AST, mapas, borrado y diagnósticos; casos
+válidos se contrastan con TS 7.0.2 y Node. No se verifica inferencia,
+asignabilidad, remapeo ni resolución semántica. Las claves computadas
+arbitrarias y los miembros adicionales de mapeados quedan pendientes.
+Modo JS estricto, perfil nativo y corpus I.0 permanecen intactos.
 
 ## 3. Estructura del Repositorio
 

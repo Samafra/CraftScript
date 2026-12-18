@@ -313,3 +313,19 @@ it('I.3.E: Vite empaqueta llamadas, clases y flechas genéricas CSC e invalida t
   file(dep,'type Id<T extends>=T; export const value=42;');
   await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*dep\.csc/s);
 }));
+
+it('I.3.F: Vite empaqueta tipos condicionales y mapeados sin resolver import() de tipos', async () => fixture(async dir => {
+  const { main, dep }=project(dir);
+  const source='import {value} from "./con espacio/dep.csc"; type A=import("./missing.csc").Only; type M<T>={ [K in keyof T]:T[K] }; type R<T>=T extends {n:infer U}?U:never; const data:M<{n:number}>={n:value}; export const result:R<typeof data>=data.n*2;';
+  file(main,source);
+  file(dep,'type Keys<T>=keyof T; export const value=21;');
+  const built=await build(buildConfig(dir,main));
+  const output=Array.isArray(built)?built[0]:built;
+  assert.ok(output && 'output' in output);
+  const chunk=output.output.find(f=>f.type==='chunk');
+  assert.ok(chunk?.type==='chunk' && chunk.map);
+  assert.ok(chunk.map.sourcesContent?.includes(source));
+  assert.equal((await import('data:text/javascript,'+encodeURIComponent(chunk.code))).result,42);
+  file(dep,'type Keys<T>=T extends string?; export const value=21;');
+  await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*dep\.csc/s);
+}));

@@ -3,7 +3,7 @@ import { createContextualScanner, type ContextualScanner, type EcmaLexicalGoal }
 import type { ScannedToken } from '../compiler/scan.js';
 import { KEYWORDS, TokenType as T } from '../lexer/token.js';
 import type { TsKeyword, TsType, TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsObjectMember, TsObjectType, TsTupleElement, TsTupleType,
-  TsSignature, TsSignatureParameter, TsFunctionType, TsConstructorType, TsInterfaceDeclaration, TsTypeReference, TsTypeArgumentList, TsTypeParameterList, TsTypeParameter, TsTypeParameterModifier } from './typescript-ast.js';
+  TsSignature, TsSignatureParameter, TsFunctionType, TsConstructorType, TsInterfaceDeclaration, TsTypeReference, TsTypeArgumentList, TsTypeParameterList, TsTypeParameter, TsTypeParameterModifier, TsTypeQuery, TsImportType, TsImportTypeAttributes, TsInferType, TsMappedType, TsMappedModifier, TsTemplateLiteralType, TsPropertyKey } from './typescript-ast.js';
 import { CraftError } from '../utils/errors.js';
 import { bindingNames, validateEcmaEarlyErrors } from './ecmascript-early-errors.js';
 import { validateRegExpPattern } from './ecmascript-regexp.js';
@@ -508,9 +508,13 @@ export class EcmaParser {
   }
 
   private importAttributes(): EcmaImportAttribute[] {
+    if (!this.optionalWord('with')) return [];
+    return this.importAttributeEntries();
+  }
+
+  private importAttributeEntries(): EcmaImportAttribute[] {
     const attributes: EcmaImportAttribute[] = [];
-    if (!this.optionalWord('with')) return attributes;
-    this.expect(T.LBRACE, "Se esperaba '{' después de with");
+    this.expect(T.LBRACE, "Se esperaba '{' en los atributos de importación");
     const keys = new Set<string>();
     while (!this.at(T.RBRACE)) {
       const key = this.at(T.STRING) ? this.stringLiteral() : this.identifierName();
@@ -669,7 +673,7 @@ export class EcmaParser {
     return types;
   }
 
-  /** I.3.A–E: la gramática de tipos no pasa por la de expresiones.
+  /** I.3.A–F: la gramática de tipos no pasa por la de expresiones.
    * Intersección liga más fuerte que unión; [] más fuerte que ambas. */
   private annotation(): TsTypeAnnotation | undefined {
     if (!this.typescript || !this.at(T.COLON)) return undefined;
@@ -689,7 +693,7 @@ export class EcmaParser {
   }
 
   private type(): TsType {
-    const type = this.unionType();
+    const type = this.conditionalType();
     this.validateTypeDepth(type);
     return type;
   }
@@ -709,8 +713,21 @@ export class EcmaParser {
         if (signature.returnType) add(signature.returnType);
       };
       switch (node.kind) {
-        case 'TsTypeReference': node.typeArguments?.types.forEach(add); break;
+        case 'TsTypeReference':
+        case 'TsTypeQuery':
+        case 'TsImportType': node.typeArguments?.types.forEach(add); break;
         case 'TsArrayType': add(node.elementType); break;
+        case 'TsIndexedAccessType': add(node.objectType); add(node.indexType); break;
+        case 'TsTypeOperator': add(node.type); break;
+        case 'TsConditionalType':
+          add(node.checkType); add(node.extendsType); add(node.trueType); add(node.falseType); break;
+        case 'TsInferType': if (node.constraint) add(node.constraint); break;
+        case 'TsTemplateLiteralType': node.types.forEach(add); break;
+        case 'TsMappedType':
+          add(node.constraint);
+          if (node.nameType) add(node.nameType);
+          if (node.type) add(node.type);
+          break;
         case 'TsReadonlyType':
         case 'TsParenthesizedType': add(node.type); break;
         case 'TsUnionType':
@@ -829,17 +846,34 @@ export class EcmaParser {
     });
   }
 
-  private unionType(): TsType {
+  /** El condicional liga menos que unión/intersección. La rama false
+   * asocia a la derecha; extends no puede contener otro condicional
+   * sin agruparlo (los subtipos internos abren un contexto propio). */
+  private conditionalType(allowConditional = true): TsType {
+    const checkType = this.unionType(allowConditional);
+    if (!allowConditional || !this.isWord('extends') || this.peek().lineBreakBefore) return checkType;
+    return this.nestedType(checkType, () => {
+      this.word('extends');
+      const extendsType = this.conditionalType(false);
+      this.expect(T.QUESTION, "Se esperaba '?' en el tipo condicional");
+      const trueType = this.conditionalType();
+      this.expect(T.COLON, "Se esperaba ':' en el tipo condicional");
+      const falseType = this.conditionalType();
+      return this.node('TsConditionalType', checkType, { checkType, extendsType, trueType, falseType });
+    });
+  }
+
+  private unionType(allowConditional: boolean): TsType {
     // => retorna un tipo completo (incluida unión/intersección). Un tipo
     // de función usado como constituyente de unión/intersección necesita
     // paréntesis, igual que en TypeScript.
     if (this.startsSignatureType()) return this.signatureType();
     const start = this.peek();
     const leading = this.match(T.PIPE);
-    const first = this.intersectionType();
+    const first = this.intersectionType(allowConditional);
     if (!this.match(T.PIPE)) return leading ? this.node('TsUnionType', start, { types: [first] }) : first;
     const types = [first];
-    do { types.push(this.intersectionType()); } while (this.match(T.PIPE));
+    do { types.push(this.intersectionType(allowConditional)); } while (this.match(T.PIPE));
     return this.node('TsUnionType', start, { types });
   }
 
@@ -896,7 +930,7 @@ export class EcmaParser {
       const params = this.signatureParameters(construct);
       const generic = typeParameters ? { typeParameters } : {};
       this.expect(T.ARROW, "Se esperaba '=>' en el tipo de función");
-      const returnType = this.unionType();
+      const returnType = this.conditionalType();
       return construct
         ? this.node('TsConstructorType', first, { params, returnType, abstract, ...generic })
         : this.node('TsFunctionType', first, { params, returnType, ...generic });
@@ -976,7 +1010,7 @@ export class EcmaParser {
       let typeAnnotation: TsTypeAnnotation | null = null;
       if (this.at(T.COLON)) {
         const colon = this.take();
-        typeAnnotation = this.node('TsTypeAnnotation', colon, { type: this.unionType() });
+        typeAnnotation = this.node('TsTypeAnnotation', colon, { type: this.conditionalType() });
       }
       if (receiver && !typeAnnotation) this.error(first, 'El parámetro this requiere una anotación de tipo');
       if (this.at(T.ASSIGN)) this.error(this.peek(), 'Los parámetros de una firma de tipo no admiten inicializadores');
@@ -992,54 +1026,71 @@ export class EcmaParser {
   private objectSignature(construct = false): TsSignature {
     const typeParameters = this.maybeTypeParameters();
     const params = this.signatureParameters(construct);
-    const returnType = this.match(T.COLON) ? this.unionType() : null;
+    const returnType = this.match(T.COLON) ? this.conditionalType() : null;
     return { params, returnType, ...(typeParameters ? { typeParameters } : {}) };
   }
 
-  private intersectionType(): TsType {
+  private intersectionType(allowConditional: boolean): TsType {
     const start = this.peek();
     const leading = this.match(T.AMP);
-    const first = this.postfixType();
+    const first = this.typeOperator(allowConditional);
     if (!this.match(T.AMP)) return leading ? this.node('TsIntersectionType', start, { types: [first] }) : first;
     const types = [first];
-    do { types.push(this.postfixType()); } while (this.match(T.AMP));
+    do { types.push(this.typeOperator(allowConditional)); } while (this.match(T.AMP));
     return this.node('TsIntersectionType', start, { types });
   }
 
-  private postfixType(): TsType {
+  /** Los operadores prefijos se aplican al acceso indexado/array
+   * completo; la unión/intersección los consume como un solo operando. */
+  private typeOperator(allowConditional: boolean): TsType {
     const first = this.peek();
-    // readonly es operador de tipo (no modificador de valores). Afecta
-    // al array/tupla completo, con la misma precedencia que los sufijos.
-    if (first.raw === 'readonly') {
+    if (first.raw === 'readonly' || first.raw === 'keyof' || first.raw === 'unique') {
       this.take();
-      const type = this.nestedType(first, () => this.postfixType());
-      if (type.kind !== 'TsTupleType' && type.kind !== 'TsArrayType') {
-        this.error(first, 'readonly requiere una tupla o un array');
+      const type = this.nestedType(first, () => this.typeOperator(allowConditional));
+      if (first.raw === 'readonly') {
+        if (type.kind !== 'TsTupleType' && type.kind !== 'TsArrayType') {
+          this.error(first, 'readonly requiere una tupla o un array');
+        }
+        return this.node('TsReadonlyType', first, { type });
       }
-      return this.node('TsReadonlyType', first, { type });
+      return this.node('TsTypeOperator', first, { operator: first.raw as 'keyof' | 'unique', type });
     }
-    let type = this.primaryType();
+    return this.postfixType(allowConditional);
+  }
+
+  private postfixType(allowConditional: boolean): TsType {
+    let type = this.primaryType(allowConditional);
     let dimensions = 0;
-    while (this.at(T.LBRACKET) && !this.peek().lineBreakBefore && this.following().type === T.RBRACKET) {
-      if (++dimensions > 128) this.error(this.peek(), 'Anidamiento excesivo de tipos');
-      this.take();
-      this.take();
-      type = this.node('TsArrayType', type, { elementType: type });
+    while (this.at(T.LBRACKET) && !this.peek().lineBreakBefore) {
+      const first = this.take();
+      if (++dimensions > 128) this.error(first, 'Anidamiento excesivo de tipos');
+      if (this.match(T.RBRACKET)) type = this.node('TsArrayType', type, { elementType: type });
+      else {
+        const indexType = this.nestedType(first, () => this.conditionalType());
+        this.expect(T.RBRACKET, "Se esperaba ']' después del tipo de índice");
+        type = this.node('TsIndexedAccessType', type, { objectType: type, indexType });
+      }
     }
     return type;
   }
 
-  private primaryType(): TsType {
+  private primaryType(allowConditional: boolean): TsType {
     const first = this.peek();
-    if (this.startsSignatureType()) this.error(first, 'Un tipo de función o constructor en unión/intersección o bajo readonly requiere paréntesis');
+    if (this.startsSignatureType()) this.error(first, 'Un tipo de función o constructor en unión/intersección o bajo un operador requiere paréntesis');
+    if (first.raw === 'infer') return this.inferType(allowConditional);
+    if (first.raw === 'typeof') return this.typeQuery();
+    if (first.raw === 'import') return this.importType(first, false);
+    if (first.type === T.TEMPLATE_HEAD || first.type === T.TEMPLATE_NO_SUBSTITUTION) {
+      return this.nestedType(first, () => this.templateLiteralType());
+    }
     if (this.match(T.LPAREN)) {
       return this.nestedType(first, () => {
-        const type = this.unionType();
+        const type = this.conditionalType();
         this.expect(T.RPAREN, "Se esperaba ')' después del tipo");
         return this.node('TsParenthesizedType', first, { type });
       });
     }
-    if (this.at(T.LBRACE)) return this.nestedType(first, () => this.objectType());
+    if (this.at(T.LBRACE)) return this.nestedType(first, () => this.startsMappedType() ? this.mappedType() : this.objectType());
     if (this.at(T.LBRACKET)) return this.nestedType(first, () => this.tupleType());
     if (first.raw === first.lexeme && tsKeywords.has(first.raw as TsKeyword) &&
         this.isWord(first.raw, first)) {
@@ -1054,7 +1105,91 @@ export class EcmaParser {
       return this.node('TsLiteralType', first, { literal, negative });
     }
     if (!negative && first.type === T.IDENTIFIER) return this.typeReference();
-    return this.error(token, 'Se esperaba un tipo TypeScript del subconjunto I.3.E');
+    return this.error(token, 'Se esperaba un tipo TypeScript del subconjunto I.3.F');
+  }
+
+  /** infer U extends X es una restricción dentro del extends de un
+   * condicional; fuera, el ? siguiente puede pertenecer al condicional
+   * exterior. Especular solo con tipos y restaurar el cursor en ese caso. */
+  private inferType(allowConditional: boolean): TsInferType {
+    const first = this.word('infer');
+    const token = this.expect(T.IDENTIFIER, 'Se esperaba un identificador después de infer');
+    if (tsKeywords.has(token.lexeme as TsKeyword)) this.error(token, 'No se permite un tipo primitivo como parámetro inferido');
+    const id = this.identifier(token);
+    let constraint: TsType | null = null;
+    if (this.isWord('extends')) {
+      const parseConstraint = () => {
+        this.word('extends');
+        return this.nestedType(first, () => this.conditionalType(false));
+      };
+      constraint = allowConditional
+        ? this.tryTypeSyntax(() => {
+            const type = parseConstraint();
+            return this.at(T.QUESTION) ? undefined : type;
+          }) ?? null
+        : parseConstraint();
+    }
+    return this.node('TsInferType', first, { id, constraint });
+  }
+
+  /** Nombre de valor en una consulta typeof o una clave de tipo. No
+   * consume llamadas, índices runtime, nombres privados ni expresiones. */
+  private typeValueName(): EcmaIdentifier[] {
+    const first = this.at(T.THIS) ? this.word('this') : this.expect(T.IDENTIFIER, 'Se esperaba un nombre de valor');
+    const name = [this.identifier(first)];
+    while (this.match(T.DOT)) name.push(this.identifierName());
+    return name;
+  }
+
+  private typeQuery(): TsTypeQuery | TsImportType {
+    const first = this.word('typeof');
+    if (this.peek().raw === 'import') return this.importType(first, true);
+    const name = this.typeValueName();
+    const typeArguments = this.atTypeOpen() && !this.peek().lineBreakBefore ? this.typeArguments() : undefined;
+    return this.node('TsTypeQuery', first, { name, ...(typeArguments ? { typeArguments } : {}) });
+  }
+
+  private importType(first: EcmaRange, isTypeOf: boolean): TsImportType {
+    this.word('import');
+    this.expect(T.LPAREN, "Se esperaba '(' en import de tipo");
+    const source = this.stringLiteral();
+    let attributes: TsImportTypeAttributes | undefined;
+    if (this.match(T.COMMA)) {
+      const start = this.expect(T.LBRACE, "Se esperaba '{' para los atributos de import de tipo");
+      this.word('with');
+      this.expect(T.COLON, "Se esperaba ':' después de with");
+      const entries = this.importAttributeEntries();
+      this.match(T.COMMA);
+      this.expect(T.RBRACE, "Se esperaba '}' después de los atributos");
+      attributes = this.node('TsImportTypeAttributes', start, { attributes: entries });
+      this.match(T.COMMA);
+    }
+    this.expect(T.RPAREN, "Se esperaba ')' en import de tipo");
+    const qualifier: EcmaIdentifier[] = [];
+    while (this.match(T.DOT)) qualifier.push(this.identifierName());
+    const typeArguments = this.atTypeOpen() && !this.peek().lineBreakBefore ? this.typeArguments() : undefined;
+    return this.node('TsImportType', first, { source, qualifier, isTypeOf,
+      ...(typeArguments ? { typeArguments } : {}), ...(attributes ? { attributes } : {}) });
+  }
+
+  /** El objetivo template-tail se selecciona solo tras analizar un tipo
+   * completo de sustitución. Nunca pasa por la gramática de valores. */
+  private templateLiteralType(): TsTemplateLiteralType {
+    const first = this.take();
+    const quasis: EcmaTemplateElement[] = [];
+    const types: TsType[] = [];
+    let segment = first;
+    while (true) {
+      const tail = segment.type === T.TEMPLATE_TAIL || segment.type === T.TEMPLATE_NO_SUBSTITUTION;
+      const value = segment.templateSegment!;
+      if (value.cooked === null) this.error(segment, 'Escape no válido en plantilla de tipo');
+      quasis.push(this.node('TemplateElement', segment, { ...value, tail }, segment));
+      if (tail) break;
+      types.push(this.conditionalType());
+      this.expectTemplateTail();
+      segment = this.take('template-tail');
+    }
+    return this.node('TsTemplateLiteralType', first, { quasis, types });
   }
 
   private typeReference(): TsTypeReference {
@@ -1063,6 +1198,49 @@ export class EcmaParser {
     while (this.match(T.DOT)) name.push(this.identifierName());
     const typeArguments = this.atTypeOpen() && !this.peek().lineBreakBefore ? this.typeArguments() : undefined;
     return this.node('TsTypeReference', first, { name, ...(typeArguments ? { typeArguments } : {}) });
+  }
+
+  /** Distinguir [K in T] de [k: T] y [Symbol.iterator] sin
+   * consumir miembros ni ejecutar la gramática de expresiones. */
+  private startsMappedType(): boolean {
+    const mark = this.scanner.checkpoint();
+    try {
+      this.scanner.next(); // {
+      const prefix = this.scanner.peek();
+      if (prefix.type === T.PLUS || prefix.type === T.MINUS) {
+        this.scanner.next();
+        if (this.scanner.next().raw !== 'readonly') return false;
+      } else if (prefix.raw === 'readonly') this.scanner.next();
+      if (this.scanner.next().type !== T.LBRACKET) return false;
+      if (this.scanner.next().type !== T.IDENTIFIER) return false;
+      return this.scanner.peek().raw === 'in';
+    } catch (error) {
+      if (!(error instanceof CraftError)) throw error;
+      return false;
+    } finally { this.scanner.restore(mark); }
+  }
+
+  private mappedModifier(word: 'readonly' | '?'): TsMappedModifier {
+    const sign = this.at(T.PLUS) || this.at(T.MINUS) ? this.take().raw as '+' | '-' : null;
+    const matched = word === '?' ? this.match(T.QUESTION) : this.optionalWord('readonly');
+    if (sign && !matched) this.error(this.peek(), `Se esperaba '${word}' después del modificador del tipo mapeado`);
+    return matched ? sign ?? 'plain' : null;
+  }
+
+  private mappedType(): TsMappedType {
+    const first = this.expect(T.LBRACE, "Se esperaba '{' en el tipo mapeado");
+    const readonlyModifier = this.mappedModifier('readonly');
+    this.expect(T.LBRACKET, "Se esperaba '[' en el tipo mapeado");
+    const parameter = this.identifier(this.expect(T.IDENTIFIER, 'Se esperaba el parámetro del tipo mapeado'));
+    this.word('in');
+    const constraint = this.conditionalType();
+    const nameType = this.optionalWord('as') ? this.conditionalType() : null;
+    this.expect(T.RBRACKET, "Se esperaba ']' en el tipo mapeado");
+    const optionalModifier = this.mappedModifier('?');
+    const type = this.match(T.COLON) ? this.conditionalType() : null;
+    this.match(T.SEMICOLON);
+    this.expect(T.RBRACE, "Se esperaba '}' al cerrar el tipo mapeado");
+    return this.node('TsMappedType', first, { parameter, constraint, nameType, readonlyModifier, optionalModifier, type });
   }
 
   private objectType(): TsObjectType {
@@ -1090,18 +1268,33 @@ export class EcmaParser {
         this.word('new');
         const signature = this.nestedType(member, () => this.objectSignature(true));
         members.push(this.node('TsConstructSignature', member, signature));
-      } else if (this.match(T.LBRACKET)) {
-        const parameter = this.identifier(this.expect(T.IDENTIFIER, 'Se esperaba un nombre de índice'));
-        this.expect(T.COLON, "Se esperaba ':' en la firma de índice");
-        const keyType = this.unionType();
-        this.expect(T.RBRACKET, "Se esperaba ']' en la firma de índice");
-        this.expect(T.COLON, "Se esperaba ':' después de la firma de índice");
-        const type = this.unionType();
-        members.push(this.node('TsIndexSignature', member, { parameter, keyType, type, readonly }));
       } else {
-        const token = this.peek();
-        const key = token.type === T.STRING || token.type === T.NUMBER
-          ? this.literal(this.take()) : this.identifierName();
+        let key: TsPropertyKey;
+        if (this.at(T.LBRACKET)) {
+          const bracket = this.take();
+          if (this.at(T.IDENTIFIER) && this.following().type === T.COLON) {
+            const parameter = this.identifier(this.take());
+            this.take(); // :
+            const keyType = this.conditionalType();
+            this.expect(T.RBRACKET, "Se esperaba ']' en la firma de índice");
+            this.expect(T.COLON, "Se esperaba ':' después de la firma de índice");
+            const type = this.conditionalType();
+            members.push(this.node('TsIndexSignature', member, { parameter, keyType, type, readonly }));
+            if (this.match(T.SEMICOLON) || this.match(T.COMMA)) continue;
+            if (!this.at(T.RBRACE) && !this.peek().lineBreakBefore) this.error(this.peek(), 'Se esperaba un separador entre miembros del tipo de objeto');
+            continue;
+          }
+          // Solo claves estáticas de tipo, no expresiones arbitrarias.
+          const token = this.peek();
+          const value = token.type === T.STRING || token.type === T.NUMBER
+            ? this.literal(this.take()) : this.typeValueName();
+          this.expect(T.RBRACKET, "Se esperaba ']' después de la clave calculada de tipo");
+          key = this.node('TsComputedTypeKey', bracket, { value });
+        } else {
+          const token = this.peek();
+          key = token.type === T.STRING || token.type === T.NUMBER
+            ? this.literal(this.take()) : this.identifierName();
+        }
         const optional = this.match(T.QUESTION);
         if (this.at(T.LPAREN) || this.at(T.LT)) {
           if (readonly) this.error(member, 'readonly solo se admite en propiedades e índices de tipo');
@@ -1109,7 +1302,7 @@ export class EcmaParser {
           members.push(this.node('TsMethodSignature', member, { key, optional, ...signature }));
         } else {
           this.expect(T.COLON, "Se esperaba ':' después de la propiedad de tipo");
-          const type = this.unionType();
+          const type = this.conditionalType();
           members.push(this.node('TsPropertySignature', member, { key, type, readonly, optional }));
         }
       }
@@ -1146,7 +1339,7 @@ export class EcmaParser {
       const start = this.peek();
       const rest = this.match(T.SPREAD);
       const named = this.tupleLabel();
-      const type = this.unionType();
+      const type = this.conditionalType();
       const optional = named ? named.optional : this.match(T.QUESTION);
       if (optional && rest) this.error(start, 'Un elemento rest de tupla no puede ser opcional');
       elements.push(this.node('TsTupleElement', start, { label: named?.label ?? null, type, optional, rest }));
@@ -2191,7 +2384,7 @@ export function parseEcmaSource(source: string, filePath: string): EcmaProgram {
   return new EcmaParser(source, filePath).parse();
 }
 
-/** API sintáctica TypeScript I.3.A–E. No comprueba tipos. */
+/** API sintáctica TypeScript I.3.A–F. No comprueba tipos. */
 export function parseTypeScriptSource(source: string, filePath: string): EcmaProgram {
   return new EcmaParser(source, filePath, true).parse();
 }

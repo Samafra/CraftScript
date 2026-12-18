@@ -244,6 +244,17 @@ assert.deepEqual([...genericModule.exports.keys()], ['id', 'result']);
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(genericModule.code))).result, 42);
 assert.deepEqual(genericModule.map.sourcesContent, [genericSource]);
 assert.throws(() => parseEcmaSource(genericSource, 'virtual.csc'), CraftError);
+const advancedSource = 'export type M<T>={-readonly [K in keyof T]-?:T[K]}; type R<T>=T extends {n:infer U}?U:never; type Only=typeof import("./missing.csc").value; const data:M<{n:number}>={n:21}; export const result:R<typeof data>=data.n*2;';
+const advancedAst = parseTypeScriptSource(advancedSource, 'virtual.csc');
+assert.equal(advancedAst.body[0].type.kind, 'TsMappedType');
+assert.equal(advancedAst.body[0].type.type.kind, 'TsIndexedAccessType');
+assert.equal(advancedAst.body[1].type.kind, 'TsConditionalType');
+assert.equal(advancedAst.body[2].type.kind, 'TsImportType');
+const advancedModule = createCompatibleCompiler().compileSource(advancedSource, 'virtual.csc');
+assert.deepEqual([...advancedModule.exports.keys()], ['result']);
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(advancedModule.code))).result, 42);
+assert.deepEqual(advancedModule.map.sourcesContent, [advancedSource]);
+assert.throws(() => parseEcmaSource(advancedSource, 'virtual.csc'), CraftError);
 const genericScanner = createContextualScanner('<<T>>=x', 'virtual.csc');
 assert.equal(genericScanner.peek().raw, '<<');
 assert.equal(genericScanner.next('type-open').raw, '<');
@@ -378,6 +389,8 @@ import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadPr
   scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType, type ScannedToken,
   type EcmaEmitOptions, type EcmaEmitResult, type EcmaSourceEmission, type TsType, type TsTypeAnnotation, type TsParameterSyntax,
   type TsTypeParameterList, type TsTypeParameter, type TsTypeArgumentList, type TsInstantiationExpression, type TsTypeParameterModifier,
+  type TsIndexedAccessType, type TsTypeOperator, type TsTypeQuery, type TsImportType, type TsImportTypeAttributes,
+  type TsConditionalType, type TsInferType, type TsTemplateLiteralType, type TsMappedType, type TsMappedModifier, type TsComputedTypeKey, type TsPropertyKey,
   type TsInterfaceDeclaration, type TsThisType, type TsTypeReference, type TsTypeAliasDeclaration, type TsObjectType, type TsPropertySignature, type TsIndexSignature, type TsObjectMember,
   type TsTupleType, type TsTupleElement, type TsReadonlyType,
   type TsSignature, type TsSignatureParameter, type TsFunctionType, type TsConstructorType,
@@ -457,6 +470,29 @@ const genericVariable = genericTree.body[1];
 if (genericVariable.kind !== 'VariableDeclaration' || genericVariable.declarations[0].init?.kind !== 'TsInstantiationExpression') throw Error('specialization');
 const genericInstantiation: TsInstantiationExpression = genericVariable.declarations[0].init;
 const genericArguments: TsTypeArgumentList = genericInstantiation.typeArguments;
+const advancedTree = parseTypeScriptSource('type A<T>={-readonly [K in keyof T]-?:T[K]}; type B=T extends infer U?U:never; type C=typeof ns.value; type D=import("m",{with:{type:"json"}}).X; type E=\`x\${string}\`; type F={ [sym]:number };', 'virtual.csc');
+const [advancedA, advancedB, advancedC, advancedD, advancedE, advancedF] = advancedTree.body;
+if (advancedA.kind !== 'TsTypeAliasDeclaration' || advancedA.type.kind !== 'TsMappedType') throw Error('mapped');
+const advancedMapped: TsMappedType = advancedA.type;
+const advancedModifier: TsMappedModifier = advancedMapped.readonlyModifier;
+if (advancedMapped.type?.kind !== 'TsIndexedAccessType' || advancedMapped.constraint.kind !== 'TsTypeOperator') throw Error('mapped members');
+const advancedIndex: TsIndexedAccessType = advancedMapped.type;
+const advancedOperator: TsTypeOperator = advancedMapped.constraint;
+if (advancedB.kind !== 'TsTypeAliasDeclaration' || advancedB.type.kind !== 'TsConditionalType' || advancedB.type.extendsType.kind !== 'TsInferType') throw Error('conditional');
+const advancedConditional: TsConditionalType = advancedB.type;
+const advancedInfer: TsInferType = advancedB.type.extendsType;
+if (advancedC.kind !== 'TsTypeAliasDeclaration' || advancedC.type.kind !== 'TsTypeQuery') throw Error('query');
+const advancedQuery: TsTypeQuery = advancedC.type;
+if (advancedD.kind !== 'TsTypeAliasDeclaration' || advancedD.type.kind !== 'TsImportType' || !advancedD.type.attributes) throw Error('import type');
+const advancedImport: TsImportType = advancedD.type;
+const advancedAttributes: TsImportTypeAttributes = advancedD.type.attributes;
+if (advancedE.kind !== 'TsTypeAliasDeclaration' || advancedE.type.kind !== 'TsTemplateLiteralType') throw Error('template');
+const advancedTemplate: TsTemplateLiteralType = advancedE.type;
+if (advancedF.kind !== 'TsTypeAliasDeclaration' || advancedF.type.kind !== 'TsObjectType') throw Error('object');
+const advancedMember = advancedF.type.members[0];
+if (advancedMember.kind !== 'TsPropertySignature' || advancedMember.key.kind !== 'TsComputedTypeKey') throw Error('computed');
+const advancedKey: TsComputedTypeKey = advancedMember.key;
+const advancedPropertyKey: TsPropertyKey = advancedKey;
 const ast: EcmaProgram = parseEcmaSource('const n=2 ** 3;', 'virtual.ts');
 const emitOptions: EcmaEmitOptions = {outputFile:'output.mjs'};
 const emission: EcmaSourceEmission = emitEcmaSource('const n=2 ** 3;', 'virtual.ts', emitOptions);
@@ -696,6 +732,15 @@ const genericOutput = Array.isArray(genericOutputs) ? genericOutputs[0] : generi
 const genericChunk = genericOutput.output.find(file => file.type === 'chunk');
 assert.ok(genericChunk.map.sourcesContent.includes(genericSource));
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(genericChunk.code))).result, 42);
+writeFileSync(join(root, 'dep.csc'), 'export const value=21;');
+const advancedSource = 'import {value} from "./dep.csc"; type A=import("./missing.csc").Only; type M<T>={ [K in keyof T]:T[K] }; type R<T>=T extends {n:infer U}?U:never; const data:M<{n:number}>={n:value}; export const result:R<typeof data>=data.n*2;';
+writeFileSync(join(root, 'main.csc'), advancedSource);
+const advancedOutputs = await build(config);
+const advancedOutput = Array.isArray(advancedOutputs) ? advancedOutputs[0] : advancedOutputs;
+const advancedChunk = advancedOutput.output.find(file => file.type === 'chunk');
+assert.ok(advancedChunk.map.sourcesContent.includes(advancedSource));
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(advancedChunk.code))).result, 42);
+
 process.stdout.write('Vite OK');
 `);
   assert.equal(successful(node([script], install), 'Vite y adaptador instalado'), 'Vite OK');
@@ -926,7 +971,20 @@ main();\n`);
   assert.equal(successful(node([join(genericOut, 'main.mjs')], workspace), 'JS de genéricos instalado').trim(), expectedGenerics);
   assert.deepEqual(JSON.parse(readFileSync(join(genericOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(genericMain, 'utf8')]);
   assert.ok(!readFileSync(join(genericOut, 'modelo.mjs'), 'utf8').includes('Transformador'));
-  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain };
+  const advancedDir = join(workspace, 'compatible-advanced');
+  mkdirSync(advancedDir);
+  for (const name of ['craftscript.json', 'main.csc', 'modelo.csc']) {
+    writeFileSync(join(advancedDir, name), readFileSync(join(root, 'examples', 'tipos-avanzados-typescript', name)));
+  }
+  const advancedMain = join(advancedDir, 'main.csc');
+  const expectedAdvanced = 'Tipos avanzados TypeScript: 42';
+  assert.equal(successful(run('run', advancedMain), 'ejemplo tipos avanzados instalado').trim(), expectedAdvanced);
+  const advancedOut = join(workspace, 'advanced-output');
+  successful(run('build', advancedMain, '-o', advancedOut), 'build tipos avanzados instalado');
+  assert.equal(successful(node([join(advancedOut, 'main.mjs')], workspace), 'JS de tipos avanzados instalado').trim(), expectedAdvanced);
+  assert.deepEqual(JSON.parse(readFileSync(join(advancedOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(advancedMain, 'utf8')]);
+  assert.ok(!readFileSync(join(advancedOut, 'main.mjs'), 'utf8').includes('keyof'));
+  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain };
 }
 
 function smokeVsix(extensionRoot, workspace, fixture) {
@@ -943,6 +1001,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const callbackUri = pathToFileURL(fixture.callbackMain).href;
   const interfaceUri = pathToFileURL(fixture.interfaceMain).href;
   const genericUri = pathToFileURL(fixture.genericMain).href;
+  const advancedUri = pathToFileURL(fixture.advancedMain).href;
   const badUri = pathToFileURL(fixture.bad).href;
   const badDefaultUri = pathToFileURL(fixture.badDefault).href;
   const badCallbackUri = pathToFileURL(fixture.badCallback).href;
@@ -983,6 +1042,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
       open(callbackUri, readFileSync(fixture.callbackMain, 'utf8')),
       open(interfaceUri, readFileSync(fixture.interfaceMain, 'utf8')),
       open(genericUri, readFileSync(fixture.genericMain, 'utf8')),
+      open(advancedUri, readFileSync(fixture.advancedMain, 'utf8')),
       open(dependencyUri, 'export const other=1;'),
       { jsonrpc: '2.0', method: 'textDocument/didChange', params: {
         textDocument: { uri: dependencyUri }, contentChanges: [{ text: 'export const factor=2;' }],
@@ -1042,6 +1102,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   assert.deepEqual(diagnostics(callbackUri), []);
   assert.deepEqual(diagnostics(interfaceUri), []);
   assert.deepEqual(diagnostics(genericUri), []);
+  assert.deepEqual(diagnostics(advancedUri), []);
   assert.deepEqual(responses.find(r => r.id === 11)?.error?.data, fixture.blockedDiagnostic);
   const compatibleHistory = responses.filter(r =>
     r.method === 'textDocument/publishDiagnostics' && r.params.uri === compatibleUri).map(r => r.params.diagnostics);

@@ -1,6 +1,6 @@
-import type { EcmaBindingTarget, EcmaIdentifier, EcmaLiteral, EcmaNode } from './ecmascript-ast.js';
+import type { EcmaBindingTarget, EcmaIdentifier, EcmaLiteral, EcmaNode, EcmaStringLiteral, EcmaImportAttribute, EcmaTemplateElement } from './ecmascript-ast.js';
 
-/** Sintaxis de tipos I.3.A–E. No representa tipos resueltos ni inferidos. */
+/** Sintaxis de tipos I.3.A–F. No representa tipos resueltos ni inferidos. */
 export type TsKeyword = 'any' | 'unknown' | 'never' | 'void' | 'undefined'
   | 'null' | 'boolean' | 'number' | 'string' | 'bigint' | 'symbol' | 'object';
 
@@ -40,6 +40,55 @@ export interface TsInstantiationExpression extends EcmaNode<'TsInstantiationExpr
   typeArguments: TsTypeArgumentList;
 }
 export interface TsArrayType extends EcmaNode<'TsArrayType'> { elementType: TsType }
+/** Acceso a un tipo por su clave, no una lectura de propiedad runtime. */
+export interface TsIndexedAccessType extends EcmaNode<'TsIndexedAccessType'> {
+  objectType: TsType;
+  indexType: TsType;
+}
+export interface TsTypeOperator extends EcmaNode<'TsTypeOperator'> {
+  operator: 'keyof' | 'unique';
+  type: TsType;
+}
+/** Consulta de tipo de un nombre de valor; no evalúa el nombre. */
+export interface TsTypeQuery extends EcmaNode<'TsTypeQuery'>, TsGenericUse {
+  name: EcmaIdentifier[];
+}
+export interface TsImportTypeAttributes extends EcmaNode<'TsImportTypeAttributes'> {
+  attributes: EcmaImportAttribute[];
+}
+/** Referencia a un módulo desde el espacio de tipos. No crea una
+ * solicitud ESM ni provoca un import dinámico. */
+export interface TsImportType extends EcmaNode<'TsImportType'>, TsGenericUse {
+  source: EcmaStringLiteral;
+  qualifier: EcmaIdentifier[];
+  isTypeOf: boolean;
+  attributes?: TsImportTypeAttributes;
+}
+export interface TsConditionalType extends EcmaNode<'TsConditionalType'> {
+  checkType: TsType;
+  extendsType: TsType;
+  trueType: TsType;
+  falseType: TsType;
+}
+export interface TsInferType extends EcmaNode<'TsInferType'> {
+  id: EcmaIdentifier;
+  constraint: TsType | null;
+}
+export interface TsTemplateLiteralType extends EcmaNode<'TsTemplateLiteralType'> {
+  quasis: EcmaTemplateElement[];
+  types: TsType[];
+}
+/** Una ausencia conserva el modificador de origen al mapear; plain,
+ * + y - preservan la grafía explícita sin aplicar todavía semántica. */
+export type TsMappedModifier = 'plain' | '+' | '-' | null;
+export interface TsMappedType extends EcmaNode<'TsMappedType'> {
+  parameter: EcmaIdentifier;
+  constraint: TsType;
+  nameType: TsType | null;
+  readonlyModifier: TsMappedModifier;
+  optionalModifier: TsMappedModifier;
+  type: TsType | null;
+}
 export interface TsParenthesizedType extends EcmaNode<'TsParenthesizedType'> { type: TsType }
 export interface TsUnionType extends EcmaNode<'TsUnionType'> { types: TsType[] }
 export interface TsIntersectionType extends EcmaNode<'TsIntersectionType'> { types: TsType[] }
@@ -47,10 +96,15 @@ export interface TsLiteralType extends EcmaNode<'TsLiteralType'> {
   literal: EcmaLiteral;
   negative: boolean;
 }
-/** Las claves de propiedades son nombres/literales, no expresiones
- * calculadas de ejecución. Los índices expresan una firma, no un acceso. */
+/** Subconjunto de clave calculada exclusivamente de tipo: referencias
+ * simples/cualificadas o literales de cadena/número. Nunca se ejecuta. */
+export interface TsComputedTypeKey extends EcmaNode<'TsComputedTypeKey'> {
+  value: EcmaIdentifier[] | EcmaLiteral;
+}
+export type TsPropertyKey = EcmaIdentifier | EcmaLiteral | TsComputedTypeKey;
+/** Los índices expresan una firma, no un acceso. */
 export interface TsPropertySignature extends EcmaNode<'TsPropertySignature'> {
-  key: EcmaIdentifier | EcmaLiteral;
+  key: TsPropertyKey;
   type: TsType;
   optional: boolean;
   readonly: boolean;
@@ -87,7 +141,7 @@ export interface TsConstructorType extends EcmaNode<'TsConstructorType'>, TsSign
   abstract: boolean;
 }
 export interface TsMethodSignature extends EcmaNode<'TsMethodSignature'>, TsSignature {
-  key: EcmaIdentifier | EcmaLiteral;
+  key: TsPropertyKey;
   optional: boolean;
 }
 export interface TsCallSignature extends EcmaNode<'TsCallSignature'>, TsSignature {}
@@ -111,7 +165,9 @@ export interface TsReadonlyType extends EcmaNode<'TsReadonlyType'> {
 
 export type TsType = TsThisType | TsKeywordType | TsTypeReference | TsArrayType | TsParenthesizedType
   | TsUnionType | TsIntersectionType | TsLiteralType
-  | TsObjectType | TsTupleType | TsReadonlyType | TsFunctionType | TsConstructorType;
+  | TsObjectType | TsTupleType | TsReadonlyType | TsFunctionType | TsConstructorType
+  | TsIndexedAccessType | TsTypeOperator | TsTypeQuery | TsImportType | TsConditionalType
+  | TsInferType | TsTemplateLiteralType | TsMappedType;
 
 /** El rango incluye los dos puntos, pero no el binding ni el inicializador. */
 export interface TsTypeAnnotation extends EcmaNode<'TsTypeAnnotation'> { type: TsType }

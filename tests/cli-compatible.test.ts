@@ -402,3 +402,26 @@ it('I.3.E: CLI ejecuta y construye genéricos entre módulos conservando AST y m
   assert.equal(bad.status,1,bad.stderr); assert.equal(JSON.parse(bad.stdout)[0].code,'PARSER_ERROR');
   clean(temp);
 }));
+
+it('I.3.F: CLI borra tipos avanzados y conserva sus nodos y mapas sin enlazar imports de tipo', () => fixture((dir,project,temp) => {
+  const main=join(project,'main.csc'), dep=join(project,'dep.csc');
+  const source='import {value} from "./dep.csc"; type A=import("./missing.csc").Only; type M<T>={-readonly [K in keyof T]-?:T[K]}; type R<T>=T extends {n:infer U}?U:never; const data:M<{n:number}>={n:value}; const result:R<typeof data>=data.n*2; console.log(result);';
+  file(main,source); file(dep,'export const value=21;');
+  const checked=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(checked.status,0,checked.stderr); assert.deepEqual(JSON.parse(checked.stdout),[]);
+  const ast=craft(dir,temp,'check',main,'--ast');
+  assert.equal(ast.status,0,ast.stderr);
+  for(const kind of ['TsConditionalType','TsMappedType','TsIndexedAccessType','TsImportType','TsInferType']) assert.match(ast.stdout,new RegExp(kind));
+  const run=craft(dir,temp,'run',main);
+  assert.equal(run.status,0,run.stderr); assert.equal(run.stdout.trim(),'42');
+  const out=join(dir,'out'), built=craft(dir,temp,'build',main,'-o',out);
+  assert.equal(built.status,0,built.stderr);
+  assert.equal(execute(dir,temp,join(out,'main.mjs')).stdout.trim(),'42');
+  assert.deepEqual(JSON.parse(readFileSync(join(out,'main.mjs.map'),'utf8')).sourcesContent,[source]);
+  assert.doesNotMatch(readFileSync(join(out,'main.mjs'),'utf8'),/missing\.csc|infer U|keyof/);
+  file(dep,'type T={ [K in string]: }; export const value=21;');
+  const bad=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(bad.status,1,bad.stderr); assert.equal(JSON.parse(bad.stdout)[0].code,'PARSER_ERROR');
+  assert.equal(JSON.parse(bad.stdout)[0].filePath,dep);
+  clean(temp);
+}));

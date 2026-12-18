@@ -140,7 +140,7 @@ it('I.3.A: el modo compatible no confunde ternarios, llamadas, etiquetas ni prop
 
 it('I.3.A: diagnósticos de anotaciones incompletas, bindings inválidos y sintaxis aún no implementada', () => {
   const rejected = [
-    'const n: = 42;', 'let n: number | ;', 'let n: (number;', 'let n: number[0];',
+    'const n: = 42;', 'let n: number | ;', 'let n: (number;', 'let n: number[0;',
     'function f(n?:number=1){}', 'function f(...n?:number[]){}',
     'function f(...n:number[], m:number){}', 'const f=(n:number=1,n:number)=>n;',
     'const f=(n?:number=1)=>n;', 'const f=(a+b:number)=>a;',

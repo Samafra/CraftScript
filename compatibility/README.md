@@ -286,7 +286,13 @@ se subdividen en entregas pequeñas y revisables.
   y especializaciones de valores. Scanner contextual, AST/rangos,
   disambiguación y borrado verificados en API/CLI/Vite/LSP y paquetes
   instalados; comparación diferencial TS 7.0.2. Sin checker.
-- **I.3.F — Tipos avanzados y operadores de tipo:** ampliar gramática
-  de tipos antes de las fases de resolución y comprobación semántica.
+- **I.3.F — Tipos avanzados y operadores de tipo (entrega agrupada):**
+  condicionales e infer, índices, keyof/unique/typeof, tipos mapeados
+  con remapeo y modificadores, plantillas de tipos, import() de tipos
+  y claves calculadas estáticas. AST, borrado, profundidad y diagnósticos
+  verificados mediante TypeScript 7.0.2, API, CLI, Vite, LSP y paquetes
+  instalados. Sin resolución o comprobación de tipos.
+- **I.3.G — Aserciones y predicados de tipo:** ampliar expresiones y
+  firmas con sintaxis TypeScript conservando evaluación JS.
 - **Siguientes entregas:** continuar I.3 y la hoja de ruta agrupada.
   La API experimental no implica soporte de JSX ni React.

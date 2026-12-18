@@ -7,7 +7,7 @@ renombrado seguro (F2).
 Con `{"profile":"compatible"}` en `craftscript.json`, el servidor
 comprueba sintaxis ECMAScript y anotaciones, alias, objetos, tuplas y firmas
 de función, interfaces, herencia/implementación y genéricos TypeScript
-de CSC (I.3.A–E), errores tempranos y enlace local CSC/MJS
+de CSC (I.3.A–F), errores tempranos y enlace local CSC/MJS
 mediante el compilador propio. Revalida dependencias editadas (también
 sin guardar) y muestra el origen de errores transitivos. No comprueba
 tipos TypeScript ni ofrece todavía navegación, autocompletado, renombrado

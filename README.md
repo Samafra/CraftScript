@@ -12,7 +12,8 @@ actuales mientras se desarrolla un perfil compatible con TypeScript, JSX,
 React y Vite. La versión de referencia inicial es TypeScript 7.0.2.
 Desde I.2.K la CLI, I.2.L Vite e I.2.M los diagnósticos del LSP admiten un perfil ECMAScript compatible experimental;
 I.3.A añade las primeras anotaciones de tipos TypeScript al perfil compatible;
-I.3.B añade alias, tipos de objeto y tuplas. El checker y la sintaxis completa
+I.3.B añade alias, tipos de objeto y tuplas; I.3.C añade tipos de función,
+constructores y firmas de llamada/método. El checker y la sintaxis completa
 siguen pendientes.
 
 En el clon del repositorio, `npm run audit:ecmascript` ejecuta la auditoría
@@ -629,7 +630,7 @@ Los comandos admiten entradas `.csc` y `.mjs`.
   de archivo y hardlinks. Se rechazan colisiones de mayúsculas/Unicode
   de forma conservadora para los sistemas de archivos de macOS.
   `--no-map` omite los nuevos mapas (no borra artefactos anteriores).
-- `--ast` muestra el AST original compatible (incluidas anotaciones y declaraciones de tipo I.3.A–B); `fmt` sigue reservado
+- `--ast` muestra el AST original compatible (incluidas anotaciones y declaraciones de tipo I.3.A–C); `fmt` sigue reservado
   porque el emisor todavía no preserva comentarios y trivia.
 
 ```sh
@@ -642,7 +643,7 @@ node dist/ejemplo-compatible/main.mjs
 
 Los comandos run y node imprimen `Perfil compatible: 42`. La API nativa
 histórica sigue reservada; Vite se integra en I.2.L y los diagnósticos
-del LSP en I.2.M. I.3.A–B añaden sintaxis de tipos (no checker); JSX, downlevel y resolución
+del LSP en I.2.M. I.3.A–C añaden sintaxis de tipos (no checker); JSX, downlevel y resolución
 estática de paquetes siguen pendientes.
 
 ### Consolidación ECMAScript (I.2.N)
@@ -690,7 +691,8 @@ Salida: `Sintaxis TypeScript: 42`.
 **Límites:** no se comprueban tipos/asignaciones ni se resuelven nombres
 de tipos; `const n: number = "texto";` pasa el análisis sintáctico aunque
 TypeScript lo rechace semánticamente. Desde I.3.B se admiten alias, objetos
-y tuplas de tipo. Aún no se admiten interfaces, genéricos, aserciones,
+y tuplas de tipo; I.3.C añade tipos de función y firmas. Aún no se admiten
+interfaces, genéricos, aserciones,
 importaciones de tipos ni cláusulas de exportación de tipos,
 anotaciones catch, modificadores TS, JSX/TSX ni la compilación de archivos
 TS/TSX como fuentes propias. En el brazo verdadero de un ternario, una
@@ -734,10 +736,59 @@ Salida: `Tipos estructurales: 42`.
 **Límites:** I.3.B sigue siendo sintaxis y borrado, no comprueba
 asignaciones, nombres de tipos, restricciones de índices/tuplas ni
 modificadores semánticos. No admite aún alias genéricos, interfaces,
-propiedades de tipo sin anotación, claves calculadas, firmas de
-función/método/llamada, `import type` ni `export type { … }`.
+propiedades de tipo sin anotación, claves calculadas, `import type`
+ni `export type { … }`. I.3.C amplía las firmas de función/método/llamada.
 El modo ECMAScript estricto, MJS y el perfil nativo no cambian.
 Los tipos excesivamente profundos producen un diagnóstico controlado.
+
+### Tipos de función y callbacks (I.3.C)
+
+En CSC compatible, las firmas de tipo permiten declarar callbacks y
+funciones que retornan otras funciones. El parser reconoce parámetros
+simples, patrones de desestructuración de array/objeto sin expresiones
+ni inicializadores, opcionales, rest y el parámetro especial `this`
+en firmas no constructoras. Admite tipos de constructor `new (...) => T`
+y `abstract new (...) => T`, así como firmas de método (incluidas las
+opcionales), llamada y construcción en tipos de objeto. Las sobrecargas
+de firmas de objeto se conservan en orden en el AST, no son declaraciones
+de implementación.
+
+```ts
+type Transformador = (valor: number) => number;
+type Operaciones = {
+  ejecutar(valor: number, transformar?: Transformador): number;
+};
+
+function aplicar(valor: number, transformar: Transformador = n => n * 2): number {
+  return transformar(valor);
+}
+
+const preparar = (base: number): (extra: number) => number => extra => base + extra;
+```
+
+El retorno de un tipo flecha abarca uniones e intersecciones. Una firma
+que sea miembro de una unión/intersección necesita paréntesis
+(por ejemplo `((n: number) => number) | null`); un array de funciones
+también usa paréntesis. Las APIs y `--ast` distinguen las agrupaciones,
+los tipos de función/constructor y las firmas de objeto; el emisor
+continúa borrando los tipos. Los valores por defecto pertenecen a la
+implementación de la función, no a una firma de tipo.
+
+```sh
+npm run build
+node build/cli.js run examples/callbacks-typescript/main.csc
+```
+
+Salida: `Callbacks TypeScript: 42`.
+
+**Límites:** todavía no hay checker, inferencia ni resolución de nombres
+o sobrecargas de tipos. Una anotación omitida permanece ausente en el AST.
+Las firmas genéricas, declaraciones de sobrecarga de implementación,
+interfaces, accesores de tipo, patrones de firma con claves calculadas o
+defaults y parámetros `this` en funciones de ejecución quedan pendientes.
+Se mantiene el límite de anidamiento I.3.B y la disambiguación limitada
+de retornos de flechas en ternarios I.3.A. No hay cambios en MJS,
+el modo ECMAScript estricto ni el perfil nativo.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

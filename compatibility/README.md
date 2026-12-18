@@ -263,7 +263,12 @@ se subdividen en entregas pequeñas y revisables.
   protección de profundidad/directivas y verificación de API/CLI/Vite/LSP.
   El binder/checker queda pendiente.
 - **I.3.C — Tipos de función y callbacks:** firmas de función, método y
-  llamada dentro del AST de tipos compatible.
+  llamada dentro del AST de tipos compatible; constructores, opcional,
+  rest, patrones sin expresiones y this de firma. Precedencia y
+  profundidad controladas, borrado y pruebas con TS 7.0.2, CLI/Vite/LSP
+  y paquetes instalados. Sin checker de tipos.
+- **I.3.D — Interfaces TypeScript:** declaraciones de interfaces,
+  extensión y miembros reutilizando los tipos estructurales/firmas.
 - **Siguientes entregas:** sintaxis y checker TypeScript, resolución,
   transformaciones/targets y demás herramientas. La API experimental no
   implica soporte de JSX ni React.

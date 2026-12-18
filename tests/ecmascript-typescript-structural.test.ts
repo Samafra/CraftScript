@@ -234,7 +234,7 @@ it('I.3.B: diagnósticos de alias, objetos, tuplas y sintaxis reservada a fases 
     'type A = [x:number?];','type A = [...xs?:number[]];','type A = [number;',
     'type A = readonly number;','type A = readonly {x:number};',
     'type A=number & | string;', 'if(true) type A=number;', 'export type {A};',
-    'type A<T>=T;', 'type A=(n:number)=>number;', 'type A={f(n:number):number};',
+    'type A<T>=T;',
     'interface A {x:number}', 'import type {A} from "./dep.csc";',
     'const a:{x:number}={x:42}; const a:number=1;',
   ];

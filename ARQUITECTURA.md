@@ -649,8 +649,45 @@ incluida la disambiguación limitada de retornos de flechas en ternarios.
 CLI/Vite/LSP usan el mismo parser y linker; las pruebas cubren
 declaraciones privadas/exportadas, exportación de valor homónima,
 módulos solo de tipos y referencia TypeScript 7.0.2. Todavía no se
-comprueban semánticamente tipos, ni se implementan firmas de función,
-interfaces, genéricos ni import/export de tipos mediante cláusulas.
+comprueban semánticamente tipos. I.3.C amplía las firmas de función;
+interfaces, genéricos e import/export de tipos mediante cláusulas siguen
+pendientes.
+
+### 2.20 Tipos de función y callbacks (I.3.C)
+
+`TsSignatureParameter` conserva el binding (identificador o patrón
+simple de desestructuración), anotación nullable, opcionalidad, rest y
+el indicador de receptor `this`. `TsFunctionType` y `TsConstructorType`
+tienen retorno obligatorio; `TsMethodSignature`, `TsCallSignature` y
+`TsConstructSignature` comparten la representación de firma con
+retorno nullable. Las firmas de objeto mantienen su orden y sus claves
+de nombre/literal, y no crean métodos ni propiedades runtime. Los
+constructores abstractos de tipo conservan su bandera. La ausencia de
+anotación no se interpreta como any resuelto.
+
+El parser detecta contextualmente el inicio de una firma mediante
+checkpoint léxico (nombre seguido de delimitadores de parámetro o
+patrón balanceado, o lista vacía/rest). No especula con el parser de
+expresiones. La producción de tipo flecha tiene retorno de precedencia
+completa; los miembros función/constructor de uniones e intersecciones
+deben agruparse. La gramática propia de patrones de firma utiliza
+nodos de binding ECMAScript sin permitir inicializadores ni expresiones
+calculadas; de este modo no contamina contextos de ejecución ni ámbitos
+privados. Las restricciones estructurales de rest, this, parámetros
+duplicados y parámetros requeridos después de opcionales emiten
+diagnósticos del parser; las reglas de asignabilidad, inferencia y
+resolución de tipos siguen pendientes. El límite de profundidad
+recorre también parámetros anotados y retornos de firmas.
+
+No cambia el emisor ni el linker de valores: los nuevos nodos quedan
+dentro de anotaciones o declaraciones de tipo que ya se eliminan de
+forma estructural. Se verifican tipos anidados y retornos de flecha,
+callbacks por defecto en funciones reales, tipos de constructor y
+firmas de objeto mediante TS 7.0.2, API, CLI, Vite, LSP y paquetes
+instalados. Genéricos, declaraciones de sobrecarga de implementación,
+interfaces/accesores, patrones de firma con expresiones y parámetros
+this de funciones de ejecución quedan pendientes. El corpus I.0,
+modo JS estricto y perfil nativo permanecen intactos.
 
 ## 3. Estructura del Repositorio
 

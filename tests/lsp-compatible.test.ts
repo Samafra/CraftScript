@@ -311,3 +311,22 @@ it('I.3.B: LSP valida alias estructurales de buffers CSC y no publica tipos como
   assert.equal(diagnostics(badImport,main)[0].code,'MODULE_LINK_ERROR');
   assert.deepEqual(diagnostics(await c.batch(()=>c.change(main,source)),main),[]);
 }));
+
+it('I.3.C: LSP valida firmas de callback no guardadas, propaga diagnóstico y se recupera', async () => fixture(async (dir,c) => {
+  const main=join(dir,'main.csc'), dep=join(dir,'dep.csc');
+  file(join(dir,'craftscript.json'),compatible);
+  const source='import {apply} from "./dep.csc"; type F=(n:number)=>number; const f:F=n=>n*2; const result:number=apply(21,f);';
+  const valid='export type F=(n:number)=>number; export function apply(n:number,cb:F):number{return cb(n);}';
+  file(main,source); file(dep,valid);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(main,source)),main),[]);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(dep,valid)),dep),[]);
+  const invalid='export type F=(n:number)=>; export const apply=()=>0;';
+  const messages=await c.batch(()=>c.change(dep,invalid));
+  assert.equal(diagnostics(messages,dep)[0].code,'PARSER_ERROR');
+  assert.equal(diagnostics(messages,main)[0].code,'PARSER_ERROR');
+  const recovered=await c.batch(()=>c.change(dep,valid));
+  assert.deepEqual(diagnostics(recovered,dep),[]);
+  assert.deepEqual(diagnostics(recovered,main),[]);
+  const semanticOnly='import {apply} from "./dep.csc"; type F=(n:number)=>number; const f:F="texto";';
+  assert.deepEqual(diagnostics(await c.batch(()=>c.change(main,semanticOnly)),main),[]);
+}));

@@ -334,3 +334,27 @@ it('I.3.B: CLI construye grafo con alias estructurales y módulos exclusivamente
   assert.equal(bad.status,1,bad.stderr); assert.equal(JSON.parse(bad.stdout)[0].code,'MODULE_LINK_ERROR');
   clean(temp);
 }));
+
+it('I.3.C: CLI conserva AST de callbacks/firma y ejecuta el grafo con borrado de tipos', () => fixture((dir,project,temp) => {
+  const main=join(project,'main.csc'), dep=join(project,'dep.csc');
+  const source='import {apply} from "./dep.csc"; type F=(n:number)=>number; const f:F=(n:number):number=>n*2; console.log(apply(21,f));';
+  const dependency='export type F=(n:number)=>number; export function apply(n:number,cb:F):number{return cb(n);}';
+  file(main,source); file(dep,dependency);
+  const checked=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(checked.status,0,checked.stderr); assert.deepEqual(JSON.parse(checked.stdout),[]);
+  const ast=craft(dir,temp,'check',main,'--ast');
+  assert.equal(ast.status,0,ast.stderr); assert.match(ast.stdout,/TsFunctionType/); assert.match(ast.stdout,/TsSignatureParameter/);
+  const run=craft(dir,temp,'run',main);
+  assert.equal(run.status,0,run.stderr); assert.equal(run.stdout.trim(),'42');
+  const out=join(dir,'out'), built=craft(dir,temp,'build',main,'-o',out);
+  assert.equal(built.status,0,built.stderr);
+  const emitted=join(out,'main.mjs');
+  assert.equal(execute(dir,temp,emitted).stdout.trim(),'42');
+  assert.deepEqual(JSON.parse(readFileSync(join(out,'dep.mjs.map'),'utf8')).sourcesContent,[dependency]);
+  assert.doesNotMatch(readFileSync(join(out,'dep.mjs'),'utf8'),/export type|:number/);
+  file(dep,'type F=(n:)=>number; export const apply=()=>0;');
+  const bad=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(bad.status,1,bad.stderr); assert.equal(JSON.parse(bad.stdout)[0].code,'PARSER_ERROR');
+  assert.equal(JSON.parse(bad.stdout)[0].filePath,dep);
+  clean(temp);
+}));

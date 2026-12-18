@@ -2,7 +2,8 @@ import { extname, resolve } from 'node:path';
 import { createContextualScanner, type ContextualScanner, type EcmaLexicalGoal } from '../compiler/contextual-scanner.js';
 import type { ScannedToken } from '../compiler/scan.js';
 import { KEYWORDS, TokenType as T } from '../lexer/token.js';
-import type { TsKeyword, TsType, TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsObjectMember, TsObjectType, TsTupleElement, TsTupleType } from './typescript-ast.js';
+import type { TsKeyword, TsType, TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsObjectMember, TsObjectType, TsTupleElement, TsTupleType,
+  TsSignature, TsSignatureParameter, TsFunctionType, TsConstructorType } from './typescript-ast.js';
 import { CraftError } from '../utils/errors.js';
 import { bindingNames, validateEcmaEarlyErrors } from './ecmascript-early-errors.js';
 import { validateRegExpPattern } from './ecmascript-regexp.js';
@@ -636,7 +637,7 @@ export class EcmaParser {
     return this.node('TsTypeAliasDeclaration', first, { id, type, exported });
   }
 
-  /** I.3.A–B: la gramática de tipos no pasa por la de expresiones.
+  /** I.3.A–C: la gramática de tipos no pasa por la de expresiones.
    * Intersección liga más fuerte que unión; [] más fuerte que ambas. */
   private annotation(): TsTypeAnnotation | undefined {
     if (!this.typescript || !this.at(T.COLON)) return undefined;
@@ -662,6 +663,10 @@ export class EcmaParser {
       const { type: node, depth } = pending.pop()!;
       if (depth > 128) this.error(node, 'Anidamiento excesivo de tipos');
       const add = (child: TsType) => pending.push({ type: child, depth: depth + 1 });
+      const addSignature = (signature: TsSignature) => {
+        for (const param of signature.params) if (param.typeAnnotation) add(param.typeAnnotation.type);
+        if (signature.returnType) add(signature.returnType);
+      };
       switch (node.kind) {
         case 'TsArrayType': add(node.elementType); break;
         case 'TsReadonlyType':
@@ -669,10 +674,14 @@ export class EcmaParser {
         case 'TsUnionType':
         case 'TsIntersectionType': node.types.forEach(add); break;
         case 'TsTupleType': node.elements.forEach(element => add(element.type)); break;
+        case 'TsFunctionType':
+        case 'TsConstructorType': addSignature(node); break;
         case 'TsObjectType':
           for (const member of node.members) {
-            add(member.type);
-            if (member.kind === 'TsIndexSignature') add(member.keyType);
+            if (member.kind === 'TsPropertySignature' || member.kind === 'TsIndexSignature') {
+              add(member.type);
+              if (member.kind === 'TsIndexSignature') add(member.keyType);
+            } else addSignature(member);
           }
           break;
       }
@@ -681,6 +690,10 @@ export class EcmaParser {
   }
 
   private unionType(): TsType {
+    // => retorna un tipo completo (incluida unión/intersección). Un tipo
+    // de función usado como constituyente de unión/intersección necesita
+    // paréntesis, igual que en TypeScript.
+    if (this.startsSignatureType()) return this.signatureType();
     const start = this.peek();
     const leading = this.match(T.PIPE);
     const first = this.intersectionType();
@@ -688,6 +701,156 @@ export class EcmaParser {
     const types = [first];
     do { types.push(this.intersectionType()); } while (this.match(T.PIPE));
     return this.node('TsUnionType', start, { types });
+  }
+
+  /** Lookahead puramente léxico, sin analizar expresiones ni modificar
+   * last/lookahead. (T) agrupa un tipo; (x: T), (...) y (x)=> introducen
+   * firmas. Para patrones se mira el cierre balanceado de su primer
+   * binding. Los paréntesis que empiezan por otro '(' no requieren
+   * buscar el cierre lejano; así se evita reanálisis exponencial. */
+  private startsSignatureType(): boolean {
+    const first = this.peek();
+    if (first.raw === 'new' || (first.raw === 'abstract' && this.following().raw === 'new')) return true;
+    if (first.type !== T.LPAREN) return false;
+    const mark = this.scanner.checkpoint();
+    try {
+      this.scanner.next();
+      const next = this.scanner.peek();
+      if (next.type === T.RPAREN || next.type === T.SPREAD) return true;
+      if (next.type === T.IDENTIFIER || next.type === T.THIS) {
+        this.scanner.next();
+      } else if (next.type === T.LBRACE || next.type === T.LBRACKET) {
+        const closing: T[] = [];
+        do {
+          const token = this.scanner.next();
+          if (token.type === T.LBRACE) closing.push(T.RBRACE);
+          else if (token.type === T.LBRACKET) closing.push(T.RBRACKET);
+          else if (token.type === T.LPAREN) closing.push(T.RPAREN);
+          else if ([T.RBRACE, T.RBRACKET, T.RPAREN].includes(token.type)) {
+            if (closing.pop() !== token.type) return false;
+          } else if (token.type === T.EOF) return false;
+        } while (closing.length);
+      } else return false;
+      const after = this.scanner.peek();
+      if ([T.COLON, T.QUESTION, T.COMMA, T.ASSIGN].includes(after.type)) return true;
+      if (after.type === T.RPAREN) {
+        this.scanner.next();
+        return this.scanner.peek().type === T.ARROW;
+      }
+      return false;
+    } catch (error) {
+      // Si la lectura especulativa encontró sintaxis léxica inválida,
+      // restaurar para que el análisis real emita su diagnóstico.
+      if (!(error instanceof CraftError)) throw error;
+      return false;
+    } finally { this.scanner.restore(mark); }
+  }
+
+  private signatureType(): TsFunctionType | TsConstructorType {
+    const first = this.peek();
+    const abstract = first.raw === 'abstract';
+    if (abstract) this.word('abstract');
+    const construct = this.optionalWord('new');
+    return this.nestedType(first, () => {
+      const params = this.signatureParameters(construct);
+      this.expect(T.ARROW, "Se esperaba '=>' en el tipo de función");
+      const returnType = this.unionType();
+      return construct
+        ? this.node('TsConstructorType', first, { params, returnType, abstract })
+        : this.node('TsFunctionType', first, { params, returnType });
+    });
+  }
+
+  /** Analizar patrones de firma sin reutilizar la gramática de valores:
+   * no hay expresiones calculadas, defaults, await/yield ni usos privados
+   * escondidos en nodos que el emisor borrará. Se reutiliza únicamente
+   * la representación de binding ECMAScript para el AST. */
+  private signatureBinding(): EcmaBindingTarget {
+    const first = this.peek();
+    if (this.match(T.LBRACKET)) {
+      return this.nestedType(first, () => {
+        const elements: EcmaArrayPattern['elements'] = [];
+        while (!this.at(T.RBRACKET)) {
+          if (this.match(T.COMMA)) { elements.push(null); continue; }
+          const start = this.peek();
+          if (this.match(T.SPREAD)) {
+            const argument = this.signatureBinding();
+            elements.push(this.node('RestElement', start, { argument }));
+            if (!this.at(T.RBRACKET)) this.error(this.peek(), 'Rest debe ser el último elemento del patrón de firma, sin coma');
+            break;
+          }
+          elements.push(this.signatureBinding());
+          if (!this.match(T.COMMA)) break;
+        }
+        this.expect(T.RBRACKET, "Se esperaba ']' en el patrón de firma");
+        return this.node('ArrayPattern', first, { elements });
+      });
+    }
+    if (this.match(T.LBRACE)) {
+      return this.nestedType(first, () => {
+        const properties: EcmaObjectPattern['properties'] = [];
+        while (!this.at(T.RBRACE)) {
+          const start = this.peek();
+          if (this.match(T.SPREAD)) {
+            const argument = this.bindingIdentifier();
+            properties.push(this.node('RestElement', start, { argument }));
+            if (!this.at(T.RBRACE)) this.error(this.peek(), 'Rest debe ser la última propiedad del patrón de firma, sin coma');
+            break;
+          }
+          const key = start.type === T.STRING || start.type === T.NUMBER
+            ? this.literal(this.take()) : this.identifierName();
+          const shorthand = !this.match(T.COLON);
+          let value: EcmaBindingTarget;
+          if (shorthand) {
+            if (start.type !== T.IDENTIFIER) this.error(start, 'Se esperaba un identificador de binding en la firma');
+            value = this.validateBinding(start);
+          } else value = this.signatureBinding();
+          properties.push(this.node('Property', start, { key, value, computed: false, shorthand }));
+          if (!this.match(T.COMMA)) break;
+        }
+        this.expect(T.RBRACE, "Se esperaba '}' en el patrón de firma");
+        return this.node('ObjectPattern', first, { properties });
+      });
+    }
+    return this.bindingIdentifier();
+  }
+
+  private signatureParameters(construct = false): TsSignatureParameter[] {
+    this.expect(T.LPAREN, "Se esperaba '(' en la firma");
+    const params: TsSignatureParameter[] = [];
+    let seenOptional = false;
+    while (!this.at(T.RPAREN)) {
+      const first = this.peek();
+      const rest = this.match(T.SPREAD);
+      const receiver = this.at(T.THIS);
+      if (receiver && (construct || rest || params.length)) {
+        this.error(this.peek(), 'this debe ser el primer parámetro de una firma no constructora');
+      }
+      const binding = receiver ? this.identifier(this.word('this')) : this.signatureBinding();
+      const optional = this.match(T.QUESTION);
+      if (optional && (rest || receiver)) this.error(first, 'Rest o this no pueden ser opcionales en una firma');
+      if (!optional && !rest && seenOptional) this.error(first, 'Un parámetro requerido no puede seguir a uno opcional');
+      seenOptional ||= optional;
+      let typeAnnotation: TsTypeAnnotation | null = null;
+      if (this.at(T.COLON)) {
+        const colon = this.take();
+        typeAnnotation = this.node('TsTypeAnnotation', colon, { type: this.unionType() });
+      }
+      if (receiver && !typeAnnotation) this.error(first, 'El parámetro this requiere una anotación de tipo');
+      if (this.at(T.ASSIGN)) this.error(this.peek(), 'Los parámetros de una firma de tipo no admiten inicializadores');
+      params.push(this.node('TsSignatureParameter', first, { binding, typeAnnotation, optional, rest, receiver }));
+      if (rest && !this.at(T.RPAREN)) this.error(this.peek(), 'Rest debe ser el último parámetro de la firma, sin coma');
+      if (!this.match(T.COMMA)) break;
+    }
+    this.expect(T.RPAREN, "Se esperaba ')' después de los parámetros de firma");
+    this.validateBindingNames(params.filter(param => !param.receiver).map(param => param.binding), 'Parámetro de firma duplicado');
+    return params;
+  }
+
+  private objectSignature(construct = false): TsSignature {
+    const params = this.signatureParameters(construct);
+    const returnType = this.match(T.COLON) ? this.unionType() : null;
+    return { params, returnType };
   }
 
   private intersectionType(): TsType {
@@ -725,6 +888,7 @@ export class EcmaParser {
 
   private primaryType(): TsType {
     const first = this.peek();
+    if (this.startsSignatureType()) this.error(first, 'Un tipo de función o constructor en unión/intersección o bajo readonly requiere paréntesis');
     if (this.match(T.LPAREN)) {
       return this.nestedType(first, () => {
         const type = this.unionType();
@@ -750,7 +914,7 @@ export class EcmaParser {
       while (this.match(T.DOT)) name.push(this.identifierName());
       return this.node('TsTypeReference', first, { name });
     }
-    return this.error(token, 'Se esperaba un tipo TypeScript del subconjunto I.3.B');
+    return this.error(token, 'Se esperaba un tipo TypeScript del subconjunto I.3.C');
   }
 
   private objectType(): TsObjectType {
@@ -769,7 +933,16 @@ export class EcmaParser {
           readonly = true;
         }
       }
-      if (this.match(T.LBRACKET)) {
+      if (this.at(T.LPAREN)) {
+        if (readonly) this.error(member, 'readonly no se admite en la firma de llamada');
+        const signature = this.nestedType(member, () => this.objectSignature());
+        members.push(this.node('TsCallSignature', member, signature));
+      } else if (this.peek().raw === 'new' && this.following().type === T.LPAREN) {
+        if (readonly) this.error(member, 'readonly no se admite en la firma de construcción');
+        this.word('new');
+        const signature = this.nestedType(member, () => this.objectSignature(true));
+        members.push(this.node('TsConstructSignature', member, signature));
+      } else if (this.match(T.LBRACKET)) {
         const parameter = this.identifier(this.expect(T.IDENTIFIER, 'Se esperaba un nombre de índice'));
         this.expect(T.COLON, "Se esperaba ':' en la firma de índice");
         const keyType = this.unionType();
@@ -782,9 +955,15 @@ export class EcmaParser {
         const key = token.type === T.STRING || token.type === T.NUMBER
           ? this.literal(this.take()) : this.identifierName();
         const optional = this.match(T.QUESTION);
-        this.expect(T.COLON, "Se esperaba ':' después de la propiedad de tipo");
-        const type = this.unionType();
-        members.push(this.node('TsPropertySignature', member, { key, type, readonly, optional }));
+        if (this.at(T.LPAREN)) {
+          if (readonly) this.error(member, 'readonly solo se admite en propiedades e índices de tipo');
+          const signature = this.nestedType(member, () => this.objectSignature());
+          members.push(this.node('TsMethodSignature', member, { key, optional, ...signature }));
+        } else {
+          this.expect(T.COLON, "Se esperaba ':' después de la propiedad de tipo");
+          const type = this.unionType();
+          members.push(this.node('TsPropertySignature', member, { key, type, readonly, optional }));
+        }
       }
       // TS admite ;, coma o salto de línea entre firmas, también antes
       // del cierre sin separador. Un separador inicial/duplicado falla.

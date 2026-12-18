@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.3.C: tipos de función/callback y constructor (incluido abstract new), firmas de método, llamada y construcción en objetos; parámetros anotados, opcionales, rest, desestructuración sin expresiones y this de firma. AST propio, precedencia, borrado estructural y protección de profundidad; comparación con TS 7.0.2 y pruebas API/CLI/Vite/LSP/paquetes. Sin checker compatible.
+
 - I.3.B: alias de tipo locales y exportados, objetos de tipo con propiedades opcionales/readonly y firmas de índice, tuplas etiquetadas/opcionales/rest y arrays/tuplas readonly. Nodos propios y rangos, borrado de declaraciones sin exports de ejecución, protección de directivas y profundidad. API/CLI/Vite/LSP y paquetes instalados verificados, comparación con TS 7.0.2. Sin resolución/checker de tipos.
 
 - I.3.A: AST propio de tipos y anotaciones TypeScript básicas (variables, parámetros, retornos y campos; primitivas, referencias, literales, array, unión e intersección). APIs parseTypeScriptSource/emitTypeScriptSource, borrado estructural y mapas; CLI/Vite/LSP compatible para CSC, MJS/ECMAScript estricto y perfil nativo intactos. Comparación de ejecución con TypeScript 7.0.2 y ejemplo instalado. Sin checker compatible.

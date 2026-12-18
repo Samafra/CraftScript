@@ -265,3 +265,19 @@ it('I.3.B: Vite empaqueta objetos/tuplas y elimina alias de un módulo CSC exclu
   file(dep,'type Box={n:}; export const value=21;');
   await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*dep\.csc/s);
 }));
+
+it('I.3.C: Vite empaqueta callbacks y firmas de método compatibles sin pasar tipos a JS', async () => fixture(async dir => {
+  const { main, dep }=project(dir);
+  const source='import {value} from "./con espacio/dep.csc"; type API={run(n:number,cb:(n:number)=>number):number}; const api:API={run(n,cb){return cb(n);}}; export const result:number=api.run(value,(n:number):number=>n*2);';
+  file(main,source);
+  file(dep,'type F=()=>number; const f:F=()=>21; export const value=f();');
+  const built=await build(buildConfig(dir,main));
+  const output=Array.isArray(built)?built[0]:built;
+  assert.ok(output && 'output' in output);
+  const chunk=output.output.find(f=>f.type==='chunk');
+  assert.ok(chunk?.type==='chunk' && chunk.map);
+  assert.ok(chunk.map.sourcesContent?.includes(source));
+  assert.equal((await import('data:text/javascript,'+encodeURIComponent(chunk.code))).result,42);
+  file(dep,'type F=()=>; export const value=21;');
+  await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*dep\.csc/s);
+}));

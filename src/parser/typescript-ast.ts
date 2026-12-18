@@ -1,6 +1,6 @@
-import type { EcmaIdentifier, EcmaLiteral, EcmaNode } from './ecmascript-ast.js';
+import type { EcmaBindingTarget, EcmaIdentifier, EcmaLiteral, EcmaNode } from './ecmascript-ast.js';
 
-/** Sintaxis de tipos I.3.A–B. No representa tipos resueltos ni inferidos. */
+/** Sintaxis de tipos I.3.A–C. No representa tipos resueltos ni inferidos. */
 export type TsKeyword = 'any' | 'unknown' | 'never' | 'void' | 'undefined'
   | 'null' | 'boolean' | 'number' | 'string' | 'bigint' | 'symbol' | 'object';
 
@@ -28,7 +28,40 @@ export interface TsIndexSignature extends EcmaNode<'TsIndexSignature'> {
   type: TsType;
   readonly: boolean;
 }
-export type TsObjectMember = TsPropertySignature | TsIndexSignature;
+/** Parámetro exclusivamente de una firma de tipo. No crea bindings de
+ * ejecución ni inicializadores. Una anotación ausente queda sin resolver;
+ * no se inventa any. receiver distingue el parámetro especial this. */
+export interface TsSignatureParameter extends EcmaNode<'TsSignatureParameter'> {
+  binding: EcmaBindingTarget;
+  typeAnnotation: TsTypeAnnotation | null;
+  optional: boolean;
+  rest: boolean;
+  receiver: boolean;
+}
+
+/** En firmas de objeto el retorno puede omitirse (la inferencia/any
+ * implícito es competencia del checker posterior). En tipos flecha se
+ * exige el retorno después de =>. */
+export interface TsSignature {
+  params: TsSignatureParameter[];
+  returnType: TsType | null;
+}
+export interface TsFunctionType extends EcmaNode<'TsFunctionType'>, TsSignature {
+  returnType: TsType;
+}
+export interface TsConstructorType extends EcmaNode<'TsConstructorType'>, TsSignature {
+  returnType: TsType;
+  abstract: boolean;
+}
+export interface TsMethodSignature extends EcmaNode<'TsMethodSignature'>, TsSignature {
+  key: EcmaIdentifier | EcmaLiteral;
+  optional: boolean;
+}
+export interface TsCallSignature extends EcmaNode<'TsCallSignature'>, TsSignature {}
+export interface TsConstructSignature extends EcmaNode<'TsConstructSignature'>, TsSignature {}
+
+export type TsObjectMember = TsPropertySignature | TsIndexSignature
+  | TsMethodSignature | TsCallSignature | TsConstructSignature;
 export interface TsObjectType extends EcmaNode<'TsObjectType'> { members: TsObjectMember[] }
 
 /** Una etiqueta de tupla es metadato de tipo, nunca un binding. */
@@ -45,7 +78,7 @@ export interface TsReadonlyType extends EcmaNode<'TsReadonlyType'> {
 
 export type TsType = TsKeywordType | TsTypeReference | TsArrayType | TsParenthesizedType
   | TsUnionType | TsIntersectionType | TsLiteralType
-  | TsObjectType | TsTupleType | TsReadonlyType;
+  | TsObjectType | TsTupleType | TsReadonlyType | TsFunctionType | TsConstructorType;
 
 /** El rango incluye los dos puntos, pero no el binding ni el inicializador. */
 export interface TsTypeAnnotation extends EcmaNode<'TsTypeAnnotation'> { type: TsType }

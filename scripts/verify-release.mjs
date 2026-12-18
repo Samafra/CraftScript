@@ -210,6 +210,16 @@ const typesOnly = createCompatibleCompiler().compileSource('export type Only={n:
 assert.equal(typesOnly.code, '');
 assert.equal(typesOnly.exports.size, 0);
 assert.throws(() => parseEcmaSource(structuralSource, 'virtual.csc'), CraftError);
+const callbackSource = 'export type Callback=(n:number)=>number; type API={run(n:number,cb:Callback):number}; const api:API={run(n,cb){return cb(n);}}; export const result=api.run(21,(n:number):number=>n*2);';
+const callbackAst = parseTypeScriptSource(callbackSource, 'virtual.csc');
+assert.equal(callbackAst.body[0].type.kind, 'TsFunctionType');
+assert.equal(callbackAst.body[0].type.params[0].kind, 'TsSignatureParameter');
+assert.equal(callbackAst.body[1].type.members[0].kind, 'TsMethodSignature');
+const callbackModule = createCompatibleCompiler().compileSource(callbackSource, 'virtual.csc');
+assert.deepEqual([...callbackModule.exports.keys()], ['result']);
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(callbackModule.code))).result, 42);
+assert.deepEqual(callbackModule.map.sourcesContent, [callbackSource]);
+assert.throws(() => parseEcmaSource(callbackSource, 'virtual.csc'), CraftError);
 const ast = parseEcmaSource('export const result=2 ** 3 ** 2; if(result) /a/.test("a");', 'virtual.ts');
 assert.deepEqual(ast.body.map(n => n.kind), ['ExportNamedDeclaration', 'IfStatement']);
 const power = ast.body[0].declaration.declarations[0].init;
@@ -337,6 +347,8 @@ import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadPr
   type EcmaEmitOptions, type EcmaEmitResult, type EcmaSourceEmission, type TsType, type TsTypeAnnotation, type TsParameterSyntax,
   type TsTypeAliasDeclaration, type TsObjectType, type TsPropertySignature, type TsIndexSignature, type TsObjectMember,
   type TsTupleType, type TsTupleElement, type TsReadonlyType,
+  type TsSignature, type TsSignatureParameter, type TsFunctionType, type TsConstructorType,
+  type TsMethodSignature, type TsCallSignature, type TsConstructSignature,
   type CompatibleCompiler, type CompatibleCompilerOptions, type EcmaLinkedProject, type EcmaCompiledProject,
   type EcmaLinkedModule, type EcmaCompiledModule, type EcmaTransformedModule, type EcmaExportResolution, type EcmaModuleRequest, type EcmaBindingCheck,
   type EcmaProgram, type EcmaExpression, type EcmaBinaryOperator,
@@ -375,6 +387,22 @@ const readonlyType: TsReadonlyType = tupleDeclaration.type;
 if (readonlyType.type.kind !== 'TsTupleType') throw Error('tuple');
 const tuple: TsTupleType = readonlyType.type;
 const element: TsTupleElement = tuple.elements[0];
+const callbackTree = parseTypeScriptSource('type F=(n:number)=>number; type C=abstract new(n:number)=>{n:number}; type O={(n:number):number; new(n:number):{n:number}; m?(n:number):number};', 'virtual.csc');
+const fnDecl = callbackTree.body[0];
+if (fnDecl.kind !== 'TsTypeAliasDeclaration' || fnDecl.type.kind !== 'TsFunctionType') throw Error('function type');
+const fnType: TsFunctionType = fnDecl.type;
+const signature: TsSignature = fnType;
+const param: TsSignatureParameter = signature.params[0];
+const ctorDecl = callbackTree.body[1];
+if (ctorDecl.kind !== 'TsTypeAliasDeclaration' || ctorDecl.type.kind !== 'TsConstructorType') throw Error('constructor type');
+const ctorType: TsConstructorType = ctorDecl.type;
+const signaturesDecl = callbackTree.body[2];
+if (signaturesDecl.kind !== 'TsTypeAliasDeclaration' || signaturesDecl.type.kind !== 'TsObjectType') throw Error('object signatures');
+const [callMember, constructMember, methodMember] = signaturesDecl.type.members;
+if (callMember.kind !== 'TsCallSignature' || constructMember.kind !== 'TsConstructSignature' || methodMember.kind !== 'TsMethodSignature') throw Error('signatures');
+const callSignature: TsCallSignature = callMember;
+const constructSignature: TsConstructSignature = constructMember;
+const methodSignature: TsMethodSignature = methodMember;
 const ast: EcmaProgram = parseEcmaSource('const n=2 ** 3;', 'virtual.ts');
 const emitOptions: EcmaEmitOptions = {outputFile:'output.mjs'};
 const emission: EcmaSourceEmission = emitEcmaSource('const n=2 ** 3;', 'virtual.ts', emitOptions);
@@ -590,6 +618,14 @@ const structuralOutput = Array.isArray(structuralOutputs) ? structuralOutputs[0]
 const structuralChunk = structuralOutput.output.find(file => file.type === 'chunk');
 assert.ok(structuralChunk.map.sourcesContent.includes(structuralSource));
 assert.deepEqual((await import('data:text/javascript,' + encodeURIComponent(structuralChunk.code))).result, {n:42});
+writeFileSync(join(root, 'dep.csc'), 'export type F=(n:number)=>number; export function apply(n:number,cb:F):number{return cb(n);}');
+const callbackSource = 'import {apply} from "./dep.csc"; type API={run(n:number,cb:(n:number)=>number):number}; const api:API={run:apply}; export const result=api.run(21,n=>n*2);';
+writeFileSync(join(root, 'main.csc'), callbackSource);
+const callbackOutputs = await build(config);
+const callbackOutput = Array.isArray(callbackOutputs) ? callbackOutputs[0] : callbackOutputs;
+const callbackChunk = callbackOutput.output.find(file => file.type === 'chunk');
+assert.ok(callbackChunk.map.sourcesContent.includes(callbackSource));
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(callbackChunk.code))).result, 42);
 process.stdout.write('Vite OK');
 `);
   assert.equal(successful(node([script], install), 'Vite y adaptador instalado'), 'Vite OK');
@@ -781,7 +817,20 @@ main();\n`);
   assert.equal(successful(node([join(structuralOut, 'main.mjs')], workspace), 'JS estructural instalado').trim(), expectedStructural);
   assert.deepEqual(JSON.parse(readFileSync(join(structuralOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(structuralMain, 'utf8')]);
   assert.ok(!readFileSync(join(structuralOut, 'modelo.mjs'), 'utf8').includes('Esquema'));
-  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain };
+  const callbackDir = join(workspace, 'compatible-callbacks');
+  mkdirSync(callbackDir);
+  for (const name of ['craftscript.json', 'main.csc', 'calculos.csc']) {
+    writeFileSync(join(callbackDir, name), readFileSync(join(root, 'examples', 'callbacks-typescript', name)));
+  }
+  const callbackMain = join(callbackDir, 'main.csc');
+  const expectedCallbacks = 'Callbacks TypeScript: 42';
+  assert.equal(successful(run('run', callbackMain), 'ejemplo callbacks instalado').trim(), expectedCallbacks);
+  const callbackOut = join(workspace, 'callback-output');
+  successful(run('build', callbackMain, '-o', callbackOut), 'build callbacks instalado');
+  assert.equal(successful(node([join(callbackOut, 'main.mjs')], workspace), 'JS de callbacks instalado').trim(), expectedCallbacks);
+  assert.deepEqual(JSON.parse(readFileSync(join(callbackOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(callbackMain, 'utf8')]);
+  assert.ok(!readFileSync(join(callbackOut, 'calculos.mjs'), 'utf8').includes('Transformador'));
+  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain };
 }
 
 function smokeVsix(extensionRoot, workspace, fixture) {
@@ -795,6 +844,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const dependencyUri = pathToFileURL(fixture.lspDependency).href;
   const typesUri = pathToFileURL(fixture.typesMain).href;
   const structuralUri = pathToFileURL(fixture.structuralMain).href;
+  const callbackUri = pathToFileURL(fixture.callbackMain).href;
   const badUri = pathToFileURL(fixture.bad).href;
   const badDefaultUri = pathToFileURL(fixture.badDefault).href;
   const badCallbackUri = pathToFileURL(fixture.badCallback).href;
@@ -832,6 +882,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
       open(compatibleUri, readFileSync(fixture.lspMain, 'utf8')),
       open(typesUri, readFileSync(fixture.typesMain, 'utf8')),
       open(structuralUri, readFileSync(fixture.structuralMain, 'utf8')),
+      open(callbackUri, readFileSync(fixture.callbackMain, 'utf8')),
       open(dependencyUri, 'export const other=1;'),
       { jsonrpc: '2.0', method: 'textDocument/didChange', params: {
         textDocument: { uri: dependencyUri }, contentChanges: [{ text: 'export const factor=2;' }],
@@ -888,6 +939,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   assert.deepEqual(diagnostics(blockedUri), []);
   assert.deepEqual(diagnostics(typesUri), []);
   assert.deepEqual(diagnostics(structuralUri), []);
+  assert.deepEqual(diagnostics(callbackUri), []);
   assert.deepEqual(responses.find(r => r.id === 11)?.error?.data, fixture.blockedDiagnostic);
   const compatibleHistory = responses.filter(r =>
     r.method === 'textDocument/publishDiagnostics' && r.params.uri === compatibleUri).map(r => r.params.diagnostics);

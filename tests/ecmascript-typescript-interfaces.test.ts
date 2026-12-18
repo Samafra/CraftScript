@@ -154,14 +154,14 @@ it('I.3.D: ECMAScript queda intacto y se aplazan explícitamente los errores de 
   assert.equal(execute(emitTypeScriptSource(source,path).code),'');
 });
 
-it('I.3.D: diagnósticos sintácticos de interfaces, genéricos pendientes y profundidad', () => {
+it('I.3.D: diagnósticos sintácticos de interfaces, genéricos mal formados y profundidad', () => {
   const rejected=[
     'interface {}','interface\nA {}','interface A','interface A extends {}',
     'interface A extends B,,C {}','interface A extends X() {}','interface A extends B | C {}',
-    'interface A implements B {}','interface A<T>{}','interface A extends B<T>{}',
+    'interface A implements B {}','interface A<>{}','interface A extends B<>{}',
     'export default interface {}','interface A { x: }','interface A { f(n:number=1):number }',
     'if(true) interface A{}','label: interface A{}','class C implements {}',
-    'class C implements A extends B {}','class C implements A<T> {}',
+    'class C implements A extends B {}','class C implements A<> {}',
     'interface Deep { x:'+'number'+'[]'.repeat(127)+' }',
   ];
   for(const source of rejected){

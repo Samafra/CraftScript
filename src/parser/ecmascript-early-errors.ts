@@ -117,6 +117,8 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail): void 
       // registra como bindings/exportaciones de ejecución.
       case 'TsInterfaceDeclaration':
       case 'TsTypeAliasDeclaration':
+      case 'TsTypeParameterList':
+      case 'TsTypeArgumentList':
       case 'TsTypeAnnotation': return;
       case 'VariableDeclaration': {
         const node = value as EcmaVariableDeclaration;

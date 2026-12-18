@@ -350,3 +350,21 @@ it('I.3.D: el LSP valida interfaces de buffers, propaga errores y distingue expo
   assert.equal(diagnostics(badImport,main)[0].code,'MODULE_LINK_ERROR');
   assert.deepEqual(diagnostics(await c.batch(()=>c.change(main,source)),main),[]);
 }));
+
+it('I.3.E: LSP valida genéricos en buffers, propaga diagnóstico y se recupera', async () => fixture(async (dir,c) => {
+  const main=join(dir,'main.csc'), dep=join(dir,'dep.csc');
+  file(join(dir,'craftscript.json'),compatible);
+  const source='import {id} from "./dep.csc"; interface Box<T>{value:T} const b:Box<number>={value:id<number>(42)};';
+  const valid='export function id<T>(v:T):T{return v;}';
+  file(main,source); file(dep,valid);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(main,source)),main),[]);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(dep,valid)),dep),[]);
+  const invalid='export function id<T extends>(v:T):T{return v;}';
+  const messages=await c.batch(()=>c.change(dep,invalid));
+  assert.equal(diagnostics(messages,dep)[0].code,'PARSER_ERROR');
+  assert.equal(diagnostics(messages,main)[0].code,'PARSER_ERROR');
+  const recovered=await c.batch(()=>c.change(dep,valid));
+  assert.deepEqual(diagnostics(recovered,dep),[]);
+  assert.deepEqual(diagnostics(recovered,main),[]);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.change(main,'interface A<T extends number>{value:T} const a:A<string>={value:"x"};')),main),[]);
+}));

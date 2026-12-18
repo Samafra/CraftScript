@@ -297,3 +297,19 @@ it('I.3.D: Vite empaqueta clases con interfaces y propaga un error de extensión
   file(dep,'export interface Only extends {} export const value=21;');
   await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*dep\.csc/s);
 }));
+
+it('I.3.E: Vite empaqueta llamadas, clases y flechas genéricas CSC e invalida tipos mal formados', async () => fixture(async dir => {
+  const { main, dep }=project(dir);
+  const source='import {value} from "./con espacio/dep.csc"; interface Box<T>{value:T} class Holder<T> implements Box<T>{value:T;constructor(v:T){this.value=v;}} const f=<T>(v:T):T=>v; export const result=new Holder<number>(f<number>(value)).value;';
+  file(main,source);
+  file(dep,'type Id<T>=T; export const value:Id<number>=42;');
+  const built=await build(buildConfig(dir,main));
+  const output=Array.isArray(built)?built[0]:built;
+  assert.ok(output && 'output' in output);
+  const chunk=output.output.find(f=>f.type==='chunk');
+  assert.ok(chunk?.type==='chunk' && chunk.map);
+  assert.ok(chunk.map.sourcesContent?.includes(source));
+  assert.equal((await import('data:text/javascript,'+encodeURIComponent(chunk.code))).result,42);
+  file(dep,'type Id<T extends>=T; export const value=42;');
+  await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*dep\.csc/s);
+}));

@@ -1,4 +1,4 @@
-import type { TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsInterfaceDeclaration, TsTypeReference } from './typescript-ast.js';
+import type { TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsInterfaceDeclaration, TsTypeReference, TsGenericDeclaration, TsGenericUse, TsInstantiationExpression } from './typescript-ast.js';
 import type { EcmaTemplateSegment, RegExpLexeme } from '../lexer/token.js';
 
 /**
@@ -88,7 +88,7 @@ export interface EcmaTemplate extends EcmaNode<'TemplateLiteral'> {
   expressions: EcmaExpression[];
 }
 
-export interface EcmaTaggedTemplate extends EcmaNode<'TaggedTemplateExpression'> {
+export interface EcmaTaggedTemplate extends EcmaNode<'TaggedTemplateExpression'>, TsGenericUse {
   tag: EcmaExpression;
   quasi: EcmaTemplate;
 }
@@ -100,13 +100,13 @@ export interface EcmaMember extends EcmaNode<'MemberExpression'> {
   optional: boolean;
 }
 
-export interface EcmaCall extends EcmaNode<'CallExpression'> {
+export interface EcmaCall extends EcmaNode<'CallExpression'>, TsGenericUse {
   callee: EcmaExpression;
   arguments: (EcmaExpression | EcmaSpread)[];
   optional: boolean;
 }
 
-export interface EcmaNewExpression extends EcmaNode<'NewExpression'> {
+export interface EcmaNewExpression extends EcmaNode<'NewExpression'>, TsGenericUse {
   callee: EcmaExpression;
   arguments: (EcmaExpression | EcmaSpread)[];
   /** Distingue new C de new C(), relevante para precedencia y emisión. */
@@ -240,14 +240,14 @@ export type EcmaClassElement = EcmaMethodDefinition | EcmaPropertyDefinition | E
 export interface EcmaClassBody extends EcmaNode<'ClassBody'> {
   body: EcmaClassElement[];
 }
-export interface EcmaClassExpression extends EcmaNode<'ClassExpression'> {
+export interface EcmaClassExpression extends EcmaNode<'ClassExpression'>, TsGenericDeclaration {
   id: EcmaIdentifier | null;
   superClass: EcmaExpression | null;
   /** I.3.D: referencias de tipo; no se evalúan ni se emiten. */
   implements?: TsTypeReference[];
   body: EcmaClassBody;
 }
-export interface EcmaDefaultClassDeclaration extends EcmaNode<'ClassDeclaration'> {
+export interface EcmaDefaultClassDeclaration extends EcmaNode<'ClassDeclaration'>, TsGenericDeclaration {
   id: EcmaIdentifier | null;
   superClass: EcmaExpression | null;
   /** I.3.D: referencias de tipo; no se evalúan ni se emiten. */
@@ -258,7 +258,7 @@ export interface EcmaClassDeclaration extends EcmaDefaultClassDeclaration {
   id: EcmaIdentifier;
 }
 
-export interface EcmaFunctionExpression extends EcmaNode<'FunctionExpression'> {
+export interface EcmaFunctionExpression extends EcmaNode<'FunctionExpression'>, TsGenericDeclaration {
   id: EcmaIdentifier | null;
   async: boolean;
   generator: boolean;
@@ -267,7 +267,7 @@ export interface EcmaFunctionExpression extends EcmaNode<'FunctionExpression'> {
   body: EcmaBlock;
 }
 
-export interface EcmaArrow extends EcmaNode<'ArrowFunctionExpression'> {
+export interface EcmaArrow extends EcmaNode<'ArrowFunctionExpression'>, TsGenericDeclaration {
   async: boolean;
   params: EcmaParameter[];
   returnType?: TsTypeAnnotation;
@@ -281,7 +281,7 @@ export type EcmaExpression =
   | EcmaUnary | EcmaUpdate | EcmaBinary | EcmaLogical | EcmaConditional | EcmaAssignment
   | EcmaSequence | EcmaFunctionExpression | EcmaArrow | EcmaAwait | EcmaYield
   | EcmaImportExpression | EcmaMetaProperty | EcmaClassExpression
-  | EcmaNewExpression | EcmaSuper | EcmaPrivateIdentifier;
+  | EcmaNewExpression | EcmaSuper | EcmaPrivateIdentifier | TsInstantiationExpression;
 
 export interface EcmaVariableDeclarator extends EcmaNode<'VariableDeclarator'> {
   typeAnnotation?: TsTypeAnnotation;
@@ -294,7 +294,7 @@ export interface EcmaVariableDeclaration extends EcmaNode<'VariableDeclaration'>
   declarations: EcmaVariableDeclarator[];
 }
 
-export interface EcmaDefaultFunctionDeclaration extends EcmaNode<'FunctionDeclaration'> {
+export interface EcmaDefaultFunctionDeclaration extends EcmaNode<'FunctionDeclaration'>, TsGenericDeclaration {
   id: EcmaIdentifier | null;
   async: boolean;
   generator: boolean;

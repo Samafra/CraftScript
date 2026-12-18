@@ -232,6 +232,26 @@ assert.deepEqual([...interfaceModule.exports.keys()], ['result']);
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(interfaceModule.code))).result, 42);
 assert.deepEqual(interfaceModule.map.sourcesContent, [interfaceSource]);
 assert.throws(() => parseEcmaSource(interfaceSource, 'virtual.csc'), CraftError);
+const genericSource = 'export type Box<T>=T[]; export function id<T>(v:T):T{return v;} const fn=id<number>; export const result=fn(id<number>(42));';
+const genericAst = parseTypeScriptSource(genericSource, 'virtual.csc');
+assert.equal(genericAst.body[0].typeParameters.kind, 'TsTypeParameterList');
+assert.equal(genericAst.body[0].typeParameters.params[0].id.name, 'T');
+assert.equal(genericAst.body[1].declaration.typeParameters.params[0].id.name, 'T');
+assert.equal(genericAst.body[2].declarations[0].init.kind, 'TsInstantiationExpression');
+assert.equal(genericAst.body[2].declarations[0].init.typeArguments.types[0].kind, 'TsKeywordType');
+const genericModule = createCompatibleCompiler().compileSource(genericSource, 'virtual.csc');
+assert.deepEqual([...genericModule.exports.keys()], ['id', 'result']);
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(genericModule.code))).result, 42);
+assert.deepEqual(genericModule.map.sourcesContent, [genericSource]);
+assert.throws(() => parseEcmaSource(genericSource, 'virtual.csc'), CraftError);
+const genericScanner = createContextualScanner('<<T>>=x', 'virtual.csc');
+assert.equal(genericScanner.peek().raw, '<<');
+assert.equal(genericScanner.next('type-open').raw, '<');
+assert.equal(genericScanner.next('type-open').raw, '<');
+assert.equal(genericScanner.next().raw, 'T');
+assert.equal(genericScanner.next('type-close').raw, '>');
+assert.equal(genericScanner.next('type-close').raw, '>');
+assert.equal(genericScanner.next().raw, '=');
 const ast = parseEcmaSource('export const result=2 ** 3 ** 2; if(result) /a/.test("a");', 'virtual.ts');
 assert.deepEqual(ast.body.map(n => n.kind), ['ExportNamedDeclaration', 'IfStatement']);
 const power = ast.body[0].declaration.declarations[0].init;
@@ -357,6 +377,7 @@ process.stdout.write('API OK');
 import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
   scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType, type ScannedToken,
   type EcmaEmitOptions, type EcmaEmitResult, type EcmaSourceEmission, type TsType, type TsTypeAnnotation, type TsParameterSyntax,
+  type TsTypeParameterList, type TsTypeParameter, type TsTypeArgumentList, type TsInstantiationExpression, type TsTypeParameterModifier,
   type TsInterfaceDeclaration, type TsThisType, type TsTypeReference, type TsTypeAliasDeclaration, type TsObjectType, type TsPropertySignature, type TsIndexSignature, type TsObjectMember,
   type TsTupleType, type TsTupleElement, type TsReadonlyType,
   type TsSignature, type TsSignatureParameter, type TsFunctionType, type TsConstructorType,
@@ -426,6 +447,16 @@ const receiverType: TsThisType = interfaceMember.returnType;
 const implementingClass = interfaceTree.body[1];
 if (implementingClass.kind !== 'ClassDeclaration' || !implementingClass.implements) throw Error('implements');
 const implementedType: TsTypeReference = implementingClass.implements[0];
+const genericTree = parseTypeScriptSource('type A<out T extends Box<number>>=T; const specialized=id<number>;', 'virtual.csc');
+const genericAlias = genericTree.body[0];
+if (genericAlias.kind !== 'TsTypeAliasDeclaration' || !genericAlias.typeParameters) throw Error('generic alias');
+const genericParams: TsTypeParameterList = genericAlias.typeParameters;
+const genericParam: TsTypeParameter = genericParams.params[0];
+const genericModifier: TsTypeParameterModifier = genericParam.modifiers[0];
+const genericVariable = genericTree.body[1];
+if (genericVariable.kind !== 'VariableDeclaration' || genericVariable.declarations[0].init?.kind !== 'TsInstantiationExpression') throw Error('specialization');
+const genericInstantiation: TsInstantiationExpression = genericVariable.declarations[0].init;
+const genericArguments: TsTypeArgumentList = genericInstantiation.typeArguments;
 const ast: EcmaProgram = parseEcmaSource('const n=2 ** 3;', 'virtual.ts');
 const emitOptions: EcmaEmitOptions = {outputFile:'output.mjs'};
 const emission: EcmaSourceEmission = emitEcmaSource('const n=2 ** 3;', 'virtual.ts', emitOptions);
@@ -657,6 +688,14 @@ const interfaceOutput = Array.isArray(interfaceOutputs) ? interfaceOutputs[0] : 
 const interfaceChunk = interfaceOutput.output.find(file => file.type === 'chunk');
 assert.ok(interfaceChunk.map.sourcesContent.includes(interfaceSource));
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(interfaceChunk.code))).result, 42);
+writeFileSync(join(root, 'dep.csc'), 'export function id<T>(v:T):T{return v;}');
+const genericSource = 'import {id} from "./dep.csc"; type Box<T>=T; const f=<T>(v:T):T=>v; export const result:Box<number>=id<number>(f<number>(42));';
+writeFileSync(join(root, 'main.csc'), genericSource);
+const genericOutputs = await build(config);
+const genericOutput = Array.isArray(genericOutputs) ? genericOutputs[0] : genericOutputs;
+const genericChunk = genericOutput.output.find(file => file.type === 'chunk');
+assert.ok(genericChunk.map.sourcesContent.includes(genericSource));
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(genericChunk.code))).result, 42);
 process.stdout.write('Vite OK');
 `);
   assert.equal(successful(node([script], install), 'Vite y adaptador instalado'), 'Vite OK');
@@ -874,7 +913,20 @@ main();\n`);
   assert.equal(successful(node([join(interfaceOut, 'main.mjs')], workspace), 'JS de interfaces instalado').trim(), expectedInterfaces);
   assert.deepEqual(JSON.parse(readFileSync(join(interfaceOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(interfaceMain, 'utf8')]);
   assert.ok(!readFileSync(join(interfaceOut, 'modelo.mjs'), 'utf8').includes('Puntuacion'));
-  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain };
+  const genericDir = join(workspace, 'compatible-generics');
+  mkdirSync(genericDir);
+  for (const name of ['craftscript.json', 'main.csc', 'modelo.csc']) {
+    writeFileSync(join(genericDir, name), readFileSync(join(root, 'examples', 'genericos-typescript', name)));
+  }
+  const genericMain = join(genericDir, 'main.csc');
+  const expectedGenerics = 'Genéricos TypeScript: 42';
+  assert.equal(successful(run('run', genericMain), 'ejemplo genéricos instalado').trim(), expectedGenerics);
+  const genericOut = join(workspace, 'generic-output');
+  successful(run('build', genericMain, '-o', genericOut), 'build genéricos instalado');
+  assert.equal(successful(node([join(genericOut, 'main.mjs')], workspace), 'JS de genéricos instalado').trim(), expectedGenerics);
+  assert.deepEqual(JSON.parse(readFileSync(join(genericOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(genericMain, 'utf8')]);
+  assert.ok(!readFileSync(join(genericOut, 'modelo.mjs'), 'utf8').includes('Transformador'));
+  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain };
 }
 
 function smokeVsix(extensionRoot, workspace, fixture) {
@@ -890,6 +942,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const structuralUri = pathToFileURL(fixture.structuralMain).href;
   const callbackUri = pathToFileURL(fixture.callbackMain).href;
   const interfaceUri = pathToFileURL(fixture.interfaceMain).href;
+  const genericUri = pathToFileURL(fixture.genericMain).href;
   const badUri = pathToFileURL(fixture.bad).href;
   const badDefaultUri = pathToFileURL(fixture.badDefault).href;
   const badCallbackUri = pathToFileURL(fixture.badCallback).href;
@@ -929,6 +982,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
       open(structuralUri, readFileSync(fixture.structuralMain, 'utf8')),
       open(callbackUri, readFileSync(fixture.callbackMain, 'utf8')),
       open(interfaceUri, readFileSync(fixture.interfaceMain, 'utf8')),
+      open(genericUri, readFileSync(fixture.genericMain, 'utf8')),
       open(dependencyUri, 'export const other=1;'),
       { jsonrpc: '2.0', method: 'textDocument/didChange', params: {
         textDocument: { uri: dependencyUri }, contentChanges: [{ text: 'export const factor=2;' }],
@@ -987,6 +1041,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   assert.deepEqual(diagnostics(structuralUri), []);
   assert.deepEqual(diagnostics(callbackUri), []);
   assert.deepEqual(diagnostics(interfaceUri), []);
+  assert.deepEqual(diagnostics(genericUri), []);
   assert.deepEqual(responses.find(r => r.id === 11)?.error?.data, fixture.blockedDiagnostic);
   const compatibleHistory = responses.filter(r =>
     r.method === 'textDocument/publishDiagnostics' && r.params.uri === compatibleUri).map(r => r.params.diagnostics);

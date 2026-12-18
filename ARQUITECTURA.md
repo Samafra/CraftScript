@@ -41,7 +41,7 @@ relativa de .csc, la detección de ciclos y la caché por llamada. El host
 inyectable opera con rutas absolutas normalizadas; cada overlay tiene
 prioridad sobre él. Las declaraciones emitidas por tsc describen la API
 del compilador, no son declaraciones de los programas CraftScript
-compilados (esa capacidad corresponde a I.4).
+compilados (esa capacidad corresponde a I.6 en la hoja de ruta agrupada).
 
 La separación permite probar el parser de forma independiente y compilar
 módulos a partir de texto sin emitir al disco. La fase no añade todavía
@@ -612,8 +612,8 @@ el grafo resultante; no adquieren servicios de tipos. La referencia
 TypeScript 7.0.2 se usa solo para pruebas diferenciales. La auditoría
 JS I.2.N comprueba además identidad de AST y emisión para los casos JS
 aceptados en ambos modos. La fase I.3.B amplía esta base con tipos
-estructurales. Interfaces, genéricos, resolución/binder/checker, JSX y
-transformaciones se reservan para fases posteriores. I.0 y el perfil
+estructurales, I.3.D interfaces e I.3.E genéricos. Resolución/binder/checker,
+JSX y transformaciones se reservan para fases posteriores. I.0 y el perfil
 nativo permanecen intactos.
 
 ### 2.19 Tipos estructurales (I.3.B)
@@ -650,8 +650,8 @@ CLI/Vite/LSP usan el mismo parser y linker; las pruebas cubren
 declaraciones privadas/exportadas, exportación de valor homónima,
 módulos solo de tipos y referencia TypeScript 7.0.2. Todavía no se
 comprueban semánticamente tipos. I.3.C amplía las firmas de función;
-I.3.D añade interfaces. Genéricos e import/export de tipos mediante
-cláusulas siguen pendientes.
+I.3.D añade interfaces e I.3.E genéricos. Import/export de tipos
+mediante cláusulas sigue pendiente.
 
 ### 2.20 Tipos de función y callbacks (I.3.C)
 
@@ -684,7 +684,7 @@ dentro de anotaciones o declaraciones de tipo que ya se eliminan de
 forma estructural. Se verifican tipos anidados y retornos de flecha,
 callbacks por defecto en funciones reales, tipos de constructor y
 firmas de objeto mediante TS 7.0.2, API, CLI, Vite, LSP y paquetes
-instalados. Genéricos, declaraciones de sobrecarga de implementación,
+instalados. I.3.E añade genéricos. Declaraciones de sobrecarga de implementación,
 accesores, patrones de firma con expresiones y parámetros
 this de funciones de ejecución quedan pendientes. El corpus I.0,
 modo JS estricto y perfil nativo permanecen intactos.
@@ -696,7 +696,7 @@ modo JS estricto y perfil nativo permanecen intactos.
 Es una sentencia de tipo local o exportada, no una declaración de
 valor. El cuerpo usa el mismo parser y validación de altura que los
 tipos de objeto, reutilizando miembros y firmas. La lista de herencia
-acepta referencias simples/cualificadas sin argumentos genéricos;
+acepta referencias simples/cualificadas (con argumentos genéricos desde I.3.E);
 `TsThisType` distingue el tipo polimórfico del receptor de firma y
 la expresión runtime. Las clases y expresiones de clase conservan
 `implements?: TsTypeReference[]` de forma independiente de
@@ -708,10 +708,43 @@ no registran sus nombres en el espacio de valor, ni siquiera en
 `export default interface`; los nombres homónimos de valor se
 mantienen. No se fusionan redeclaraciones ni se comprueban
 implementaciones, bases, tipos o ámbito semántico de this. El binder,
-checker, genéricos y cláusulas de import/export de tipos quedan
+checker y cláusulas de import/export de tipos quedan
 pendientes. API, CLI, Vite, LSP y paquetes instalados usan el mismo
 motor; se compara la ejecución con TypeScript 7.0.2. El perfil nativo,
 MJS, modo ECMAScript estricto y corpus I.0 permanecen intactos.
+
+### 2.22 Genéricos TypeScript (I.3.E)
+
+`TsTypeParameterList` contiene nodos `TsTypeParameter` con nombre,
+modificadores en orden, restricción y default nullable.
+`TsTypeArgumentList` contiene tipos y su rango incluye ambos
+delimitadores; ambos campos son opcionales en los nodos de
+declaración/uso existentes. Se reutilizan en alias, interfaces,
+clases, funciones, flechas, firmas, métodos, referencias y llamadas
+(incluidas opcionales), new y etiquetas. La especialización aislada
+`TsInstantiationExpression` representa el valor original con
+argumentos, no un nuevo binding ni una invocación.
+
+El scanner añade el objetivo `type-open` y reutiliza `type-close`.
+Los cierres interiores pueden descomponer `>>`, `>>>` o `>=`; el
+cierre exterior especulativo de una expresión debe ser un `>` no
+fusionado con otro operador. Las alternativas de tipo únicamente
+especulan con la gramática de tipos y checkpoint/last/lookahead:
+no crean ámbitos de valor ni consumen dos veces las expresiones
+de una llamada. La lista de cobertura de `async<T>(...)` distingue
+llamada y flecha al confirmar `=>`. Los criterios de continuación
+protegen comparaciones/desplazamientos y los casos probados de ASI.
+Las restricciones/defaults son tipos, sujetos a la misma guarda de
+profundidad; la altura del AST recorre listas de tipo y firmas.
+
+El emisor ignora metadatos de parámetros/argumentos y borra la
+especialización conservando el receptor y la precedencia; si
+delimitaba una cadena opcional, mantiene su agrupación. Los early
+errors/validación de cobertura omiten listas exclusivamente de
+tipo. No se resuelven todavía aridad, restricciones, sustitución,
+inferencia, defaults, varianza ni nombres. El corpus diferencial
+TypeScript 7.0.2 y las pruebas de API/CLI/Vite/LSP/paquetes validan
+los casos incorporados; I.0, modo JS y perfil nativo no cambian.
 
 ## 3. Estructura del Repositorio
 

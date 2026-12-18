@@ -7,7 +7,7 @@
 - El compilador propio sigue siendo el motor de CraftScript. TypeScript se usa como referencia de conformidad en desarrollo, no como dependencia de ejecución ni como comprobador alternativo oculto. El código de implementación sigue escrito en TypeScript por ahora; la independencia del producto no exige autoalojar su compilador.
 - Se diseñarán dos perfiles explícitos, compartiendo infraestructura cuando sea seguro: **nativo** (comportamiento actual de `.csc`, incluido `fn`, `struct` y `match`) y **compatible** (semántica de JavaScript/TypeScript de la versión objetivo, fuentes `.ts`/`.tsx` y, si se configura, `.csc`). No se aplicará un perfil distinto silenciosamente al fallar el otro. La configuración, el AST, el checker, la emisión y el servidor de lenguaje deberán conocer el mismo perfil.
 - El perfil nativo seguirá siendo el predeterminado para los proyectos existentes durante la transición. La interoperabilidad entre perfiles exigirá contratos concretos; no se presupone que una semántica distinta pueda cruzar la frontera sin adaptación.
-- Las extensiones de CraftScript podrán ampliar el lenguaje sin modificar el motor de otros proyectos ni extender globalmente los prototipos de JavaScript por defecto. Se diseñará una biblioteca estándar con operaciones adicionales y métodos de extensión genéricos, explícitamente visibles y tipados. Las decisiones de gramática, prioridad de resolución, exportación y diagnósticos se implementarán y probarán en I.8; todavía no son sintaxis válida.
+- Las extensiones de CraftScript podrán ampliar el lenguaje sin modificar el motor de otros proyectos ni extender globalmente los prototipos de JavaScript por defecto. Se diseñará una biblioteca estándar con operaciones adicionales y métodos de extensión genéricos, explícitamente visibles y tipados. Las decisiones de gramática, prioridad de resolución, exportación y diagnósticos se implementarán y probarán en J; todavía no son sintaxis válida.
 
 ## Qué significa sustituir TypeScript
 
@@ -102,20 +102,28 @@ No se duplica un compilador completo por perfil. Los contratos de resolución, d
 
 La estrategia propia se mantiene mientras los hitos de conformidad y rendimiento demuestren viabilidad. Si la implementación de la semántica avanzada deja de ser razonable, se evaluará la alternativa de reutilizar un compilador libre bajo su licencia mediante una decisión de arquitectura explícita; no se incorpora ahora un fork ni una dependencia de ejecución de TypeScript.
 
-## Hoja de ruta I
+## Hoja de ruta agrupada I y J
+
+Tras I.3.D se agrupan subfases relacionadas en entregas funcionales
+más amplias, con regresión y pruebas diferenciales automáticas,
+preparación de paquetes y un ejemplo representativo de validación.
+Se mantiene el desarrollo en develop y la arquitectura propia.
+La numeración histórica de I.0–I.3.D no cambia.
 
 | Fase | Entrega y puerta de aceptación |
 | --- | --- |
 | I.0 | Inventario, referencia, corpus diferencial y protección del estado anterior. |
-| I.1 | API pública modular, configuración explícita de perfiles, diagnósticos compartidos y pruebas de conservación; primer adaptador Vite experimental con un subconjunto JS/CSC. |
-| I.2 | Lexer/parser ECMAScript, sintaxis y semántica de JS, módulos base, operadores y valores; corregir diferencias de igualdad, ausencia y acceso por perfil. |
-| I.3 | Checker TypeScript-compatible: tipos base, funciones, objetos, clases, genéricos y tipos avanzados; comparar aceptación e inferencia. |
-| I.4 | Resolver compatible, `.d.ts` de entrada/salida, lib estándar, DOM/Node, dependencias npm, emisión y consumo cruzado. |
-| I.5 | JSX/TSX, fragmentos, atributos, spread, children, inferencia y selección del runtime; resolver ambigüedad con argumentos genéricos. |
-| I.6 | React real (props, eventos, hooks, refs, contexto, componentes y declaraciones); prueba de aplicación de referencia, no solo JSX sintético. |
-| I.7 | Plugin oficial Vite, resolver, dev/build, sourcemaps, HMR/Fast Refresh y diagnóstico separado; documentación para proyectos mixtos. Fijar versiones de Vite/React/Node y verificar el equipo objetivo, incluido Monterey si las dependencias lo soportan. |
-| I.8 | Compatibilidad y herramientas avanzadas, rendimiento incremental, biblioteca estándar, métodos de extensión y capacidades originales. |
-| I.9 | Conformidad amplia con corpus de referencia y proyectos representativos, regresión nativa, rendimiento y auditoría del alcance explícito. |
+| I.1 | API pública modular, configuración explícita de perfiles, diagnósticos compartidos e integración Vite experimental. |
+| I.2 | Lexer/parser ECMAScript, sintaxis y semántica JS, módulos base, operadores y valores. |
+| I.3 | Sintaxis TypeScript, incluidos tipos avanzados y declaraciones; AST propio, borrado y diagnóstico sintáctico. |
+| I.4 | Binder/resolución de nombres y checker base: espacios de tipos/valores, ámbitos, asignabilidad y diagnósticos. |
+| I.5 | Checker avanzado: genéricos, inferencia contextual y control de flujo, sobrecargas, tipos avanzados y transformaciones/targets. |
+| I.6 | Resolver compatible, `.d.ts` de entrada/salida, lib estándar, DOM/Node, dependencias npm, emisión y consumo cruzado. |
+| I.7 | JSX/TSX, fragmentos, atributos, spread, children, inferencia y runtime; disambiguar genéricos. |
+| I.8 | React y Vite reales: props, eventos, hooks, refs, contexto, componentes, declaraciones, dev/build, sourcemaps, HMR/Fast Refresh y proyectos mixtos. Fijar versiones y comprobar el equipo objetivo, incluido Monterey si las dependencias lo soportan. |
+| I.9 | Servicios avanzados de VS Code, navegación, autocompletado, renombrado, formato, diagnósticos y rendimiento incremental. |
+| I.10 | Conformidad amplia con corpus de referencia y proyectos representativos, regresión nativa, rendimiento y auditoría del alcance explícito. |
+| J | Biblioteca estándar, métodos de extensión y capacidades originales, preservando compatibilidad por defecto. |
 
 ### Entregas de I.1
 
@@ -144,7 +152,7 @@ La estrategia propia se mantiene mientras los hitos de conformidad y rendimiento
   completa, JSX, React, SSR y HMR/Fast Refresh se aplazan a los hitos
   de semántica, declaraciones y herramientas. No certifica TypeScript.
 
-La prueba React tipada dependerá de I.4 e I.5. Las modificaciones grandes
+La prueba React tipada dependerá del checker, resolución y JSX de I.4–I.7. Las modificaciones grandes
 se subdividen en entregas pequeñas y revisables.
 
 ### Entregas de I.2
@@ -272,7 +280,13 @@ se subdividen en entregas pequeñas y revisables.
   exportación nombrada/default sin valor ESM, `implements` de clase
   y tipo `this`. AST propio y borrado verificados en API/CLI/Vite/LSP,
   paquetes instalados y comparación con TS 7.0.2. Sin fusión ni checker.
-- **I.3.E — Genéricos:** parámetros y argumentos de tipo.
-- **Siguientes entregas:** sintaxis y checker TypeScript, resolución,
-  transformaciones/targets y demás herramientas. La API experimental no
-  implica soporte de JSX ni React.
+- **I.3.E — Genéricos (entrega agrupada):** parámetros con restricciones,
+  defaults y modificadores, argumentos anidados en declaraciones, firmas,
+  herencia, funciones/flechas, clases/métodos, llamadas, new, plantillas
+  y especializaciones de valores. Scanner contextual, AST/rangos,
+  disambiguación y borrado verificados en API/CLI/Vite/LSP y paquetes
+  instalados; comparación diferencial TS 7.0.2. Sin checker.
+- **I.3.F — Tipos avanzados y operadores de tipo:** ampliar gramática
+  de tipos antes de las fases de resolución y comprobación semántica.
+- **Siguientes entregas:** continuar I.3 y la hoja de ruta agrupada.
+  La API experimental no implica soporte de JSX ni React.

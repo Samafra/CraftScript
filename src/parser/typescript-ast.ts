@@ -1,12 +1,44 @@
 import type { EcmaBindingTarget, EcmaIdentifier, EcmaLiteral, EcmaNode } from './ecmascript-ast.js';
 
-/** Sintaxis de tipos I.3.A–D. No representa tipos resueltos ni inferidos. */
+/** Sintaxis de tipos I.3.A–E. No representa tipos resueltos ni inferidos. */
 export type TsKeyword = 'any' | 'unknown' | 'never' | 'void' | 'undefined'
   | 'null' | 'boolean' | 'number' | 'string' | 'bigint' | 'symbol' | 'object';
 
 export interface TsThisType extends EcmaNode<'TsThisType'> {}
 export interface TsKeywordType extends EcmaNode<'TsKeywordType'> { name: TsKeyword }
-export interface TsTypeReference extends EcmaNode<'TsTypeReference'> { name: EcmaIdentifier[] }
+export interface TsTypeReference extends EcmaNode<'TsTypeReference'> {
+  name: EcmaIdentifier[];
+  typeArguments?: TsTypeArgumentList;
+}
+
+/** Los rangos de las listas incluyen ambos delimitadores, también
+ * cuando el scanner separa un >> en dos cierres de tipo. */
+export interface TsTypeArgumentList extends EcmaNode<'TsTypeArgumentList'> {
+  types: TsType[];
+}
+export type TsTypeParameterModifier = 'const' | 'in' | 'out';
+export interface TsTypeParameter extends EcmaNode<'TsTypeParameter'> {
+  id: EcmaIdentifier;
+  modifiers: TsTypeParameterModifier[];
+  constraint: TsType | null;
+  defaultType: TsType | null;
+}
+export interface TsTypeParameterList extends EcmaNode<'TsTypeParameterList'> {
+  params: TsTypeParameter[];
+}
+export interface TsGenericDeclaration {
+  typeParameters?: TsTypeParameterList;
+}
+export interface TsGenericUse {
+  typeArguments?: TsTypeArgumentList;
+}
+
+/** Especialización de un valor sin invocarlo, p. ej. f<string>.
+ * No crea una función nueva. El emisor borra solamente los tipos. */
+export interface TsInstantiationExpression extends EcmaNode<'TsInstantiationExpression'> {
+  expression: import('./ecmascript-ast.js').EcmaExpression;
+  typeArguments: TsTypeArgumentList;
+}
 export interface TsArrayType extends EcmaNode<'TsArrayType'> { elementType: TsType }
 export interface TsParenthesizedType extends EcmaNode<'TsParenthesizedType'> { type: TsType }
 export interface TsUnionType extends EcmaNode<'TsUnionType'> { types: TsType[] }
@@ -43,7 +75,7 @@ export interface TsSignatureParameter extends EcmaNode<'TsSignatureParameter'> {
 /** En firmas de objeto el retorno puede omitirse (la inferencia/any
  * implícito es competencia del checker posterior). En tipos flecha se
  * exige el retorno después de =>. */
-export interface TsSignature {
+export interface TsSignature extends TsGenericDeclaration {
   params: TsSignatureParameter[];
   returnType: TsType | null;
 }
@@ -93,7 +125,7 @@ export interface TsParameterSyntax {
 
 /** Declaración exclusivamente de tipo. Incluso exportada, no añade un
  * nombre al namespace ESM de ejecución; el binder de tipos será posterior. */
-export interface TsTypeAliasDeclaration extends EcmaNode<'TsTypeAliasDeclaration'> {
+export interface TsTypeAliasDeclaration extends EcmaNode<'TsTypeAliasDeclaration'>, TsGenericDeclaration {
   id: EcmaIdentifier;
   type: TsType;
   exported: boolean;
@@ -101,7 +133,7 @@ export interface TsTypeAliasDeclaration extends EcmaNode<'TsTypeAliasDeclaration
 
 /** Contrato de tipo, sin binding de valor. Las redeclaraciones se conservan
  * como nodos independientes hasta introducir el binder/checker. */
-export interface TsInterfaceDeclaration extends EcmaNode<'TsInterfaceDeclaration'> {
+export interface TsInterfaceDeclaration extends EcmaNode<'TsInterfaceDeclaration'>, TsGenericDeclaration {
   id: EcmaIdentifier;
   extends: TsTypeReference[];
   body: TsObjectType;

@@ -318,9 +318,12 @@ class EcmaEmitter {
       case 'ExpressionStatement':
         // Las agrupaciones originales distinguen ({...}) de un bloque,
         // y (function/class ...) de las declaraciones correspondientes.
-        if (preventDirective) this.write('(');
+        // Una especialización borrada tampoco debe crear una directiva
+        // literal ni convertir una expresión en una declaración.
+        const group = preventDirective || node.expression.kind === 'TsInstantiationExpression';
+        if (group) this.write('(');
         this.expression(node.expression);
-        if (preventDirective) this.write(')');
+        if (group) this.write(')');
         this.write(';'); return;
       case 'ImportDeclaration': this.staticImport(node); return;
       case 'ExportNamedDeclaration':
@@ -574,6 +577,14 @@ class EcmaEmitter {
         return;
       case 'ThisExpression': this.write('this'); return;
       case 'Super': this.write('super'); return;
+      case 'TsInstantiationExpression':
+        // Borrar solo argumentos. Una especialización independiente
+        // delimita su cadena opcional, igual que TypeScript; conservar
+        // la agrupación sin perder la referencia/receptor de llamada.
+        if (node.expression.kind === 'ChainExpression') this.write('(');
+        this.expression(node.expression);
+        if (node.expression.kind === 'ChainExpression') this.write(')');
+        return;
       case 'ParenthesizedExpression':
         this.write('('); this.expression(node.expression); this.write(')'); return;
       case 'ArrayExpression': this.arrayExpression(node); return;

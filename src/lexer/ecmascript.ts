@@ -17,7 +17,7 @@ interface ScannedLexeme {
 type Fail = (message: string) => never;
 
 /** El parser selecciona el objetivo léxico antes de consumir el token. */
-export type EcmaLexicalGoal = 'normal' | 'regexp' | 'template-tail' | 'type-close';
+export type EcmaLexicalGoal = 'normal' | 'regexp' | 'template-tail' | 'type-close' | 'type-open';
 type LexicalGoal = EcmaLexicalGoal | 'plain';
 
 const T = TokenType;
@@ -336,6 +336,10 @@ function scanTemplateSegment(source: string, start: number, continuation: boolea
 /** Reconoce un lexema sin ejecutar código ni consultar archivos. */
 export function scanEcmaLexeme(source: string, start: number, fail: Fail, goal: LexicalGoal = 'plain'): ScannedLexeme {
   const char = codePointAt(source, start);
+  if (goal === 'type-open') {
+    if (char !== '<') return fail("Se esperaba '<' para abrir una lista de tipos");
+    return { type: T.LT, lexeme: '<', end: start + 1 };
+  }
   if (goal === 'type-close') {
     if (char !== '>') return fail("Se esperaba '>' para cerrar un argumento de tipo");
     return { type: T.GT, lexeme: '>', end: start + 1 };

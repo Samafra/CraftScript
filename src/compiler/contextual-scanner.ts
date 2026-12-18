@@ -52,7 +52,7 @@ export function createContextualScanner(source: string, filePath: string): Conte
   }
 
   function next(goal: EcmaLexicalGoal = 'normal'): ScannedToken {
-    if (goal !== 'normal' && goal !== 'regexp' && goal !== 'template-tail' && goal !== 'type-close') {
+    if (goal !== 'normal' && goal !== 'regexp' && goal !== 'template-tail' && goal !== 'type-close' && goal !== 'type-open') {
       throw new RangeError('Objetivo léxico no válido: ' + String(goal));
     }
     const before = state();

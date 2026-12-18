@@ -380,3 +380,25 @@ it('I.3.D: CLI conserva interfaces y clases en el AST y borra contratos de tipos
   assert.equal(bad.status,1,bad.stderr); assert.equal(JSON.parse(bad.stdout)[0].code,'MODULE_LINK_ERROR');
   clean(temp);
 }));
+
+it('I.3.E: CLI ejecuta y construye genéricos entre módulos conservando AST y mapas', () => fixture((dir,project,temp) => {
+  const main=join(project,'main.csc'), dep=join(project,'dep.csc');
+  const source='import {identity} from "./dep.csc"; interface Box<T>{value:T} const f=<T>(v:T):T=>v; const box:Box<number>={value:identity<number>(f<number>(42))}; console.log(box.value);';
+  const dependency='export type Only<T>=T[]; export function identity<T>(v:T):T{return v;}';
+  file(main,source); file(dep,dependency);
+  const checked=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(checked.status,0,checked.stderr); assert.deepEqual(JSON.parse(checked.stdout),[]);
+  const ast=craft(dir,temp,'check',main,'--ast');
+  assert.equal(ast.status,0,ast.stderr); assert.match(ast.stdout,/TsTypeParameterList/); assert.match(ast.stdout,/TsTypeArgumentList/);
+  const run=craft(dir,temp,'run',main);
+  assert.equal(run.status,0,run.stderr); assert.equal(run.stdout.trim(),'42');
+  const out=join(dir,'out'), built=craft(dir,temp,'build',main,'-o',out);
+  assert.equal(built.status,0,built.stderr);
+  assert.equal(execute(dir,temp,join(out,'main.mjs')).stdout.trim(),'42');
+  assert.deepEqual(JSON.parse(readFileSync(join(out,'main.mjs.map'),'utf8')).sourcesContent,[source]);
+  assert.doesNotMatch(readFileSync(join(out,'main.mjs'),'utf8'),/<(?:T|number)>/);
+  file(dep,'export function identity<T extends>(v:T):T{return v;}');
+  const bad=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(bad.status,1,bad.stderr); assert.equal(JSON.parse(bad.stdout)[0].code,'PARSER_ERROR');
+  clean(temp);
+}));

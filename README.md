@@ -14,7 +14,8 @@ Desde I.2.K la CLI, I.2.L Vite e I.2.M los diagnósticos del LSP admiten un perf
 I.3.A añade las primeras anotaciones de tipos TypeScript al perfil compatible;
 I.3.B añade alias, tipos de objeto y tuplas; I.3.C añade tipos de función,
 constructores y firmas de llamada/método; I.3.D añade interfaces, herencia e
-implementación de contratos en clases. El checker y la sintaxis completa
+implementación de contratos en clases; I.3.E incorpora genéricos en
+declaraciones, firmas y expresiones. El checker y la sintaxis completa
 siguen pendientes.
 
 En el clon del repositorio, `npm run audit:ecmascript` ejecuta la auditoría
@@ -128,6 +129,7 @@ token anterior:
 | `regexp` | Si el siguiente lexema comienza con `/`, reconoce un literal regexp en vez de división. |
 | `template-tail` | Consume el siguiente segmento de plantilla empezando por `}`, una vez cerrada la expresión interpolada. |
 | `type-close` | Consume exactamente un `>`, incluso dentro de `>>=` o `>>>=`; el resto queda para la siguiente lectura. |
+| `type-open` (I.3.E) | Consume exactamente un `<`, incluso si el scanner normal reconoce `<<`; permite argumentos que empiezan por una firma genérica. |
 
 ```js
 import { createContextualScanner } from 'craftscript';
@@ -631,7 +633,7 @@ Los comandos admiten entradas `.csc` y `.mjs`.
   de archivo y hardlinks. Se rechazan colisiones de mayúsculas/Unicode
   de forma conservadora para los sistemas de archivos de macOS.
   `--no-map` omite los nuevos mapas (no borra artefactos anteriores).
-- `--ast` muestra el AST original compatible (incluidas anotaciones y declaraciones de tipo I.3.A–D); `fmt` sigue reservado
+- `--ast` muestra el AST original compatible (incluidas anotaciones y declaraciones de tipo I.3.A–E); `fmt` sigue reservado
   porque el emisor todavía no preserva comentarios y trivia.
 
 ```sh
@@ -644,7 +646,7 @@ node dist/ejemplo-compatible/main.mjs
 
 Los comandos run y node imprimen `Perfil compatible: 42`. La API nativa
 histórica sigue reservada; Vite se integra en I.2.L y los diagnósticos
-del LSP en I.2.M. I.3.A–D añaden sintaxis de tipos (no checker); JSX, downlevel y resolución
+del LSP en I.2.M. I.3.A–E añaden sintaxis de tipos (no checker); JSX, downlevel y resolución
 estática de paquetes siguen pendientes.
 
 ### Consolidación ECMAScript (I.2.N)
@@ -692,8 +694,8 @@ Salida: `Sintaxis TypeScript: 42`.
 **Límites:** no se comprueban tipos/asignaciones ni se resuelven nombres
 de tipos; `const n: number = "texto";` pasa el análisis sintáctico aunque
 TypeScript lo rechace semánticamente. Desde I.3.B se admiten alias, objetos
-y tuplas de tipo; I.3.C añade tipos de función y firmas, I.3.D interfaces.
-Aún no se admiten genéricos, aserciones,
+y tuplas de tipo; I.3.C añade tipos de función y firmas, I.3.D interfaces
+e I.3.E genéricos. Aún no se admiten aserciones,
 importaciones de tipos ni cláusulas de exportación de tipos,
 anotaciones catch, modificadores TS, JSX/TSX ni la compilación de archivos
 TS/TSX como fuentes propias. En el brazo verdadero de un ternario, una
@@ -736,10 +738,10 @@ Salida: `Tipos estructurales: 42`.
 
 **Límites:** I.3.B sigue siendo sintaxis y borrado, no comprueba
 asignaciones, nombres de tipos, restricciones de índices/tuplas ni
-modificadores semánticos. No admite aún alias genéricos,
-propiedades de tipo sin anotación, claves calculadas, `import type`
+modificadores semánticos. No admite aún propiedades de tipo sin
+anotación, claves calculadas, `import type`
 ni `export type { … }`. I.3.C amplía las firmas de función/método/llamada;
-I.3.D reutiliza estas firmas en interfaces.
+I.3.D reutiliza estas firmas en interfaces e I.3.E admite alias y firmas genéricos.
 El modo ECMAScript estricto, MJS y el perfil nativo no cambian.
 Los tipos excesivamente profundos producen un diagnóstico controlado.
 
@@ -785,7 +787,7 @@ Salida: `Callbacks TypeScript: 42`.
 
 **Límites:** todavía no hay checker, inferencia ni resolución de nombres
 o sobrecargas de tipos. Una anotación omitida permanece ausente en el AST.
-Las firmas genéricas, declaraciones de sobrecarga de implementación,
+Las declaraciones de sobrecarga de implementación,
 accesores de tipo, patrones de firma con claves calculadas o
 defaults y parámetros `this` en funciones de ejecución quedan pendientes.
 Se mantiene el límite de anidamiento I.3.B y la disambiguación limitada
@@ -833,10 +835,57 @@ Salida: `Interfaces TypeScript: 42`.
 **Límites:** la fase es sintáctica. No verifica que una clase implemente
 su contrato, que las bases existan o sean válidas, ni la asignabilidad
 o la ubicación semántica de `this`. Las redeclaraciones se conservan
-por separado, sin fusión semántica; no se admiten bases genéricas,
-accesores de tipo, imports/exports exclusivamente de tipos mediante
+por separado, sin fusión semántica. I.3.E añade bases genéricas.
+No se admiten accesores de tipo, imports/exports exclusivamente de tipos mediante
 cláusulas ni declaraciones JSX/TSX. El modo JS estricto, MJS y el
 perfil nativo no cambian.
+
+### Genéricos TypeScript (I.3.E)
+
+Entrega agrupada: parámetros y argumentos de tipo en alias, interfaces,
+clases, funciones, flechas (incluidas async), firmas de función/constructor
+y métodos. Los parámetros conservan restricciones `extends`, defaults
+de tipo y grafías `const`, `in`, `out` (sin semántica todavía).
+Las referencias cualificadas, bases de clase/interfaz y contratos
+`implements` pueden llevar argumentos anidados.
+
+```ts
+interface Contenedor<T> { valor: T }
+type Transformador<T, U = T> = (valor: T) => U;
+class Caja<T> implements Contenedor<T> {
+  valor: T;
+  constructor(valor: T) { this.valor = valor; }
+  transformar<U>(f: Transformador<T, U>): Caja<U> {
+    return new Caja<U>(f(this.valor));
+  }
+}
+function identidad<const T>(valor: T): T { return valor; }
+const fn = identidad<number>;
+const r = new Caja<number>(fn(21)).transformar<number>(n => n * 2);
+```
+
+Se admiten llamadas con argumentos explícitos (incluidas opcionales),
+constructores, etiquetas de plantilla y especialización de valores
+sin llamarlos. El AST conserva las listas con rangos completos y el
+emisor las borra estructuralmente. El scanner contextual separa
+aperturas/cierres anidados sin alterar `<<`, `>>` ni comparaciones
+cuando no se confirma una producción de tipo.
+
+```sh
+npm run build
+node build/cli.js run examples/genericos-typescript/main.csc
+```
+
+Salida: `Genéricos TypeScript: 42`.
+
+**Límites:** no se resuelven ni sustituyen parámetros, no se infieren
+tipos ni se verifica la aridad, restricciones, defaults o varianza.
+Los tipos condicionales, mapeados, indexados y operadores avanzados
+de tipo, aserciones, JSX/TSX, declaraciones de sobrecarga de
+implementación y cláusulas explícitas de import/export de tipos
+siguen pendientes. Las ambigüedades con expresiones se cubren con
+un subconjunto probado frente a TS 7.0.2; no se certifica todavía
+toda la gramática. ECMAScript estricto, MJS y perfil nativo no cambian.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

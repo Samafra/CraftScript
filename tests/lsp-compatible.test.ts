@@ -421,3 +421,19 @@ it('I.3.H: LSP ignora dependencias de cláusulas de tipo, valida grafo mixto y s
   assert.equal(diagnostics(bad,main)[0].code,'MODULE_LINK_ERROR');
   assert.deepEqual(diagnostics(await c.batch(()=>c.change(main,source)),main),[]);
 }));
+
+it('I.3.I: LSP valida firmas abstractas en buffers y recupera el grafo', async () => fixture(async (dir,c) => {
+  const main=join(dir,'main.csc'), dep=join(dir,'dep.csc');
+  file(join(dir,'craftscript.json'),compatible);
+  const source='import {Base} from "./dep.csc"; class C extends Base { override result():number{return this.n*2;} }';
+  const valid='export abstract class Base { protected readonly n=21; abstract result():number; } export declare const invisible:number;';
+  file(main,source); file(dep,valid);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(main,source)),main),[]);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(dep,valid)),dep),[]);
+  const messages=await c.batch(()=>c.change(dep,'export abstract class Base { abstract result():; }'));
+  assert.equal(diagnostics(messages,dep)[0].code,'PARSER_ERROR');
+  assert.equal(diagnostics(messages,main)[0].code,'PARSER_ERROR');
+  const recovered=await c.batch(()=>c.change(dep,valid));
+  assert.deepEqual(diagnostics(recovered,dep),[]);
+  assert.deepEqual(diagnostics(recovered,main),[]);
+}));

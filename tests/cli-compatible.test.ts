@@ -469,3 +469,24 @@ it('I.3.H: CLI omite cláusulas de tipo y mantiene los efectos de specifiers inl
   assert.equal(bad.status,1,bad.stderr); assert.equal(JSON.parse(bad.stdout)[0].code,'MODULE_LINK_ERROR');
   clean(temp);
 }));
+
+it('I.3.I: CLI conserva modificadores en AST y borra declaraciones ambientales en el grafo', () => fixture((dir,project,temp) => {
+  const main=join(project,'main.csc'), dep=join(project,'dep.csc');
+  const source='import {Base} from "./dep.csc"; class C extends Base { public override result():number{return this.n*2;} } console.log(new C().result());';
+  const dependency='export abstract class Base { protected readonly n=21; abstract result():number; } export declare const invisible:number;';
+  file(main,source); file(dep,dependency);
+  const ast=craft(dir,temp,'check',dep,'--ast');
+  assert.equal(ast.status,0,ast.stderr);
+  for(const kind of ['TsClassMethodSignature','TsAmbientVariableDeclaration','"abstract": true','"readonly"']) assert.ok(ast.stdout.includes(kind));
+  const run=craft(dir,temp,'run',main);
+  assert.equal(run.status,0,run.stderr); assert.equal(run.stdout.trim(),'42');
+  const out=join(dir,'out'), built=craft(dir,temp,'build',main,'-o',out);
+  assert.equal(built.status,0,built.stderr);
+  assert.equal(execute(dir,temp,join(out,'main.mjs')).stdout.trim(),'42');
+  assert.deepEqual(JSON.parse(readFileSync(join(out,'dep.mjs.map'),'utf8')).sourcesContent,[dependency]);
+  assert.doesNotMatch(readFileSync(join(out,'dep.mjs'),'utf8'),/abstract|readonly|invisible/);
+  file(main,'import {invisible} from "./dep.csc"; console.log(invisible);');
+  const bad=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(bad.status,1,bad.stderr); assert.equal(JSON.parse(bad.stdout)[0].code,'MODULE_LINK_ERROR');
+  clean(temp);
+}));

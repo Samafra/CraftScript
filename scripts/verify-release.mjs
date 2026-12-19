@@ -275,6 +275,17 @@ assert.deepEqual([...typeModule.exports.keys()], ['result']);
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(typeModule.code))).result, 42);
 assert.deepEqual(typeModule.map.sourcesContent, [typeModuleSource]);
 assert.throws(() => parseEcmaSource(typeModuleSource, 'virtual.csc'), CraftError);
+const declarationsSource = 'export declare const ignored:number; export abstract class Base{protected readonly n=21; abstract result():number;} class C extends Base{override result():number{return this.n*2;}} export const result=new C().result();';
+const declarationsAst = parseTypeScriptSource(declarationsSource, 'virtual.csc');
+assert.equal(declarationsAst.body[0].kind, 'TsAmbientVariableDeclaration');
+assert.equal(declarationsAst.body[1].declaration.abstract, true);
+assert.equal(declarationsAst.body[1].declaration.body.body[1].kind, 'TsClassMethodSignature');
+const declarationsModule = createCompatibleCompiler().compileSource(declarationsSource, 'virtual.csc');
+assert.deepEqual([...declarationsModule.exports.keys()], ['Base','result']);
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(declarationsModule.code))).result, 42);
+assert.deepEqual(declarationsModule.map.sourcesContent, [declarationsSource]);
+assert.throws(() => parseEcmaSource(declarationsSource, 'virtual.csc'), CraftError);
+
 const genericScanner = createContextualScanner('<<T>>=x', 'virtual.csc');
 assert.equal(genericScanner.peek().raw, '<<');
 assert.equal(genericScanner.next('type-open').raw, '<');
@@ -411,6 +422,8 @@ import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadPr
   type TsTypeParameterList, type TsTypeParameter, type TsTypeArgumentList, type TsInstantiationExpression, type TsTypeParameterModifier,
   type TsAsExpression, type TsSatisfiesExpression, type TsTypeAssertion, type TsNonNullExpression, type TsConstType,
   type TsAssertionExpression, type TsReturnType, type TsReturnTypeAnnotation, type TsTypePredicate,
+  type TsClassModifier, type TsClassMemberSyntax, type TsClassPropertySignature, type TsClassMethodSignature,
+  type TsAmbientVariableDeclaration, type TsAmbientFunctionDeclaration, type TsAmbientClassDeclaration, type TsAmbientVariable, type TsAmbientDeclaration,
   type TsIndexedAccessType, type TsTypeOperator, type TsTypeQuery, type TsImportType, type TsImportTypeAttributes,
   type TsConditionalType, type TsInferType, type TsTemplateLiteralType, type TsMappedType, type TsMappedModifier, type TsComputedTypeKey, type TsPropertyKey,
   type TsInterfaceDeclaration, type TsThisType, type TsTypeReference, type TsTypeAliasDeclaration, type TsObjectType, type TsPropertySignature, type TsIndexSignature, type TsObjectMember,
@@ -536,6 +549,21 @@ if (typeImportDecl.kind !== 'ImportDeclaration' || typeExportDecl.kind !== 'Expo
 const clauseFlag: true | undefined = typeImportDecl.typeOnly;
 const inlineFlag: true | undefined = typeExportDecl.specifiers[0].typeOnly;
 const starFlag: true | undefined = typeStarDecl.typeOnly;
+const declarationTree = parseTypeScriptSource('declare const n:number; declare function f():number; declare class C{value:number; method():number;}', 'virtual.csc');
+const [ambientVar,ambientFn,ambientClass] = declarationTree.body;
+if (ambientVar.kind !== 'TsAmbientVariableDeclaration' || ambientFn.kind !== 'TsAmbientFunctionDeclaration' || ambientClass.kind !== 'TsAmbientClassDeclaration') throw Error('ambient');
+const typedVar: TsAmbientVariableDeclaration = ambientVar;
+const typedBinding: TsAmbientVariable = typedVar.declarations[0];
+const typedFn: TsAmbientFunctionDeclaration = ambientFn;
+const typedClass: TsAmbientClassDeclaration = ambientClass;
+const typedAmbient: TsAmbientDeclaration = typedFn;
+const [fieldSignature,classMethodSignature] = typedClass.body.body;
+if (fieldSignature.kind !== 'TsClassPropertySignature' || classMethodSignature.kind !== 'TsClassMethodSignature') throw Error('signatures');
+const typedFieldSignature: TsClassPropertySignature = fieldSignature;
+const typedMethodSignature: TsClassMethodSignature = classMethodSignature;
+const typedMember: TsClassMemberSyntax = typedFieldSignature;
+const typedModifiers: TsClassModifier[] | undefined = typedMember.modifiers;
+
 const ast: EcmaProgram = parseEcmaSource('const n=2 ** 3;', 'virtual.ts');
 const emitOptions: EcmaEmitOptions = {outputFile:'output.mjs'};
 const emission: EcmaSourceEmission = emitEcmaSource('const n=2 ** 3;', 'virtual.ts', emitOptions);
@@ -799,6 +827,15 @@ const typeModuleOutput = Array.isArray(typeModuleOutputs) ? typeModuleOutputs[0]
 const typeModuleChunk = typeModuleOutput.output.find(file => file.type === 'chunk');
 assert.ok(typeModuleChunk.map.sourcesContent.includes(typeModuleSource));
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(typeModuleChunk.code))).result, 42);
+const declarationsSource = 'import {Base} from "./dep.csc"; class C extends Base{override result():number{return this.n*2;}} export const result=new C().result();';
+writeFileSync(join(root, 'main.csc'), declarationsSource);
+writeFileSync(join(root, 'dep.csc'), 'export abstract class Base{protected readonly n=21; abstract result():number;} export declare const ignored:number;');
+const declarationsOutputs = await build(config);
+const declarationsOutput = Array.isArray(declarationsOutputs) ? declarationsOutputs[0] : declarationsOutputs;
+const declarationsChunk = declarationsOutput.output.find(file => file.type === 'chunk');
+assert.ok(declarationsChunk.map.sourcesContent.includes(declarationsSource));
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(declarationsChunk.code))).result, 42);
+
 
 
 
@@ -1071,7 +1108,20 @@ main();\n`);
   assert.equal(successful(node([join(typeModuleOut, 'main.mjs')], workspace), 'JS de módulos de tipo instalado').trim(), expectedTypeModule);
   assert.deepEqual(JSON.parse(readFileSync(join(typeModuleOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(typeModuleMain, 'utf8')]);
   assert.ok(!readFileSync(join(typeModuleOut, 'main.mjs'), 'utf8').includes('tipos.csc'));
-  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain };
+  const declarationsDir = join(workspace, 'compatible-declarations');
+  mkdirSync(declarationsDir);
+  for (const name of ['craftscript.json', 'main.csc', 'modelo.csc']) {
+    writeFileSync(join(declarationsDir, name), readFileSync(join(root, 'examples', 'declaraciones-typescript', name)));
+  }
+  const declarationsMain = join(declarationsDir, 'main.csc');
+  const expectedDeclarations = 'Declaraciones TypeScript: 42';
+  assert.equal(successful(run('run', declarationsMain), 'ejemplo declaraciones instalado').trim(), expectedDeclarations);
+  const declarationsOut = join(workspace, 'declarations-output');
+  successful(run('build', declarationsMain, '-o', declarationsOut), 'build declaraciones instalado');
+  assert.equal(successful(node([join(declarationsOut, 'main.mjs')], workspace), 'JS de declaraciones instalado').trim(), expectedDeclarations);
+  assert.deepEqual(JSON.parse(readFileSync(join(declarationsOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(declarationsMain, 'utf8')]);
+  assert.ok(!readFileSync(join(declarationsOut, 'modelo.mjs'), 'utf8').includes('ausente'));
+  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain };
 }
 
 function smokeVsix(extensionRoot, workspace, fixture) {
@@ -1091,6 +1141,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const advancedUri = pathToFileURL(fixture.advancedMain).href;
   const assertionUri = pathToFileURL(fixture.assertionMain).href;
   const typeModuleUri = pathToFileURL(fixture.typeModuleMain).href;
+  const declarationsUri = pathToFileURL(fixture.declarationsMain).href;
   const badUri = pathToFileURL(fixture.bad).href;
   const badDefaultUri = pathToFileURL(fixture.badDefault).href;
   const badCallbackUri = pathToFileURL(fixture.badCallback).href;
@@ -1134,6 +1185,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
       open(advancedUri, readFileSync(fixture.advancedMain, 'utf8')),
       open(assertionUri, readFileSync(fixture.assertionMain, 'utf8')),
       open(typeModuleUri, readFileSync(fixture.typeModuleMain, 'utf8')),
+      open(declarationsUri, readFileSync(fixture.declarationsMain, 'utf8')),
       open(dependencyUri, 'export const other=1;'),
       { jsonrpc: '2.0', method: 'textDocument/didChange', params: {
         textDocument: { uri: dependencyUri }, contentChanges: [{ text: 'export const factor=2;' }],
@@ -1196,6 +1248,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   assert.deepEqual(diagnostics(advancedUri), []);
   assert.deepEqual(diagnostics(assertionUri), []);
   assert.deepEqual(diagnostics(typeModuleUri), []);
+  assert.deepEqual(diagnostics(declarationsUri), []);
   assert.deepEqual(responses.find(r => r.id === 11)?.error?.data, fixture.blockedDiagnostic);
   const compatibleHistory = responses.filter(r =>
     r.method === 'textDocument/publishDiagnostics' && r.params.uri === compatibleUri).map(r => r.params.diagnostics);

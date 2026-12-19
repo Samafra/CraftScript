@@ -16,7 +16,7 @@ I.3.B añade alias, tipos de objeto y tuplas; I.3.C añade tipos de función,
 constructores y firmas de llamada/método; I.3.D añade interfaces, herencia e
 implementación de contratos en clases; I.3.E incorpora genéricos en
 declaraciones, firmas y expresiones; I.3.F incorpora tipos avanzados y
-operadores de tipo; I.3.G añade aserciones y predicados e I.3.H las cláusulas explícitas de tipos. El checker y la sintaxis completa
+operadores de tipo; I.3.G añade aserciones y predicados e I.3.H las cláusulas explícitas de tipos; I.3.I añade declaraciones ambientales y modificadores de clase. El checker y la sintaxis completa
 siguen pendientes.
 
 En el clon del repositorio, `npm run audit:ecmascript` ejecuta la auditoría
@@ -634,7 +634,7 @@ Los comandos admiten entradas `.csc` y `.mjs`.
   de archivo y hardlinks. Se rechazan colisiones de mayúsculas/Unicode
   de forma conservadora para los sistemas de archivos de macOS.
   `--no-map` omite los nuevos mapas (no borra artefactos anteriores).
-- `--ast` muestra el AST original compatible (incluidas anotaciones y declaraciones de tipo I.3.A–H); `fmt` sigue reservado
+- `--ast` muestra el AST original compatible (incluidas anotaciones y declaraciones de tipo I.3.A–I); `fmt` sigue reservado
   porque el emisor todavía no preserva comentarios y trivia.
 
 ```sh
@@ -647,7 +647,7 @@ node dist/ejemplo-compatible/main.mjs
 
 Los comandos run y node imprimen `Perfil compatible: 42`. La API nativa
 histórica sigue reservada; Vite se integra en I.2.L y los diagnósticos
-del LSP en I.2.M. I.3.A–H añaden sintaxis de tipos (no checker); JSX, downlevel y resolución
+del LSP en I.2.M. I.3.A–I añaden sintaxis de tipos (no checker); JSX, downlevel y resolución
 estática de paquetes siguen pendientes.
 
 ### Consolidación ECMAScript (I.2.N)
@@ -696,8 +696,8 @@ Salida: `Sintaxis TypeScript: 42`.
 de tipos; `const n: number = "texto";` pasa el análisis sintáctico aunque
 TypeScript lo rechace semánticamente. Desde I.3.B se admiten alias, objetos
 y tuplas de tipo; I.3.C añade tipos de función y firmas, I.3.D interfaces
-e I.3.E genéricos; I.3.F añade operadores y tipos avanzados e I.3.G aserciones y predicados; I.3.H añade cláusulas explícitas de tipos. Aún no se admiten
-anotaciones catch, modificadores TS, JSX/TSX ni la compilación de archivos
+e I.3.E genéricos; I.3.F añade operadores y tipos avanzados e I.3.G aserciones y predicados; I.3.H añade cláusulas explícitas de tipos e I.3.I modificadores de clase y anotaciones catch. Aún no se admiten
+JSX/TSX ni la compilación de archivos
 TS/TSX como fuentes propias. En el brazo verdadero de un ternario, una
 flecha con retorno anotado pero parámetros no anotados requiere rodearse
 de paréntesis si la lista también es una expresión JS válida; evita
@@ -1013,6 +1013,44 @@ tipo. Los errores de bindings/exportaciones de valor se conservan.
 La sintaxis legacy import = / export = y las declaraciones restantes
 quedan pendientes. El modo ECMAScript estricto, perfil nativo y
 corpus I.0 no cambian.
+
+### Declaraciones y modificadores TypeScript (I.3.I)
+
+El perfil compatible acepta clases abstractas, modificadores de miembros
+`public`, `protected`, `private`, `readonly`, `override`, `abstract`
+y `declare`, miembros opcionales y anotaciones en `catch`.
+
+```ts
+abstract class Base {
+  protected readonly n = 21;
+  declare ausente: string;
+  abstract resultado(): number;
+}
+class Calculadora extends Base {
+  override resultado(): number { return this.n * 2; }
+}
+declare function externa(): number;
+```
+
+Los modificadores se conservan en el AST. Las firmas abstractas y
+los campos `declare` se eliminan por completo; un campo opcional
+ordinario sí se emite. `declare var/let/const` con tipo explícito,
+`declare function` y `declare class` admiten exportación nombrada
+y no crean bindings ESM de ejecución. Las clases abstractas sí
+se emiten como clases JS. Las referencias de tipo no se resuelven.
+
+```sh
+npm run build
+node build/cli.js run examples/declaraciones-typescript/main.csc
+```
+
+Salida: `Declaraciones TypeScript: 42`.
+
+**Límites:** sin checker ni verificación semántica de visibilidad,
+override, readonly o implementaciones abstractas. Las sobrecargas,
+propiedades de parámetros de constructor, enum, namespaces,
+módulos ambientales y declaraciones globales quedan pendientes.
+Se mantiene el perfil nativo y el modo ECMAScript estricto.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

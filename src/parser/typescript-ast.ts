@@ -1,6 +1,6 @@
 import type { EcmaBindingTarget, EcmaIdentifier, EcmaLiteral, EcmaNode, EcmaStringLiteral, EcmaImportAttribute, EcmaTemplateElement } from './ecmascript-ast.js';
 
-/** Sintaxis de tipos I.3.A–H. No representa tipos resueltos ni inferidos. */
+/** Sintaxis de tipos I.3.A–I. No representa tipos resueltos ni inferidos. */
 export type TsKeyword = 'any' | 'unknown' | 'never' | 'void' | 'undefined'
   | 'null' | 'boolean' | 'number' | 'string' | 'bigint' | 'symbol' | 'object';
 
@@ -227,3 +227,47 @@ export interface TsInterfaceDeclaration extends EcmaNode<'TsInterfaceDeclaration
   exported: boolean;
   defaultExport: boolean;
 }
+
+/** Modificadores exclusivamente estáticos; static sigue siendo un
+ * componente ECMAScript independiente. */
+export type TsClassModifier = 'public' | 'protected' | 'private' | 'readonly' | 'override' | 'abstract' | 'declare';
+export interface TsClassMemberSyntax {
+  modifiers?: TsClassModifier[];
+  optional?: true;
+}
+/** Los miembros abstractos/ambientales/declare no crean campos ni
+ * métodos de ejecución, ni evalúan sus claves. */
+export interface TsClassPropertySignature extends EcmaNode<'TsClassPropertySignature'>, TsClassMemberSyntax {
+  key: import('./ecmascript-ast.js').EcmaExpression;
+  computed: boolean;
+  static: boolean;
+  typeAnnotation: TsTypeAnnotation;
+}
+export interface TsClassMethodSignature extends EcmaNode<'TsClassMethodSignature'>, TsClassMemberSyntax, TsSignature {
+  key: import('./ecmascript-ast.js').EcmaExpression;
+  computed: boolean;
+  static: boolean;
+  methodKind: 'constructor' | import('./ecmascript-ast.js').EcmaMethodKind;
+}
+export interface TsAmbientVariable extends EcmaNode<'TsAmbientVariable'> {
+  id: EcmaIdentifier;
+  typeAnnotation: TsTypeAnnotation;
+}
+export interface TsAmbientVariableDeclaration extends EcmaNode<'TsAmbientVariableDeclaration'> {
+  declarationKind: 'let' | 'const' | 'var';
+  declarations: TsAmbientVariable[];
+  exported: boolean;
+}
+export interface TsAmbientFunctionDeclaration extends EcmaNode<'TsAmbientFunctionDeclaration'>, TsSignature {
+  id: EcmaIdentifier;
+  exported: boolean;
+}
+export interface TsAmbientClassDeclaration extends EcmaNode<'TsAmbientClassDeclaration'>, TsGenericDeclaration {
+  id: EcmaIdentifier;
+  exported: boolean;
+  abstract: boolean;
+  extends: TsTypeReference | null;
+  implements: TsTypeReference[];
+  body: import('./ecmascript-ast.js').EcmaClassBody;
+}
+export type TsAmbientDeclaration = TsAmbientVariableDeclaration | TsAmbientFunctionDeclaration | TsAmbientClassDeclaration;

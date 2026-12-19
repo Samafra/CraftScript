@@ -3,7 +3,7 @@ import { createContextualScanner, type ContextualScanner, type EcmaLexicalGoal }
 import type { ScannedToken } from '../compiler/scan.js';
 import { KEYWORDS, TokenType as T } from '../lexer/token.js';
 import type { TsKeyword, TsType, TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsObjectMember, TsObjectType, TsTupleElement, TsTupleType,
-  TsSignature, TsSignatureParameter, TsFunctionType, TsConstructorType, TsInterfaceDeclaration, TsTypeReference, TsTypeArgumentList, TsTypeParameterList, TsTypeParameter, TsTypeParameterModifier, TsTypeQuery, TsImportType, TsImportTypeAttributes, TsInferType, TsMappedType, TsMappedModifier, TsTemplateLiteralType, TsPropertyKey, TsReturnType, TsReturnTypeAnnotation, TsConstType, TsNonNullExpression } from './typescript-ast.js';
+  TsSignature, TsSignatureParameter, TsFunctionType, TsConstructorType, TsInterfaceDeclaration, TsTypeReference, TsTypeArgumentList, TsTypeParameterList, TsTypeParameter, TsTypeParameterModifier, TsTypeQuery, TsImportType, TsImportTypeAttributes, TsInferType, TsMappedType, TsMappedModifier, TsTemplateLiteralType, TsPropertyKey, TsReturnType, TsReturnTypeAnnotation, TsConstType, TsNonNullExpression, TsClassModifier, TsAmbientDeclaration, TsAmbientVariable } from './typescript-ast.js';
 import { CraftError } from '../utils/errors.js';
 import { bindingNames, validateEcmaEarlyErrors } from './ecmascript-early-errors.js';
 import { validateRegExpPattern } from './ecmascript-regexp.js';
@@ -23,6 +23,7 @@ import type {
   EcmaCatchClause,
 } from './ecmascript-ast.js';
 
+const tsClassModifiers = new Set<TsClassModifier>(['public','protected','private','readonly','override','abstract','declare']);
 const tsKeywords = new Set<TsKeyword>(['any', 'unknown', 'never', 'void', 'undefined',
   'null', 'boolean', 'number', 'string', 'bigint', 'symbol', 'object']);
 
@@ -143,6 +144,7 @@ export class EcmaParser {
   private validateCover(value: unknown): void {
     if (!value || typeof value !== 'object') return;
     if (Array.isArray(value)) { value.forEach(v => this.validateCover(v)); return; }
+    if ('kind' in value && ['TsAmbientVariableDeclaration','TsAmbientFunctionDeclaration','TsAmbientClassDeclaration','TsClassPropertySignature','TsClassMethodSignature'].includes(String(value.kind))) return;
     if ('kind' in value && (value.kind === 'TsTypeAnnotation' || value.kind === 'TsTypeAliasDeclaration' || value.kind === 'TsInterfaceDeclaration' || value.kind === 'TsTypeParameterList' || value.kind === 'TsTypeArgumentList')) return;
     if ('kind' in value && (value.kind === 'TsAsExpression' || value.kind === 'TsSatisfiesExpression' || value.kind === 'TsTypeAssertion')) {
       this.validateCover((value as import('./typescript-ast.js').TsAssertionExpression).expression);
@@ -278,6 +280,15 @@ export class EcmaParser {
         if (!declarationsAllowed) this.error(first, 'Un alias de tipo necesita una lista de sentencias');
         return this.typeAlias(first, false);
       }
+    }
+    if (this.typescript && first.raw === 'declare' && !this.following().lineBreakBefore &&
+        ['let','const','var','function','class','abstract'].includes(this.following().raw)) {
+      if (!declarationsAllowed) this.error(first, 'Una declaración ambient necesita una lista de sentencias');
+      return this.ambientDeclaration(first, false);
+    }
+    if (this.startsAbstractClass()) {
+      if (!declarationsAllowed) this.error(first, 'Una clase abstracta necesita una lista de sentencias');
+      return this.classDeclaration();
     }
     if (this.typescript && this.isWord('interface')) {
       if (!declarationsAllowed) this.error(first, 'Una interfaz necesita una lista de sentencias');
@@ -483,13 +494,15 @@ export class EcmaParser {
     if (this.isWord('catch')) {
       const start = this.word('catch');
       let param: EcmaBindingTarget | null = null;
+      let typeAnnotation: TsTypeAnnotation | undefined;
       if (this.match(T.LPAREN)) {
         param = this.bindingTarget();
         this.validateBindingNames([param], 'Binding catch duplicado');
+        typeAnnotation = this.annotation();
         this.expect(T.RPAREN, "Se esperaba ')' después de catch");
       }
       const body = this.block();
-      handler = this.node('CatchClause', start, { param, body });
+      handler = this.node('CatchClause', start, { param, body, ...(typeAnnotation ? { typeAnnotation } : {}) });
     }
     const finalizer = this.optionalWord('finally') ? this.block() : null;
     if (!handler && !finalizer) this.error(this.peek(), 'try requiere catch o finally');
@@ -619,9 +632,10 @@ export class EcmaParser {
     if (typeOnly) this.word('type');
     else if (this.typescript && this.peek().raw === 'type') return this.typeAlias(first, true);
     if (this.typescript && this.isWord('interface')) return this.interfaceDeclaration(first, true, false);
+    if (this.typescript && this.peek().raw === 'declare') return this.ambientDeclaration(first, true);
     if (this.optionalWord('default')) {
       if (this.typescript && this.isWord('interface')) return this.interfaceDeclaration(first, true, true);
-      if (this.isWord('class')) {
+      if (this.isWord('class') || this.startsAbstractClass()) {
         const declaration = this.classDeclaration(true);
         return this.node('ExportDefaultDeclaration', first, { declaration });
       }
@@ -668,7 +682,7 @@ export class EcmaParser {
     let declaration: EcmaVariableDeclaration | EcmaFunctionDeclaration | EcmaClassDeclaration;
     if (this.isWord('let') || this.isWord('const') || this.isWord('var')) declaration = this.variableDeclaration();
     else if (this.isWord('function') || this.isAsyncFunction()) declaration = this.functionDeclaration();
-    else if (this.isWord('class')) declaration = this.classDeclaration();
+    else if (this.isWord('class') || this.startsAbstractClass()) declaration = this.classDeclaration();
     else this.error(this.peek(), 'Se esperaba una declaración o cláusula de exportación');
     return this.node('ExportNamedDeclaration', first, { declaration, specifiers: [], source: null, attributes: [] });
   }
@@ -682,6 +696,39 @@ export class EcmaParser {
     }
     this.take();
     return this.node('BlockStatement', first, { body });
+  }
+
+  /** Declaraciones ambientales: describen valores externos, sin
+   * introducir bindings o inicializadores en el módulo emitido. */
+  private ambientDeclaration(first: EcmaRange, exported: boolean): TsAmbientDeclaration {
+    this.word('declare');
+    if (this.isWord('let') || this.isWord('const') || this.isWord('var')) {
+      const declarationKind = this.take().raw as 'let' | 'const' | 'var';
+      const declarations: TsAmbientVariable[] = [];
+      do {
+        const id = this.bindingIdentifier();
+        const typeAnnotation = this.annotation();
+        if (!typeAnnotation) this.error(id, 'Una variable ambient requiere anotación explícita');
+        declarations.push(this.node('TsAmbientVariable', id, { id, typeAnnotation }));
+      } while (this.match(T.COMMA));
+      this.semicolon();
+      return this.node('TsAmbientVariableDeclaration', first, { declarationKind, declarations, exported });
+    }
+    if (this.optionalWord('function')) {
+      const id = this.bindingIdentifier();
+      const signature = this.objectSignature();
+      this.semicolon();
+      return this.node('TsAmbientFunctionDeclaration', first, { id, exported, ...signature });
+    }
+    const abstract = this.optionalWord('abstract');
+    this.word('class');
+    const id = this.bindingIdentifier();
+    const typeParameters = this.maybeTypeParameters();
+    const base = this.optionalWord('extends') ? this.typeReference() : null;
+    const implemented = this.optionalWord('implements') ? this.heritageTypes() : [];
+    const body = this.classBody(base !== null, abstract, true);
+    return this.node('TsAmbientClassDeclaration', first, { id, exported, abstract, extends: base,
+      implements: implemented, body, ...(typeParameters ? { typeParameters } : {}) });
   }
 
   private typeAlias(first: EcmaRange, exported: boolean): TsTypeAliasDeclaration {
@@ -719,7 +766,7 @@ export class EcmaParser {
     return types;
   }
 
-  /** I.3.A–H: la gramática de tipos no pasa por la de expresiones.
+  /** I.3.A–I: la gramática de tipos no pasa por la de expresiones.
    * Intersección liga más fuerte que unión; [] más fuerte que ambas. */
   private annotation(): TsTypeAnnotation | undefined {
     if (!this.typescript || !this.at(T.COLON)) return undefined;
@@ -1665,7 +1712,7 @@ export class EcmaParser {
     return this.node('FunctionExpression', first, fields);
   }
 
-  private classParts(allowAnonymous: boolean) {
+  private classParts(allowAnonymous: boolean, abstract = false) {
     const first = this.word('class');
     const id = allowAnonymous && !this.at(T.IDENTIFIER) ? null : this.bindingIdentifier();
     const typeParameters = this.maybeTypeParameters();
@@ -1673,15 +1720,23 @@ export class EcmaParser {
     // clase nueva solo se encuentran en su cuerpo (incluidas claves).
     const superClass = this.optionalWord('extends') ? this.chain(false, this.typescript) : null;
     const implemented = this.typescript && this.optionalWord('implements') ? this.heritageTypes() : undefined;
-    const body = this.classBody(superClass !== null);
+    const body = this.classBody(superClass !== null, abstract);
     return { first, fields: { id, superClass, body, ...(typeParameters ? { typeParameters } : {}), ...(implemented ? { implements: implemented } : {}) } };
+  }
+
+  private startsAbstractClass(): boolean {
+    return this.typescript && this.peek().raw === 'abstract' && this.following().raw === 'class' &&
+      !this.following().lineBreakBefore;
   }
 
   private classDeclaration(): EcmaClassDeclaration;
   private classDeclaration(allowAnonymous: true): EcmaDefaultClassDeclaration;
   private classDeclaration(allowAnonymous = false): EcmaDefaultClassDeclaration {
-    const { first, fields } = this.classParts(allowAnonymous);
-    return this.node('ClassDeclaration', first, fields);
+    const first = this.peek();
+    const abstract = this.startsAbstractClass();
+    if (abstract) this.word('abstract');
+    const { fields } = this.classParts(allowAnonymous, abstract);
+    return this.node('ClassDeclaration', first, { ...fields, ...(abstract ? { abstract: true as const } : {}) });
   }
 
   private classExpression(): EcmaClassExpression {
@@ -1710,7 +1765,7 @@ export class EcmaParser {
     }
   }
 
-  private classBody(derived: boolean): EcmaClassBody {
+  private classBody(derived: boolean, abstract = false, ambient = false): EcmaClassBody {
     const first = this.expect(T.LBRACE, "Se esperaba '{' en class");
     const outer = this.privateScope;
     this.privateScope = { parent: outer, declarations: new Map() };
@@ -1720,7 +1775,7 @@ export class EcmaParser {
       while (!this.at(T.RBRACE)) {
         if (this.at(T.EOF)) this.error(this.peek(), 'Clase sin cerrar');
         if (this.match(T.SEMICOLON)) continue;
-        const element = this.classElement(derived);
+        const element = this.classElement(derived, abstract, ambient);
         if (element.kind === 'MethodDefinition' && element.methodKind === 'constructor') {
           if (constructor) this.error(element.key, 'Constructor duplicado');
           constructor = true;
@@ -1786,41 +1841,91 @@ export class EcmaParser {
     return key.kind === 'Literal' && key.literalKind === 'string' ? key.value as string : null;
   }
 
-  private classElement(derived: boolean): EcmaClassElement {
+  private classElement(derived: boolean, abstractClass: boolean, ambient: boolean): EcmaClassElement {
     const first = this.peek();
     let isStatic = false;
-    if (first.raw === 'static') {
-      const next = this.following();
-      if (next.type === T.LBRACE) {
-        this.take();
-        const block = this.classInitializer(() => this.block());
-        return this.node('StaticBlock', first, { body: block.body });
+    const modifiers: TsClassModifier[] = [];
+    // La palabra es modificador solo si precede a una clave: readonly()
+    // o public = 1 siguen siendo miembros con esos nombres.
+    while (true) {
+      const token = this.peek(), next = this.following();
+      if (token.raw === 'static' && !isStatic) {
+        if (next.type === T.LBRACE) {
+          if (ambient || modifiers.length || isStatic) this.error(token, 'Bloque static no permitido en este contexto');
+          this.take();
+          const block = this.classInitializer(() => this.block());
+          return this.node('StaticBlock', first, { body: block.body });
+        }
+        if (next.type === T.STAR || this.isPropertyStart(next, true)) {
+          this.take(); isStatic = true; continue;
+        }
       }
-      if (next.type === T.STAR || this.isPropertyStart(next, true)) {
-        this.take();
-        isStatic = true;
+      if (!this.typescript || !tsClassModifiers.has(token.raw as TsClassModifier) || next.lineBreakBefore ||
+          !(next.type === T.STAR || this.isPropertyStart(next, true))) break;
+      const modifier = this.take().raw as TsClassModifier;
+      if (modifiers.includes(modifier) ||
+          (['public','protected','private'].includes(modifier) && modifiers.some(m => ['public','protected','private'].includes(m)))) {
+        this.error(token, 'Modificador de clase duplicado o incompatible');
       }
+      modifiers.push(modifier);
     }
     const { key, computed, async, generator, methodKind, modified } = this.methodHead(true);
     const name = this.publicKeyName(key, computed);
     if (isStatic && name === 'prototype') this.error(key, 'Un miembro estático no puede llamarse prototype');
+    const abstract = modifiers.includes('abstract');
+    const declared = modifiers.includes('declare');
+    const erased = ambient || abstract || declared;
+    if (abstract && (!abstractClass || isStatic || declared || modifiers.includes('private'))) {
+      this.error(key, 'Un miembro abstracto requiere una clase abstracta y no puede ser static, private ni declare');
+    }
+    if (key.kind === 'PrivateIdentifier' && (erased || modifiers.some(m => ['public','protected','private'].includes(m)))) {
+      this.error(key, 'Un nombre privado ECMAScript no admite esta declaración o modificador');
+    }
+    // El subconjunto de claves de miembros borrados es estático:
+    // nunca se evalúa una expresión de clave ni se registra un privado.
+    if (erased && computed) {
+      const staticKey = (expr: EcmaExpression): boolean => expr.kind === 'Identifier' ||
+        (expr.kind === 'Literal' && ['string','number'].includes(expr.literalKind)) ||
+        (expr.kind === 'MemberExpression' && !expr.computed && !expr.optional && expr.property.kind === 'Identifier' && staticKey(expr.object));
+      if (!staticKey(key)) this.error(key, 'Una firma de clase requiere una clave calculada estática');
+    }
+    const optional = this.typescript && !this.peek().lineBreakBefore && this.match(T.QUESTION);
+    const syntax = { ...(modifiers.length ? { modifiers } : {}), ...(optional ? { optional: true as const } : {}) };
     if (modified || this.at(T.LPAREN) || (this.typescript && this.at(T.LT))) {
       const kind = !isStatic && name === 'constructor' ? 'constructor' : methodKind;
-      if (kind === 'constructor' && (async || generator || methodKind !== 'method')) {
-        this.error(key, 'Constructor no puede ser async, generador ni accesor');
+      if (kind === 'constructor' && (async || generator || methodKind !== 'method' || abstract || optional || modifiers.includes('override'))) {
+        this.error(key, 'Modificador o sintaxis no permitidos en constructor');
+      }
+      if (declared || modifiers.includes('readonly')) this.error(key, 'declare y readonly solo se admiten en campos');
+      if (erased) {
+        if (async || generator) this.error(key, 'Una firma de clase no admite async ni generador');
+        const signature = this.objectSignature(kind === 'constructor');
+        if ((kind !== 'method' && signature.typeParameters) ||
+            ((kind === 'constructor' || kind === 'set') && signature.returnType) ||
+            (kind === 'get' && signature.params.length) ||
+            (kind === 'set' && (signature.params.length !== 1 || signature.params[0].rest))) {
+          this.error(key, 'Firma de clase no válida');
+        }
+        this.semicolon();
+        return this.node('TsClassMethodSignature', first, { key, computed, static: isStatic, methodKind: kind, ...signature, ...syntax });
       }
       if (key.kind === 'PrivateIdentifier') this.registerPrivate(key, isStatic, methodKind);
       const value = this.methodValue(async, generator, kind, derived);
-      return this.node('MethodDefinition', first, { key, computed, static: isStatic, methodKind: kind, value });
+      return this.node('MethodDefinition', first, { key, computed, static: isStatic, methodKind: kind, value, ...syntax });
     }
     if (name === 'constructor') this.error(key, 'Un campo no puede llamarse constructor');
     if (key.kind === 'PrivateIdentifier') this.registerPrivate(key, isStatic, 'field');
     const definite = this.typescript && !this.peek().lineBreakBefore && this.match(T.BANG);
     const typeAnnotation = this.annotation();
-    if (definite && (!typeAnnotation || this.at(T.ASSIGN))) this.error(key, 'La aserción de asignación definida requiere un campo anotado sin inicializador');
+    if (erased) {
+      if (!typeAnnotation || definite || this.at(T.ASSIGN)) this.error(key, 'Una firma de campo requiere anotación y no admite inicializador ni !');
+      this.semicolon();
+      return this.node('TsClassPropertySignature', first, { key, computed, static: isStatic, typeAnnotation, ...syntax });
+    }
+    if (definite && (optional || !typeAnnotation || this.at(T.ASSIGN))) this.error(key, 'La aserción de asignación definida requiere un campo anotado sin inicializador');
     const value = this.match(T.ASSIGN) ? this.classInitializer(() => this.assignment()) : null;
     this.semicolon();
-    return this.node('PropertyDefinition', first, { key, computed, static: isStatic, value, ...(definite ? { definite: true as const } : {}), ...(typeAnnotation ? { typeAnnotation } : {}) });
+    return this.node('PropertyDefinition', first, { key, computed, static: isStatic, value, ...(definite ? { definite: true as const } : {}), ...(typeAnnotation ? { typeAnnotation } : {}), ...syntax });
   }
 
   private expression(): EcmaExpression {
@@ -2543,7 +2648,7 @@ export function parseEcmaSource(source: string, filePath: string): EcmaProgram {
   return new EcmaParser(source, filePath).parse();
 }
 
-/** API sintáctica TypeScript I.3.A–H. No comprueba tipos. */
+/** API sintáctica TypeScript I.3.A–I. No comprueba tipos. */
 export function parseTypeScriptSource(source: string, filePath: string): EcmaProgram {
   return new EcmaParser(source, filePath, true).parse();
 }

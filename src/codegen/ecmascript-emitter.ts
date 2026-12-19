@@ -42,6 +42,18 @@ export interface EcmaSourceEmission extends EcmaEmitResult {
  * resolución de módulos, checker y selección de target no son parte
  * todavía de esta API. No se lee/escribe el sistema de archivos.
  */
+/** Declaraciones exclusivamente sintácticas: no crean valores ni
+ * solicitudes ESM. Mantener la barrera de directivas al borrarlas. */
+function erasedStatement(node: EcmaStatement): boolean {
+  return node.kind === 'TsTypeAliasDeclaration' || node.kind === 'TsInterfaceDeclaration' ||
+    node.kind === 'TsAmbientVariableDeclaration' || node.kind === 'TsAmbientFunctionDeclaration' || node.kind === 'TsAmbientClassDeclaration' ||
+    ((node.kind === 'ImportDeclaration' || node.kind === 'ExportNamedDeclaration' || node.kind === 'ExportAllDeclaration') && !!node.typeOnly);
+}
+
+function erasedClassElement(node: EcmaClassElement): boolean {
+  return node.kind === 'TsClassPropertySignature' || node.kind === 'TsClassMethodSignature';
+}
+
 class EcmaEmitter {
   private readonly chunks: string[] = [];
   private readonly mapping = new SourceMapGenerator();
@@ -110,8 +122,7 @@ class EcmaEmitter {
     // ("use strict" con parámetros no simples produciría JS inválido).
     let prologue = true, erasedBarrier = false;
     for (const node of nodes) {
-      if (node.kind === 'TsTypeAliasDeclaration' || node.kind === 'TsInterfaceDeclaration' ||
-          ((node.kind === 'ImportDeclaration' || node.kind === 'ExportNamedDeclaration' || node.kind === 'ExportAllDeclaration') && node.typeOnly)) {
+      if (erasedStatement(node)) {
         erasedBarrier ||= prologue;
         continue;
       }
@@ -127,7 +138,7 @@ class EcmaEmitter {
 
   private body(nodes: readonly EcmaStatement[]): void {
     this.write('{');
-    if (nodes.some(node => node.kind !== 'TsTypeAliasDeclaration' && node.kind !== 'TsInterfaceDeclaration')) {
+    if (nodes.some(node => !erasedStatement(node))) {
       this.write('\n');
       this.indent++;
       this.statements(nodes);
@@ -256,6 +267,8 @@ class EcmaEmitter {
   private classElement(node: EcmaClassElement): void {
     this.mark(node);
     switch (node.kind) {
+      case 'TsClassPropertySignature':
+      case 'TsClassMethodSignature': return;
       case 'StaticBlock':
         this.write('static ');
         this.body(node.body);
@@ -293,10 +306,11 @@ class EcmaEmitter {
     this.write(' ');
     this.mark(node.body);
     this.write('{');
-    if (node.body.body.length) {
+    if (node.body.body.some(member => !erasedClassElement(member))) {
       this.write('\n');
       this.indent++;
       for (const member of node.body.body) {
+        if (erasedClassElement(member)) continue;
         this.lineIndent();
         this.classElement(member);
         this.write('\n');
@@ -310,6 +324,9 @@ class EcmaEmitter {
   private statement(node: EcmaStatement, preventDirective = false): void {
     this.mark(node);
     switch (node.kind) {
+      case 'TsAmbientVariableDeclaration':
+      case 'TsAmbientFunctionDeclaration':
+      case 'TsAmbientClassDeclaration':
       case 'TsInterfaceDeclaration':
       case 'TsTypeAliasDeclaration':
         return this.fail(node, 'Una declaración de tipo solo puede emitirse en una lista de sentencias');

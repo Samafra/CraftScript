@@ -1,4 +1,4 @@
-import type { TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsInterfaceDeclaration, TsTypeReference, TsGenericDeclaration, TsGenericUse, TsInstantiationExpression, TsAssertionExpression, TsNonNullExpression, TsReturnTypeAnnotation } from './typescript-ast.js';
+import type { TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsInterfaceDeclaration, TsTypeReference, TsGenericDeclaration, TsGenericUse, TsInstantiationExpression, TsAssertionExpression, TsNonNullExpression, TsReturnTypeAnnotation, TsClassMemberSyntax, TsClassPropertySignature, TsClassMethodSignature, TsAmbientDeclaration } from './typescript-ast.js';
 import type { EcmaTemplateSegment, RegExpLexeme } from '../lexer/token.js';
 
 /**
@@ -219,14 +219,14 @@ export interface EcmaMetaProperty extends EcmaNode<'MetaProperty'> {
 // Alias conservado para los consumidores de import.meta de I.2.D.
 export type EcmaImportMeta = EcmaMetaProperty;
 
-export interface EcmaMethodDefinition extends EcmaNode<'MethodDefinition'> {
+export interface EcmaMethodDefinition extends EcmaNode<'MethodDefinition'>, TsClassMemberSyntax {
   key: EcmaExpression;
   computed: boolean;
   static: boolean;
   methodKind: EcmaMethodKind | 'constructor';
   value: EcmaFunctionExpression;
 }
-export interface EcmaPropertyDefinition extends EcmaNode<'PropertyDefinition'> {
+export interface EcmaPropertyDefinition extends EcmaNode<'PropertyDefinition'>, TsClassMemberSyntax {
   definite?: true;
   typeAnnotation?: TsTypeAnnotation;
   key: EcmaExpression;
@@ -237,7 +237,7 @@ export interface EcmaPropertyDefinition extends EcmaNode<'PropertyDefinition'> {
 export interface EcmaStaticBlock extends EcmaNode<'StaticBlock'> {
   body: EcmaStatement[];
 }
-export type EcmaClassElement = EcmaMethodDefinition | EcmaPropertyDefinition | EcmaStaticBlock;
+export type EcmaClassElement = EcmaMethodDefinition | EcmaPropertyDefinition | EcmaStaticBlock | TsClassPropertySignature | TsClassMethodSignature;
 export interface EcmaClassBody extends EcmaNode<'ClassBody'> {
   body: EcmaClassElement[];
 }
@@ -249,6 +249,7 @@ export interface EcmaClassExpression extends EcmaNode<'ClassExpression'>, TsGene
   body: EcmaClassBody;
 }
 export interface EcmaDefaultClassDeclaration extends EcmaNode<'ClassDeclaration'>, TsGenericDeclaration {
+  abstract?: true;
   id: EcmaIdentifier | null;
   superClass: EcmaExpression | null;
   /** I.3.D: referencias de tipo; no se evalúan ni se emiten. */
@@ -433,6 +434,7 @@ export interface EcmaSwitch extends EcmaNode<'SwitchStatement'> {
   cases: EcmaSwitchCase[];
 }
 export interface EcmaCatchClause extends EcmaNode<'CatchClause'> {
+  typeAnnotation?: TsTypeAnnotation;
   param: EcmaBindingTarget | null;
   body: EcmaBlock;
 }
@@ -450,6 +452,7 @@ export interface EcmaDebugger extends EcmaNode<'DebuggerStatement'> {}
 export type EcmaStatement =
   | TsTypeAliasDeclaration
   | TsInterfaceDeclaration
+  | TsAmbientDeclaration
   | EcmaVariableDeclaration | EcmaFunctionDeclaration | EcmaClassDeclaration | EcmaExportDeclaration
   | EcmaImportDeclaration | EcmaExportDefaultDeclaration | EcmaExportAllDeclaration
   | EcmaBlock | EcmaEmpty | EcmaExpressionStatement | EcmaIf | EcmaWhile

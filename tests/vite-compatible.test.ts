@@ -361,3 +361,19 @@ it('I.3.H: Vite omite tipos de cláusula y conserva dependencias inline solo de 
   file(main,'import {type Missing} from "./missing.csc"; export const result=42;');
   await assert.rejects(()=>build(buildConfig(dir,main)),/MODULE_LINK_ERROR.*missing\.csc/s);
 }));
+
+it('I.3.I: Vite empaqueta clases abstractas sin emitir sus firmas ni declaraciones ambientales', async () => fixture(async dir => {
+  const { main, dep }=project(dir);
+  const source='import {Base} from "./con espacio/dep.csc"; class C extends Base { override result():number{return this.n*2;} } export const result=new C().result();';
+  file(main,source);
+  file(dep,'export abstract class Base { protected readonly n=21; abstract result():number; } export declare const invisible:number;');
+  const built=await build(buildConfig(dir,main));
+  const output=Array.isArray(built)?built[0]:built;
+  assert.ok(output && 'output' in output);
+  const chunk=output.output.find(f=>f.type==='chunk');
+  assert.ok(chunk?.type==='chunk' && chunk.map);
+  assert.ok(chunk.map.sourcesContent?.includes(source));
+  assert.equal((await import('data:text/javascript,'+encodeURIComponent(chunk.code))).result,42);
+  file(dep,'export abstract class Base { abstract result():; }');
+  await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*dep\.csc/s);
+}));

@@ -109,6 +109,9 @@ function collect(filePath: string, source: string): Record {
   }
   for (const statement of ast.body) {
     switch (statement.kind) {
+      case 'TsAmbientVariableDeclaration':
+      case 'TsAmbientFunctionDeclaration':
+      case 'TsAmbientClassDeclaration':
       case 'TsInterfaceDeclaration':
       case 'TsTypeAliasDeclaration': break; // Las declaraciones de tipo no crean bindings ESM.
       case 'ImportDeclaration': {

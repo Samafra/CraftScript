@@ -837,6 +837,25 @@ dependencias alcanzadas solo por cláusulas de tipo. MJS y perfil
 nativo no cambian. Las restricciones semánticas (incluidos
 conflictos de nombres de tipo) se posponen al binder/checker.
 
+### 2.26 Declaraciones y modificadores (I.3.I)
+
+El AST añade metadatos de modificadores y opcionalidad de miembros,
+nodos separados para firmas de propiedad/método y declaraciones
+ambientales de variable, función y clase. El parser emplea lookahead
+contextual para preservar nombres de miembro ECMAScript y comprueba
+restricciones sintácticas de modificadores; las firmas no contienen
+inicializadores ni cuerpos de ejecución. Una anotación catch mantiene
+su rango en el AST.
+
+El emisor borra las declaraciones ambientales y firmas de clase antes
+de emitir o registrar mappings; preserva la barrera de directivas.
+El linker no añade bindings/exportaciones de declaraciones ambientales.
+Los miembros concretos mantienen su semántica JS; la validación de
+visibilidad, abstract, readonly, override y referencias de tipos es
+responsabilidad futura del binder/checker. API, CLI, Vite y LSP
+comparten este modelo. Las transformaciones con efecto de ejecución
+(enum, namespaces, propiedades de parámetros) se difieren.
+
 ## 3. Estructura del Repositorio
 
 ```text

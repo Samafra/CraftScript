@@ -303,6 +303,12 @@ se subdividen en entregas pequeñas y revisables.
   del grafo ESM. Pruebas TS 7.0.2, API/CLI/Vite/LSP/paquetes.
   Sin resolver símbolos de tipo.
 - **I.3.I — Declaraciones y modificadores TypeScript:** ampliar la
-  gramática de declaraciones y miembros antes del binder/checker.
+  gramática con clases abstractas, modificadores, miembros opcionales,
+  firmas abstractas, campos declare, declaraciones ambientales de variables,
+  funciones y clases y anotación catch. AST, borrado y grafo ESM; comparación
+  TS 7.0.2, API/CLI/Vite/LSP y paquetes. Sin checker.
+- **I.3.J — Sobrecargas y propiedades de constructor:** firmas de
+  sobrecarga y parámetros que crean miembros; conservar semántica
+  de inicialización y herencia.
 - **Siguientes entregas:** continuar I.3 y la hoja de ruta agrupada.
   La API experimental no implica soporte de JSX ni React.

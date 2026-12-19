@@ -115,6 +115,11 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail): void 
     switch (value.kind) {
       // La comprobación de ámbitos de valores no resuelve tipos ni los
       // registra como bindings/exportaciones de ejecución.
+      case 'TsAmbientVariableDeclaration':
+      case 'TsAmbientFunctionDeclaration':
+      case 'TsAmbientClassDeclaration':
+      case 'TsClassPropertySignature':
+      case 'TsClassMethodSignature':
       case 'TsInterfaceDeclaration':
       case 'TsTypeAliasDeclaration':
       case 'TsTypeParameterList':

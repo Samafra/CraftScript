@@ -854,7 +854,32 @@ Los miembros concretos mantienen su semántica JS; la validación de
 visibilidad, abstract, readonly, override y referencias de tipos es
 responsabilidad futura del binder/checker. API, CLI, Vite y LSP
 comparten este modelo. Las transformaciones con efecto de ejecución
-(enum, namespaces, propiedades de parámetros) se difieren.
+(enum, namespaces, propiedades de parámetros) se difieren a entregas posteriores.
+
+### 2.27 Sobrecargas y propiedades de constructor (I.3.J)
+
+El AST distingue `TsFunctionOverloadDeclaration` y
+`TsClassMethodOverload` de la implementación ECMAScript; contiene
+los rangos originales, firmas de tipo y metadatos de exportación.
+El parser especula únicamente sobre gramática de firmas (restaura
+el scanner si hay cuerpo), verifica contigüidad de implementaciones
+y preserva los nombres de miembros contextuales. La validación de
+ámbitos de valores y el linker omiten las firmas; el emisor mantiene
+la barrera de directivas al borrarlas y no registra privados ni
+evalúa claves borradas.
+
+Las propiedades de parámetros son metadatos `TsParameterProperty`,
+con rango de modificadores separado del binding. En emisión ES2022
+se generan campos propios sin inicializador antes de los campos
+ordinarios y asignaciones mapeadas al binding. La posición se
+determina por `constructorInitialization`: tras directivas en clase
+base, tras super directo (también parentetizado o en try) en clase
+derivada. El emisor no modifica el AST ni reevalúa defaults, claves
+o super; conserva el ámbito de inserción mediante la lista concreta
+de sentencias. Se rechazan formas de super cuya inserción no está
+soportada; el chequeo de tipos, selección de sobrecargas, visibilidad
+y compatibilidad de firmas se difiere. API/CLI/Vite/LSP y paquetes
+instalados comparten parser y emisor. Referencia diferencial TS 7.0.2.
 
 ## 3. Estructura del Repositorio
 

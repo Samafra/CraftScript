@@ -437,3 +437,19 @@ it('I.3.I: LSP valida firmas abstractas en buffers y recupera el grafo', async (
   assert.deepEqual(diagnostics(recovered,dep),[]);
   assert.deepEqual(diagnostics(recovered,main),[]);
 }));
+
+it('I.3.J: LSP diagnostica sobrecargas sin implementación y recupera consumidores', async () => fixture(async (dir,c) => {
+  const main=join(dir,'main.csc'), dep=join(dir,'dep.csc');
+  file(join(dir,'craftscript.json'),compatible);
+  const source='import {C,f} from "./dep.csc"; const result=f(new C(42).value);';
+  const valid='export function f(x:number):number; export function f(x:any){return x;} export class C{constructor(x:number);constructor(public value:number){}}';
+  file(main,source); file(dep,valid);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(main,source)),main),[]);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(dep,valid)),dep),[]);
+  const messages=await c.batch(()=>c.change(dep,'export function f(x:number):number; export class C{}'));
+  assert.equal(diagnostics(messages,dep)[0].code,'PARSER_ERROR');
+  assert.equal(diagnostics(messages,main)[0].code,'PARSER_ERROR');
+  const recovered=await c.batch(()=>c.change(dep,valid));
+  assert.deepEqual(diagnostics(recovered,dep),[]);
+  assert.deepEqual(diagnostics(recovered,main),[]);
+}));

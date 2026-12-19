@@ -490,3 +490,24 @@ it('I.3.I: CLI conserva modificadores en AST y borra declaraciones ambientales e
   assert.equal(bad.status,1,bad.stderr); assert.equal(JSON.parse(bad.stdout)[0].code,'MODULE_LINK_ERROR');
   clean(temp);
 }));
+
+it('I.3.J: CLI exporta solo las implementaciones y ejecuta propiedades de constructor', () => fixture((dir,project,temp) => {
+  const main=join(project,'main.csc'), dep=join(project,'dep.csc');
+  const source='import {C,twice} from "./dep.csc"; console.log(twice(new C(21).value));';
+  const dependency='export function twice(x:number):number; export function twice(x:any){return x*2;} export class C{constructor(x:number);constructor(public readonly value:number){}}';
+  file(main,source); file(dep,dependency);
+  const ast=craft(dir,temp,'check',dep,'--ast');
+  assert.equal(ast.status,0,ast.stderr);
+  for (const kind of ['TsFunctionOverloadDeclaration','TsClassMethodOverload','TsParameterProperty']) assert.ok(ast.stdout.includes(kind));
+  const run=craft(dir,temp,'run',main);
+  assert.equal(run.status,0,run.stderr); assert.equal(run.stdout.trim(),'42');
+  const out=join(dir,'out'), built=craft(dir,temp,'build',main,'-o',out);
+  assert.equal(built.status,0,built.stderr);
+  assert.equal(execute(dir,temp,join(out,'main.mjs')).stdout.trim(),'42');
+  assert.deepEqual(JSON.parse(readFileSync(join(out,'dep.mjs.map'),'utf8')).sourcesContent,[dependency]);
+  assert.match(readFileSync(join(out,'dep.mjs'),'utf8'),/this\.value = value;/);
+  file(dep,'export function twice(x:number):number;');
+  const bad=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(bad.status,1,bad.stderr); assert.equal(JSON.parse(bad.stdout)[0].code,'PARSER_ERROR');
+  clean(temp);
+}));

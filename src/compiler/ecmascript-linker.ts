@@ -109,6 +109,7 @@ function collect(filePath: string, source: string): Record {
   }
   for (const statement of ast.body) {
     switch (statement.kind) {
+      case 'TsFunctionOverloadDeclaration':
       case 'TsAmbientVariableDeclaration':
       case 'TsAmbientFunctionDeclaration':
       case 'TsAmbientClassDeclaration':

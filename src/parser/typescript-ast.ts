@@ -203,9 +203,17 @@ export type TsType = TsThisType | TsKeywordType | TsTypeReference | TsArrayType 
 /** El rango incluye los dos puntos, pero no el binding ni el inicializador. */
 export interface TsTypeAnnotation extends EcmaNode<'TsTypeAnnotation'> { type: TsType }
 
+export type TsParameterPropertyModifier = 'public' | 'protected' | 'private' | 'readonly' | 'override';
+/** Una propiedad de parámetro conserva el rango de modificadores separado
+ * del binding. Se materializa como campo propio y asignación del constructor. */
+export interface TsParameterProperty extends EcmaNode<'TsParameterProperty'> {
+  modifiers: TsParameterPropertyModifier[];
+}
+
 /** Solo se añaden estas propiedades a parámetros con sintaxis explícita.
  * El identificador mantiene su rango original para diagnósticos y mapas. */
 export interface TsParameterSyntax {
+  parameterProperty?: TsParameterProperty;
   typeAnnotation?: TsTypeAnnotation;
   optional?: true;
 }
@@ -249,6 +257,22 @@ export interface TsClassMethodSignature extends EcmaNode<'TsClassMethodSignature
   static: boolean;
   methodKind: 'constructor' | import('./ecmascript-ast.js').EcmaMethodKind;
 }
+/** Firma de sobrecarga no ambiental: requiere una implementación a
+ * continuación, pero no declara otro binding de valor. */
+export interface TsFunctionOverloadDeclaration extends EcmaNode<'TsFunctionOverloadDeclaration'>, TsSignature {
+  id: EcmaIdentifier;
+  exported: boolean;
+  defaultExport: boolean;
+  async: boolean;
+}
+export interface TsClassMethodOverload extends EcmaNode<'TsClassMethodOverload'>, TsClassMemberSyntax, TsSignature {
+  key: import('./ecmascript-ast.js').EcmaExpression;
+  computed: boolean;
+  static: boolean;
+  methodKind: 'constructor' | 'method';
+  async: boolean;
+}
+
 export interface TsAmbientVariable extends EcmaNode<'TsAmbientVariable'> {
   id: EcmaIdentifier;
   typeAnnotation: TsTypeAnnotation;

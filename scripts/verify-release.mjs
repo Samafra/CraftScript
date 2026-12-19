@@ -285,6 +285,17 @@ assert.deepEqual([...declarationsModule.exports.keys()], ['Base','result']);
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(declarationsModule.code))).result, 42);
 assert.deepEqual(declarationsModule.map.sourcesContent, [declarationsSource]);
 assert.throws(() => parseEcmaSource(declarationsSource, 'virtual.csc'), CraftError);
+const overloadSource = 'export function f(x:number):number; export function f(x:any){return x*2;} export class C{constructor(x:number);constructor(public readonly value:number){}} export const result=f(new C(21).value);';
+const overloadAst = parseTypeScriptSource(overloadSource, 'virtual.csc');
+assert.equal(overloadAst.body[0].kind, 'TsFunctionOverloadDeclaration');
+assert.equal(overloadAst.body[2].declaration.body.body[0].kind, 'TsClassMethodOverload');
+assert.equal(overloadAst.body[2].declaration.body.body[1].value.params[0].parameterProperty.kind, 'TsParameterProperty');
+const overloadModule = createCompatibleCompiler().compileSource(overloadSource, 'virtual.csc');
+assert.deepEqual([...overloadModule.exports.keys()], ['f','C','result']);
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(overloadModule.code))).result, 42);
+assert.deepEqual(overloadModule.map.sourcesContent, [overloadSource]);
+assert.throws(() => parseEcmaSource(overloadSource, 'virtual.csc'), CraftError);
+
 
 const genericScanner = createContextualScanner('<<T>>=x', 'virtual.csc');
 assert.equal(genericScanner.peek().raw, '<<');
@@ -423,6 +434,7 @@ import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadPr
   type TsAsExpression, type TsSatisfiesExpression, type TsTypeAssertion, type TsNonNullExpression, type TsConstType,
   type TsAssertionExpression, type TsReturnType, type TsReturnTypeAnnotation, type TsTypePredicate,
   type TsClassModifier, type TsClassMemberSyntax, type TsClassPropertySignature, type TsClassMethodSignature,
+  type TsFunctionOverloadDeclaration, type TsClassMethodOverload, type TsParameterProperty, type TsParameterPropertyModifier,
   type TsAmbientVariableDeclaration, type TsAmbientFunctionDeclaration, type TsAmbientClassDeclaration, type TsAmbientVariable, type TsAmbientDeclaration,
   type TsIndexedAccessType, type TsTypeOperator, type TsTypeQuery, type TsImportType, type TsImportTypeAttributes,
   type TsConditionalType, type TsInferType, type TsTemplateLiteralType, type TsMappedType, type TsMappedModifier, type TsComputedTypeKey, type TsPropertyKey,
@@ -563,6 +575,16 @@ const typedFieldSignature: TsClassPropertySignature = fieldSignature;
 const typedMethodSignature: TsClassMethodSignature = classMethodSignature;
 const typedMember: TsClassMemberSyntax = typedFieldSignature;
 const typedModifiers: TsClassModifier[] | undefined = typedMember.modifiers;
+const overloadTree = parseTypeScriptSource('function f(x:number):number; function f(x:any){return x;} class C{constructor(x:number);constructor(public x:number){}}', 'virtual.csc');
+const [functionSignature,,overloadClass] = overloadTree.body;
+if (functionSignature.kind !== 'TsFunctionOverloadDeclaration' || overloadClass.kind !== 'ClassDeclaration') throw Error('overload');
+const typedOverload: TsFunctionOverloadDeclaration = functionSignature;
+const [constructorSignature, constructorImpl] = overloadClass.body.body;
+if (constructorSignature.kind !== 'TsClassMethodOverload' || constructorImpl.kind !== 'MethodDefinition') throw Error('constructor overload');
+const typedConstructorSignature: TsClassMethodOverload = constructorSignature;
+const parameterProperty: TsParameterProperty | undefined = constructorImpl.value.params[0].parameterProperty;
+const propertyModifiers: TsParameterPropertyModifier[] | undefined = parameterProperty?.modifiers;
+
 
 const ast: EcmaProgram = parseEcmaSource('const n=2 ** 3;', 'virtual.ts');
 const emitOptions: EcmaEmitOptions = {outputFile:'output.mjs'};
@@ -835,6 +857,15 @@ const declarationsOutput = Array.isArray(declarationsOutputs) ? declarationsOutp
 const declarationsChunk = declarationsOutput.output.find(file => file.type === 'chunk');
 assert.ok(declarationsChunk.map.sourcesContent.includes(declarationsSource));
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(declarationsChunk.code))).result, 42);
+const overloadSource = 'import {Base,f} from "./dep.csc"; class C extends Base{constructor(x:number);constructor(public value:number){super();}} export const result=f(new C(21).value);';
+writeFileSync(join(root, 'main.csc'), overloadSource);
+writeFileSync(join(root, 'dep.csc'), 'export class Base{} export function f(x:number):number; export function f(x:any){return x*2;}');
+const overloadOutputs = await build(config);
+const overloadOutput = Array.isArray(overloadOutputs) ? overloadOutputs[0] : overloadOutputs;
+const overloadChunk = overloadOutput.output.find(file => file.type === 'chunk');
+assert.ok(overloadChunk.map.sourcesContent.includes(overloadSource));
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(overloadChunk.code))).result, 42);
+
 
 
 
@@ -1121,7 +1152,20 @@ main();\n`);
   assert.equal(successful(node([join(declarationsOut, 'main.mjs')], workspace), 'JS de declaraciones instalado').trim(), expectedDeclarations);
   assert.deepEqual(JSON.parse(readFileSync(join(declarationsOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(declarationsMain, 'utf8')]);
   assert.ok(!readFileSync(join(declarationsOut, 'modelo.mjs'), 'utf8').includes('ausente'));
-  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain };
+  const overloadDir = join(workspace, 'compatible-overloads');
+  mkdirSync(overloadDir);
+  for (const name of ['craftscript.json', 'main.csc', 'modelo.csc']) {
+    writeFileSync(join(overloadDir, name), readFileSync(join(root, 'examples', 'sobrecargas-typescript', name)));
+  }
+  const overloadMain = join(overloadDir, 'main.csc');
+  const expectedOverload = 'Sobrecargas TypeScript: 42, okok';
+  assert.equal(successful(run('run', overloadMain), 'ejemplo sobrecargas instalado').trim(), expectedOverload);
+  const overloadOut = join(workspace, 'overload-output');
+  successful(run('build', overloadMain, '-o', overloadOut), 'build sobrecargas instalado');
+  assert.equal(successful(node([join(overloadOut, 'main.mjs')], workspace), 'JS de sobrecargas instalado').trim(), expectedOverload);
+  assert.deepEqual(JSON.parse(readFileSync(join(overloadOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(overloadMain, 'utf8')]);
+  assert.match(readFileSync(join(overloadOut, 'main.mjs'), 'utf8'), /this[.]valor = valor;/);
+  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain };
 }
 
 function smokeVsix(extensionRoot, workspace, fixture) {
@@ -1142,6 +1186,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const assertionUri = pathToFileURL(fixture.assertionMain).href;
   const typeModuleUri = pathToFileURL(fixture.typeModuleMain).href;
   const declarationsUri = pathToFileURL(fixture.declarationsMain).href;
+  const overloadUri = pathToFileURL(fixture.overloadMain).href;
   const badUri = pathToFileURL(fixture.bad).href;
   const badDefaultUri = pathToFileURL(fixture.badDefault).href;
   const badCallbackUri = pathToFileURL(fixture.badCallback).href;
@@ -1186,6 +1231,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
       open(assertionUri, readFileSync(fixture.assertionMain, 'utf8')),
       open(typeModuleUri, readFileSync(fixture.typeModuleMain, 'utf8')),
       open(declarationsUri, readFileSync(fixture.declarationsMain, 'utf8')),
+      open(overloadUri, readFileSync(fixture.overloadMain, 'utf8')),
       open(dependencyUri, 'export const other=1;'),
       { jsonrpc: '2.0', method: 'textDocument/didChange', params: {
         textDocument: { uri: dependencyUri }, contentChanges: [{ text: 'export const factor=2;' }],
@@ -1249,6 +1295,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   assert.deepEqual(diagnostics(assertionUri), []);
   assert.deepEqual(diagnostics(typeModuleUri), []);
   assert.deepEqual(diagnostics(declarationsUri), []);
+  assert.deepEqual(diagnostics(overloadUri), []);
   assert.deepEqual(responses.find(r => r.id === 11)?.error?.data, fixture.blockedDiagnostic);
   const compatibleHistory = responses.filter(r =>
     r.method === 'textDocument/publishDiagnostics' && r.params.uri === compatibleUri).map(r => r.params.diagnostics);

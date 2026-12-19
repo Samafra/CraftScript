@@ -3,8 +3,9 @@ import { createContextualScanner, type ContextualScanner, type EcmaLexicalGoal }
 import type { ScannedToken } from '../compiler/scan.js';
 import { KEYWORDS, TokenType as T } from '../lexer/token.js';
 import type { TsKeyword, TsType, TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsObjectMember, TsObjectType, TsTupleElement, TsTupleType,
-  TsSignature, TsSignatureParameter, TsFunctionType, TsConstructorType, TsInterfaceDeclaration, TsTypeReference, TsTypeArgumentList, TsTypeParameterList, TsTypeParameter, TsTypeParameterModifier, TsTypeQuery, TsImportType, TsImportTypeAttributes, TsInferType, TsMappedType, TsMappedModifier, TsTemplateLiteralType, TsPropertyKey, TsReturnType, TsReturnTypeAnnotation, TsConstType, TsNonNullExpression, TsClassModifier, TsAmbientDeclaration, TsAmbientVariable } from './typescript-ast.js';
+  TsSignature, TsSignatureParameter, TsFunctionType, TsConstructorType, TsInterfaceDeclaration, TsTypeReference, TsTypeArgumentList, TsTypeParameterList, TsTypeParameter, TsTypeParameterModifier, TsTypeQuery, TsImportType, TsImportTypeAttributes, TsInferType, TsMappedType, TsMappedModifier, TsTemplateLiteralType, TsPropertyKey, TsReturnType, TsReturnTypeAnnotation, TsConstType, TsNonNullExpression, TsClassModifier, TsAmbientDeclaration, TsAmbientVariable, TsFunctionOverloadDeclaration, TsParameterProperty, TsParameterPropertyModifier } from './typescript-ast.js';
 import { CraftError } from '../utils/errors.js';
+import { constructorInitialization, overloadKey } from './typescript-runtime.js';
 import { bindingNames, validateEcmaEarlyErrors } from './ecmascript-early-errors.js';
 import { validateRegExpPattern } from './ecmascript-regexp.js';
 import type {
@@ -24,6 +25,7 @@ import type {
 } from './ecmascript-ast.js';
 
 const tsClassModifiers = new Set<TsClassModifier>(['public','protected','private','readonly','override','abstract','declare']);
+const tsParameterPropertyModifiers = new Set<TsParameterPropertyModifier>(['public','protected','private','readonly','override']);
 const tsKeywords = new Set<TsKeyword>(['any', 'unknown', 'never', 'void', 'undefined',
   'null', 'boolean', 'number', 'string', 'bigint', 'symbol', 'object']);
 
@@ -144,7 +146,7 @@ export class EcmaParser {
   private validateCover(value: unknown): void {
     if (!value || typeof value !== 'object') return;
     if (Array.isArray(value)) { value.forEach(v => this.validateCover(v)); return; }
-    if ('kind' in value && ['TsAmbientVariableDeclaration','TsAmbientFunctionDeclaration','TsAmbientClassDeclaration','TsClassPropertySignature','TsClassMethodSignature'].includes(String(value.kind))) return;
+    if ('kind' in value && ['TsAmbientVariableDeclaration','TsAmbientFunctionDeclaration','TsAmbientClassDeclaration','TsClassPropertySignature','TsClassMethodSignature','TsClassMethodOverload','TsFunctionOverloadDeclaration'].includes(String(value.kind))) return;
     if ('kind' in value && (value.kind === 'TsTypeAnnotation' || value.kind === 'TsTypeAliasDeclaration' || value.kind === 'TsInterfaceDeclaration' || value.kind === 'TsTypeParameterList' || value.kind === 'TsTypeArgumentList')) return;
     if ('kind' in value && (value.kind === 'TsAsExpression' || value.kind === 'TsSatisfiesExpression' || value.kind === 'TsTypeAssertion')) {
       this.validateCover((value as import('./typescript-ast.js').TsAssertionExpression).expression);
@@ -640,7 +642,8 @@ export class EcmaParser {
         return this.node('ExportDefaultDeclaration', first, { declaration });
       }
       if (this.isWord('function') || this.isAsyncFunction()) {
-        const declaration = this.functionDeclaration(true);
+        const declaration = this.functionDeclaration(true, first);
+        if (declaration.kind === 'TsFunctionOverloadDeclaration') return declaration;
         return this.node('ExportDefaultDeclaration', first, { declaration });
       }
       const declaration = this.assignment();
@@ -681,7 +684,11 @@ export class EcmaParser {
     }
     let declaration: EcmaVariableDeclaration | EcmaFunctionDeclaration | EcmaClassDeclaration;
     if (this.isWord('let') || this.isWord('const') || this.isWord('var')) declaration = this.variableDeclaration();
-    else if (this.isWord('function') || this.isAsyncFunction()) declaration = this.functionDeclaration();
+    else if (this.isWord('function') || this.isAsyncFunction()) {
+      const fn = this.functionDeclaration(false, first);
+      if (fn.kind === 'TsFunctionOverloadDeclaration') return fn;
+      declaration = fn;
+    }
     else if (this.isWord('class') || this.startsAbstractClass()) declaration = this.classDeclaration();
     else this.error(this.peek(), 'Se esperaba una declaración o cláusula de exportación');
     return this.node('ExportNamedDeclaration', first, { declaration, specifiers: [], source: null, attributes: [] });
@@ -1608,12 +1615,33 @@ export class EcmaParser {
     return value as EcmaIdentifier | EcmaMember | EcmaParenthesized | TsNonNullExpression;
   }
 
-  private parameters(): EcmaParameter[] {
+  /** Los modificadores son contextuales: constructor(readonly: number)
+   * sigue declarando un parámetro normal llamado readonly. */
+  private parameterProperty(): TsParameterProperty | undefined {
+    const first = this.peek();
+    const modifiers: TsParameterPropertyModifier[] = [];
+    while (tsParameterPropertyModifiers.has(this.peek().raw as TsParameterPropertyModifier)) {
+      const next = this.following();
+      if (next.lineBreakBefore || (next.type !== T.IDENTIFIER && ![T.LBRACE,T.LBRACKET,T.SPREAD].includes(next.type))) break;
+      const token = this.take();
+      const modifier = token.raw as TsParameterPropertyModifier;
+      if (modifiers.includes(modifier) ||
+          (['public','protected','private'].includes(modifier) && modifiers.some(m => ['public','protected','private'].includes(m)))) {
+        this.error(token, 'Modificador de propiedad de parámetro duplicado o incompatible');
+      }
+      modifiers.push(modifier);
+    }
+    return modifiers.length ? this.node('TsParameterProperty', first, { modifiers }) : undefined;
+  }
+
+  private parameters(constructor = false): EcmaParameter[] {
     this.expect(T.LPAREN, "Se esperaba '(' para la lista de parámetros");
     const params: EcmaParameter[] = [];
     while (!this.at(T.RPAREN)) {
       const first = this.peek();
+      const parameterProperty = this.typescript && constructor ? this.parameterProperty() : undefined;
       if (this.match(T.SPREAD)) {
+        if (parameterProperty) this.error(parameterProperty, 'Una propiedad de parámetro no admite rest');
         const argument = this.bindingTarget();
         const syntax = this.parameterSyntax(argument, true);
         params.push(this.node('RestElement', first, { argument, ...syntax }));
@@ -1621,7 +1649,10 @@ export class EcmaParser {
         break;
       }
       const left = this.bindingTarget();
-      const syntax = this.parameterSyntax(left);
+      if (parameterProperty && (left.kind !== 'Identifier' || left.name === 'constructor')) {
+        this.error(left, 'Una propiedad de parámetro requiere un identificador distinto de constructor');
+      }
+      const syntax = { ...this.parameterSyntax(left), ...(parameterProperty ? { parameterProperty } : {}) };
       if (this.match(T.ASSIGN)) {
         if (syntax.optional) this.error(left, 'Un parámetro opcional no admite inicializador');
         params.push(this.node('AssignmentPattern', left, { left, right: this.assignment(), ...syntax }));
@@ -1660,11 +1691,11 @@ export class EcmaParser {
     }
   }
 
-  private functionContents(async: boolean, generator: boolean, meta: MetaContext) {
+  private functionContents(async: boolean, generator: boolean, meta: MetaContext, constructor = false) {
     return this.withMeta(meta, () => this.withIn(true, () => this.functionScope(async, generator, () => {
       const typeParameters = this.maybeTypeParameters();
       this.inParameters = true;
-      const params = this.parameters();
+      const params = this.parameters(constructor);
       this.inParameters = false;
       const returnType = this.returnAnnotation();
       const body = this.block();
@@ -1679,7 +1710,7 @@ export class EcmaParser {
     const first = this.peek();
     const meta: MetaContext = { superProperty: true, superCall: kind === 'constructor' && derived,
       newTarget: true, forbidArguments: false };
-    const contents = this.functionContents(async, generator, meta);
+    const contents = this.functionContents(async, generator, meta, kind === 'constructor');
     const { params, returnType, typeParameters } = contents;
     if (typeParameters && kind !== 'method') this.error(typeParameters, 'Este método no admite parámetros de tipo');
     if (returnType && (kind === 'constructor' || kind === 'set')) this.error(returnType, 'Este método no admite tipo de retorno');
@@ -1687,29 +1718,62 @@ export class EcmaParser {
     if (kind === 'set' && (params.length !== 1 || params[0].kind === 'RestElement')) {
       this.error(first, 'Un setter requiere exactamente un parámetro sin rest');
     }
+    if (kind === 'constructor' && derived && params.some(p => p.parameterProperty) &&
+        !constructorInitialization(contents.body, true)) {
+      this.error(first, 'Una propiedad de parámetro en clase derivada requiere una llamada super() directa en el cuerpo o bloque try');
+    }
     return this.node('FunctionExpression', first, { id: null, async, generator, ...contents });
   }
 
-  private functionParts(allowAnonymous: boolean) {
+  private functionHead(allowAnonymous: boolean) {
     const first = this.peek();
     const async = this.optionalWord('async');
     this.word('function');
     const generator = this.match(T.STAR);
     const id = allowAnonymous && !this.at(T.IDENTIFIER) ? null : this.bindingIdentifier();
-    const contents = this.functionContents(async, generator, functionMeta);
-    return { first, fields: { id, async, generator, ...contents } };
+    return { first, id, async, generator };
   }
 
-  private functionDeclaration(): EcmaFunctionDeclaration;
-  private functionDeclaration(allowAnonymous: true): EcmaDefaultFunctionDeclaration;
-  private functionDeclaration(allowAnonymous = false): EcmaDefaultFunctionDeclaration {
-    const { first, fields } = this.functionParts(allowAnonymous);
-    return this.node('FunctionDeclaration', first, fields);
+  /** Solo se confirma la firma sin cuerpo en un límite de sentencia. La
+   * especulación lee gramática de tipos, nunca inicializadores de ejecución. */
+  private overloadSignature(construct = false): TsSignature | undefined {
+    if (!this.typescript) return undefined;
+    const signature = this.tryTypeSyntax(() => {
+      const candidate = this.objectSignature(construct);
+      const next = this.peek();
+      return next.type !== T.LBRACE &&
+        (next.type === T.SEMICOLON || next.type === T.RBRACE || next.type === T.EOF || next.lineBreakBefore)
+        ? candidate : undefined;
+    });
+    if (signature) {
+      for (const param of signature.params) if (param.typeAnnotation) this.validateTypeDepth(param.typeAnnotation.type);
+      const result = signature.returnType;
+      if (result?.kind === 'TsTypePredicate') {
+        if (result.type) this.validateTypeDepth(result.type);
+      } else if (result) this.validateTypeDepth(result);
+    }
+    return signature;
+  }
+
+  private functionDeclaration(allowAnonymous?: false, exportStart?: EcmaRange): EcmaFunctionDeclaration | TsFunctionOverloadDeclaration;
+  private functionDeclaration(allowAnonymous: true, exportStart: EcmaRange): EcmaDefaultFunctionDeclaration | TsFunctionOverloadDeclaration;
+  private functionDeclaration(allowAnonymous = false, exportStart?: EcmaRange): EcmaDefaultFunctionDeclaration | TsFunctionOverloadDeclaration {
+    const { first, id, async, generator } = this.functionHead(allowAnonymous);
+    const signature = this.overloadSignature();
+    if (signature) {
+      if (!id || generator) this.error(first, 'Una firma de sobrecarga requiere nombre y no admite *');
+      this.semicolon();
+      return this.node('TsFunctionOverloadDeclaration', exportStart ?? first,
+        { id, exported: !!exportStart, defaultExport: allowAnonymous, async, ...signature });
+    }
+    const contents = this.functionContents(async, generator, functionMeta);
+    return this.node('FunctionDeclaration', first, { id, async, generator, ...contents });
   }
 
   private functionExpression(): EcmaFunctionExpression {
-    const { first, fields } = this.functionParts(true);
-    return this.node('FunctionExpression', first, fields);
+    const { first, id, async, generator } = this.functionHead(true);
+    const contents = this.functionContents(async, generator, functionMeta);
+    return this.node('FunctionExpression', first, { id, async, generator, ...contents });
   }
 
   private classParts(allowAnonymous: boolean, abstract = false) {
@@ -1783,8 +1847,32 @@ export class EcmaParser {
         body.push(element);
       }
       this.take();
+      this.validateClassOverloads(body);
     } finally { this.privateScope = outer; }
     return this.node('ClassBody', first, { body });
+  }
+
+  /** Una firma no registra privados ni un segundo constructor. La
+   * implementación de cada grupo debe ser el siguiente miembro no firma. */
+  private validateClassOverloads(body: EcmaClassElement[]): void {
+    for (let i = 0; i < body.length; i++) {
+      const member = body[i];
+      if (member.kind !== 'TsClassMethodOverload') continue;
+      const matches = (other: EcmaClassElement | undefined): boolean =>
+        !!other && (other.kind === 'TsClassMethodOverload' || other.kind === 'MethodDefinition') &&
+        other.static === member.static && other.methodKind === member.methodKind &&
+        overloadKey(other.key, other.computed) === overloadKey(member.key, member.computed);
+      let end = i;
+      while (body[end + 1]?.kind === 'TsClassMethodOverload' && matches(body[end + 1])) end++;
+      if (!(body[end + 1]?.kind === 'MethodDefinition' && matches(body[end + 1]))) {
+        // Una declaración de método opcional sin cuerpo también es válida:
+        // solo describe un posible miembro, no exige implementación.
+        for (let j = i; j <= end; j++) if (!(body[j] as typeof member).optional) {
+          this.error(body[j], 'La implementación de la sobrecarga debe seguir inmediatamente a sus firmas');
+        }
+      }
+      i = end;
+    }
   }
 
   private isPropertyStart(token: ScannedToken, privateAllowed: boolean): boolean {
@@ -1908,6 +1996,16 @@ export class EcmaParser {
         }
         this.semicolon();
         return this.node('TsClassMethodSignature', first, { key, computed, static: isStatic, methodKind: kind, ...signature, ...syntax });
+      }
+      const signature = this.overloadSignature(kind === 'constructor');
+      if (signature) {
+        if (generator || kind === 'get' || kind === 'set' ||
+            (kind === 'constructor' && (signature.typeParameters || signature.returnType))) {
+          this.error(key, 'Firma de sobrecarga no válida');
+        }
+        if (computed && overloadKey(key, computed) === null) this.error(key, 'Una sobrecarga requiere una clave calculada estática');
+        this.semicolon();
+        return this.node('TsClassMethodOverload', first, { key, computed, static: isStatic, methodKind: kind, async, ...signature, ...syntax });
       }
       if (key.kind === 'PrivateIdentifier') this.registerPrivate(key, isStatic, methodKind);
       const value = this.methodValue(async, generator, kind, derived);

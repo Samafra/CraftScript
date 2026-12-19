@@ -377,3 +377,19 @@ it('I.3.I: Vite empaqueta clases abstractas sin emitir sus firmas ni declaracion
   file(dep,'export abstract class Base { abstract result():; }');
   await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*dep\.csc/s);
 }));
+
+it('I.3.J: Vite empaqueta sobrecargas y propiedades de constructor derivado', async () => fixture(async dir => {
+  const { main, dep }=project(dir);
+  const source='import {Base,twice} from "./con espacio/dep.csc"; class C extends Base{constructor(x:number);constructor(public value:number){super();}} export const result=twice(new C(21).value);';
+  file(main,source);
+  file(dep,'export class Base{} export function twice(x:number):number; export function twice(x:any){return x*2;}');
+  const built=await build(buildConfig(dir,main));
+  const output=Array.isArray(built)?built[0]:built;
+  assert.ok(output && 'output' in output);
+  const chunk=output.output.find(f=>f.type==='chunk');
+  assert.ok(chunk?.type==='chunk' && chunk.map);
+  assert.ok(chunk.map.sourcesContent?.includes(source));
+  assert.equal((await import('data:text/javascript,'+encodeURIComponent(chunk.code))).result,42);
+  file(main,'import {Base} from "./con espacio/dep.csc"; class C extends Base{constructor(public x:number){}}');
+  await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*main\.csc/s);
+}));

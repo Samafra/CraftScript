@@ -7,6 +7,7 @@ import type {
   EcmaPatternElement, EcmaProgram, EcmaRange, EcmaRestElement, EcmaSpread,
   EcmaStatement, EcmaStringLiteral, EcmaTemplate, EcmaVariableDeclaration,
 } from '../parser/ecmascript-ast.js';
+import { constructorInitialization } from '../parser/typescript-runtime.js';
 import { parseEcmaSource, parseTypeScriptSource } from '../parser/ecmascript-parser.js';
 import { CraftError } from '../utils/errors.js';
 import { SourceMapGenerator, type RawSourceMap } from './sourcemap.js';
@@ -46,12 +47,12 @@ export interface EcmaSourceEmission extends EcmaEmitResult {
  * solicitudes ESM. Mantener la barrera de directivas al borrarlas. */
 function erasedStatement(node: EcmaStatement): boolean {
   return node.kind === 'TsTypeAliasDeclaration' || node.kind === 'TsInterfaceDeclaration' ||
-    node.kind === 'TsAmbientVariableDeclaration' || node.kind === 'TsAmbientFunctionDeclaration' || node.kind === 'TsAmbientClassDeclaration' ||
+    node.kind === 'TsFunctionOverloadDeclaration' || node.kind === 'TsAmbientVariableDeclaration' || node.kind === 'TsAmbientFunctionDeclaration' || node.kind === 'TsAmbientClassDeclaration' ||
     ((node.kind === 'ImportDeclaration' || node.kind === 'ExportNamedDeclaration' || node.kind === 'ExportAllDeclaration') && !!node.typeOnly);
 }
 
 function erasedClassElement(node: EcmaClassElement): boolean {
-  return node.kind === 'TsClassPropertySignature' || node.kind === 'TsClassMethodSignature';
+  return node.kind === 'TsClassPropertySignature' || node.kind === 'TsClassMethodSignature' || node.kind === 'TsClassMethodOverload';
 }
 
 class EcmaEmitter {
@@ -60,6 +61,9 @@ class EcmaEmitter {
   private generatedLine = 0;
   private generatedColumn = 0;
   private indent = 0;
+  // La inserción pertenece a una lista concreta del AST; las clases y
+  // funciones anidadas no heredan las asignaciones del constructor.
+  private readonly constructorAssignments = new Map<readonly EcmaStatement[], { index: number; names: EcmaIdentifier[] }>();
 
   constructor(private readonly filePath: string, private readonly options: EcmaEmitOptions) {}
 
@@ -121,7 +125,21 @@ class EcmaEmitter {
     // borrarla no debe convertir el siguiente literal en directiva
     // ("use strict" con parámetros no simples produciría JS inválido).
     let prologue = true, erasedBarrier = false;
-    for (const node of nodes) {
+    const insertion = this.constructorAssignments.get(nodes);
+    const emitAssignments = () => {
+      for (const name of insertion!.names) {
+        this.lineIndent();
+        this.write('this.');
+        this.name(name);
+        this.write(' = ');
+        this.name(name);
+        this.write(';\n');
+      }
+      prologue = false;
+    };
+    for (let index = 0; index < nodes.length; index++) {
+      if (insertion?.index === index) emitAssignments();
+      const node = nodes[index];
       if (erasedStatement(node)) {
         erasedBarrier ||= prologue;
         continue;
@@ -134,11 +152,12 @@ class EcmaEmitter {
       this.write('\n');
       if (!stringStatement || preventDirective) prologue = false;
     }
+    if (insertion?.index === nodes.length) emitAssignments();
   }
 
   private body(nodes: readonly EcmaStatement[]): void {
     this.write('{');
-    if (nodes.some(node => !erasedStatement(node))) {
+    if (this.constructorAssignments.has(nodes) || nodes.some(node => !erasedStatement(node))) {
       this.write('\n');
       this.indent++;
       this.statements(nodes);
@@ -264,17 +283,38 @@ class EcmaEmitter {
     this.block(value.body);
   }
 
-  private classElement(node: EcmaClassElement): void {
+  private propertyParameterNames(params: EcmaParameter[]): EcmaIdentifier[] {
+    return params.flatMap(param => {
+      if (!param.parameterProperty) return [];
+      const id = param.kind === 'AssignmentPattern' ? param.left : param;
+      if (id.kind !== 'Identifier') return this.fail(param, 'Una propiedad de parámetro requiere un identificador');
+      return [id];
+    });
+  }
+
+  private classElement(node: EcmaClassElement, derived: boolean): void {
     this.mark(node);
     switch (node.kind) {
       case 'TsClassPropertySignature':
-      case 'TsClassMethodSignature': return;
+      case 'TsClassMethodSignature':
+      case 'TsClassMethodOverload': return;
       case 'StaticBlock':
         this.write('static ');
         this.body(node.body);
         return;
       case 'MethodDefinition':
         if (node.static) this.write('static ');
+        if (node.methodKind === 'constructor') {
+          const names = this.propertyParameterNames(node.value.params);
+          if (names.length) {
+            const insertion = constructorInitialization(node.value.body, derived);
+            if (!insertion) this.fail(node, 'No se encontró una llamada super() directa para las propiedades de parámetro');
+            this.constructorAssignments.set(insertion.block.body, { index: insertion.index, names });
+            try { this.method(node.key, node.computed, node.methodKind, node.value); }
+            finally { this.constructorAssignments.delete(insertion.block.body); }
+            return;
+          }
+        }
         this.method(node.key, node.computed, node.methodKind, node.value);
         return;
       case 'PropertyDefinition':
@@ -309,10 +349,21 @@ class EcmaEmitter {
     if (node.body.body.some(member => !erasedClassElement(member))) {
       this.write('\n');
       this.indent++;
+      // Con campos nativos (target ES2022), TypeScript define primero los
+      // campos de parámetros, antes de los demás inicializadores de instancia.
+      // No usar solo this.x = x: invocaría setters heredados.
+      for (const member of node.body.body) {
+        if (member.kind !== 'MethodDefinition' || member.methodKind !== 'constructor') continue;
+        for (const name of this.propertyParameterNames(member.value.params)) {
+          this.lineIndent();
+          this.name(name);
+          this.write(';\n');
+        }
+      }
       for (const member of node.body.body) {
         if (erasedClassElement(member)) continue;
         this.lineIndent();
-        this.classElement(member);
+        this.classElement(member, node.superClass !== null);
         this.write('\n');
       }
       this.indent--;
@@ -324,6 +375,7 @@ class EcmaEmitter {
   private statement(node: EcmaStatement, preventDirective = false): void {
     this.mark(node);
     switch (node.kind) {
+      case 'TsFunctionOverloadDeclaration':
       case 'TsAmbientVariableDeclaration':
       case 'TsAmbientFunctionDeclaration':
       case 'TsAmbientClassDeclaration':

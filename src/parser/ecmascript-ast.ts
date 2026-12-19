@@ -1,4 +1,4 @@
-import type { TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsInterfaceDeclaration, TsTypeReference, TsGenericDeclaration, TsGenericUse, TsInstantiationExpression, TsAssertionExpression, TsNonNullExpression, TsReturnTypeAnnotation, TsClassMemberSyntax, TsClassPropertySignature, TsClassMethodSignature, TsAmbientDeclaration } from './typescript-ast.js';
+import type { TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsInterfaceDeclaration, TsTypeReference, TsGenericDeclaration, TsGenericUse, TsInstantiationExpression, TsAssertionExpression, TsNonNullExpression, TsReturnTypeAnnotation, TsClassMemberSyntax, TsClassPropertySignature, TsClassMethodSignature, TsAmbientDeclaration, TsFunctionOverloadDeclaration, TsClassMethodOverload } from './typescript-ast.js';
 import type { EcmaTemplateSegment, RegExpLexeme } from '../lexer/token.js';
 
 /**
@@ -237,7 +237,7 @@ export interface EcmaPropertyDefinition extends EcmaNode<'PropertyDefinition'>, 
 export interface EcmaStaticBlock extends EcmaNode<'StaticBlock'> {
   body: EcmaStatement[];
 }
-export type EcmaClassElement = EcmaMethodDefinition | EcmaPropertyDefinition | EcmaStaticBlock | TsClassPropertySignature | TsClassMethodSignature;
+export type EcmaClassElement = EcmaMethodDefinition | EcmaPropertyDefinition | EcmaStaticBlock | TsClassPropertySignature | TsClassMethodSignature | TsClassMethodOverload;
 export interface EcmaClassBody extends EcmaNode<'ClassBody'> {
   body: EcmaClassElement[];
 }
@@ -452,7 +452,7 @@ export interface EcmaDebugger extends EcmaNode<'DebuggerStatement'> {}
 export type EcmaStatement =
   | TsTypeAliasDeclaration
   | TsInterfaceDeclaration
-  | TsAmbientDeclaration
+  | TsAmbientDeclaration | TsFunctionOverloadDeclaration
   | EcmaVariableDeclaration | EcmaFunctionDeclaration | EcmaClassDeclaration | EcmaExportDeclaration
   | EcmaImportDeclaration | EcmaExportDefaultDeclaration | EcmaExportAllDeclaration
   | EcmaBlock | EcmaEmpty | EcmaExpressionStatement | EcmaIf | EcmaWhile

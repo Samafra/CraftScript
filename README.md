@@ -16,7 +16,7 @@ I.3.B añade alias, tipos de objeto y tuplas; I.3.C añade tipos de función,
 constructores y firmas de llamada/método; I.3.D añade interfaces, herencia e
 implementación de contratos en clases; I.3.E incorpora genéricos en
 declaraciones, firmas y expresiones; I.3.F incorpora tipos avanzados y
-operadores de tipo; I.3.G añade aserciones y predicados e I.3.H las cláusulas explícitas de tipos; I.3.I añade declaraciones ambientales y modificadores de clase. El checker y la sintaxis completa
+operadores de tipo; I.3.G añade aserciones y predicados e I.3.H las cláusulas explícitas de tipos; I.3.I añade declaraciones ambientales y modificadores de clase; I.3.J añade sobrecargas y propiedades de constructor. El checker y la sintaxis completa
 siguen pendientes.
 
 En el clon del repositorio, `npm run audit:ecmascript` ejecuta la auditoría
@@ -696,7 +696,7 @@ Salida: `Sintaxis TypeScript: 42`.
 de tipos; `const n: number = "texto";` pasa el análisis sintáctico aunque
 TypeScript lo rechace semánticamente. Desde I.3.B se admiten alias, objetos
 y tuplas de tipo; I.3.C añade tipos de función y firmas, I.3.D interfaces
-e I.3.E genéricos; I.3.F añade operadores y tipos avanzados e I.3.G aserciones y predicados; I.3.H añade cláusulas explícitas de tipos e I.3.I modificadores de clase y anotaciones catch. Aún no se admiten
+e I.3.E genéricos; I.3.F añade operadores y tipos avanzados e I.3.G aserciones y predicados; I.3.H añade cláusulas explícitas de tipos e I.3.I modificadores de clase y anotaciones catch; I.3.J sobrecargas y propiedades de constructor. Aún no se admiten
 JSX/TSX ni la compilación de archivos
 TS/TSX como fuentes propias. En el brazo verdadero de un ternario, una
 flecha con retorno anotado pero parámetros no anotados requiere rodearse
@@ -1047,10 +1047,58 @@ node build/cli.js run examples/declaraciones-typescript/main.csc
 Salida: `Declaraciones TypeScript: 42`.
 
 **Límites:** sin checker ni verificación semántica de visibilidad,
-override, readonly o implementaciones abstractas. Las sobrecargas,
-propiedades de parámetros de constructor, enum, namespaces,
+override, readonly o implementaciones abstractas. Las sobrecargas y
+propiedades de parámetros se incorporan en I.3.J. Enum, namespaces,
 módulos ambientales y declaraciones globales quedan pendientes.
 Se mantiene el perfil nativo y el modo ECMAScript estricto.
+
+### Sobrecargas y propiedades de constructor (I.3.J)
+
+El perfil compatible conserva las firmas de sobrecarga de funciones
+(locales, exportadas y default con nombre), métodos de clase
+(incluidos estáticos, privados y claves calculadas estáticas) y
+constructores en el AST. Exige una implementación contigua y solo
+esta aporta el binding o miembro de ejecución; un método opcional
+sin cuerpo también se borra. Las firmas no evalúan sus claves ni
+cargan módulos referenciados exclusivamente por tipos.
+
+Los modificadores `public`, `protected`, `private`, `readonly` y
+`override` en parámetros simples de constructores concretos crean
+campos propios; admiten anotaciones, opcionalidad y valores por defecto.
+
+```ts
+function doble(x: number): number;
+function doble(x: string): string;
+function doble(x: number | string): number | string {
+  return typeof x === "number" ? x * 2 : x + x;
+}
+class Base {
+  constructor(protected readonly factor: number) {}
+}
+class Calculadora extends Base {
+  constructor(public readonly valor: number) { super(2); }
+  resultado(): number { return this.valor * this.factor; }
+}
+```
+
+La emisión ESM usa campos nativos ES2022, antes de los demás campos
+de instancia, y asignaciones después del prólogo de directivas en
+una clase base o de la llamada directa a `super()` en una derivada.
+Así se preservan defaults, setters heredados, orden de campos y
+ámbitos; también se reconoce una llamada directa dentro de un bloque
+`try`. Las llamadas a super condicionales o dentro de expresiones
+no se transforman: se diagnostican si hay propiedades de parámetro.
+No se admiten propiedades de parámetro rest, desestructuradas ni en
+firmas sin implementación. No se resuelven ni seleccionan sobrecargas
+según tipos, ni se verifica acceso/override/readonly: el checker
+es posterior. Los perfiles nativo y ECMAScript estricto no cambian.
+
+```sh
+npm run build
+node build/cli.js run examples/sobrecargas-typescript/main.csc
+```
+
+Salida: `Sobrecargas TypeScript: 42, okok`.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

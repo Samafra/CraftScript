@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.3.J: sobrecargas de funciones, métodos y constructores; propiedades de parámetro con modificadores, defaults y opcionalidad. AST propio y borrado de firmas, grafo ESM y campos/asignaciones ES2022; comparación TS 7.0.2, API/CLI/Vite/LSP y paquetes. Super directo (incluido try); sin checker ni selección de sobrecargas.
+
 - I.3.I: clases abstractas, modificadores y miembros opcionales, firmas abstractas, campos declare, declaraciones ambientales de variable/función/clase y anotaciones catch. AST propio, borrado, grafo ESM y pruebas diferenciales/paquetes; sin checker.
 - I.3.H: import/export type, specifiers mixtos, export type * y namespaces de tipo. Flags AST, borrado verbatimModuleSyntax y grafo ESM de valores; comparación TS 7.0.2, API/CLI/Vite/LSP y paquetes. Sin binder/checker de tipos.
 - I.3.G (entrega agrupada): as, as const, aserción angular, satisfies, no-null, asignación definida y predicados is/asserts (incluido this). AST propio, disambiguación genérica, borrado con precedencia y cortocircuito, API/CLI/Vite/LSP y paquetes; comparación TS 7.0.2. Sin checker/narrowing.

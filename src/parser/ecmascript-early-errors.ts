@@ -99,7 +99,24 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail): void 
   }
 
   function visitStatements(statements: EcmaStatement[], here: Scope): void {
-    for (const statement of statements) visit(statement, here);
+    for (let i = 0; i < statements.length; i++) {
+      const statement = statements[i];
+      if (statement.kind === 'TsFunctionOverloadDeclaration') {
+        // Una firma no introduce un binding/export adicional. Exigir la
+        // implementación contigua evita borrar accidentalmente declaraciones
+        // sin cuerpo no ambientales; la compatibilidad de tipos es posterior.
+        const next = statements[i + 1];
+        const sameExport = next?.kind === 'TsFunctionOverloadDeclaration'
+          ? next.exported === statement.exported && next.defaultExport === statement.defaultExport && next.id.name === statement.id.name
+          : statement.defaultExport
+            ? next?.kind === 'ExportDefaultDeclaration' && next.declaration.kind === 'FunctionDeclaration' && next.declaration.id?.name === statement.id.name
+            : statement.exported
+              ? next?.kind === 'ExportNamedDeclaration' && next.declaration?.kind === 'FunctionDeclaration' && next.declaration.id.name === statement.id.name
+              : next?.kind === 'FunctionDeclaration' && next.id.name === statement.id.name;
+        if (!sameExport) fail(statement, 'La implementación de la sobrecarga debe seguir inmediatamente a sus firmas');
+      }
+      visit(statement, here);
+    }
   }
 
   function visitChildren(node: object, here: Scope): void {
@@ -115,6 +132,8 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail): void 
     switch (value.kind) {
       // La comprobación de ámbitos de valores no resuelve tipos ni los
       // registra como bindings/exportaciones de ejecución.
+      case 'TsFunctionOverloadDeclaration':
+      case 'TsClassMethodOverload':
       case 'TsAmbientVariableDeclaration':
       case 'TsAmbientFunctionDeclaration':
       case 'TsAmbientClassDeclaration':

@@ -308,7 +308,12 @@ se subdividen en entregas pequeñas y revisables.
   funciones y clases y anotación catch. AST, borrado y grafo ESM; comparación
   TS 7.0.2, API/CLI/Vite/LSP y paquetes. Sin checker.
 - **I.3.J — Sobrecargas y propiedades de constructor:** firmas de
-  sobrecarga y parámetros que crean miembros; conservar semántica
-  de inicialización y herencia.
+  sobrecarga y parámetros que crean miembros; AST, implementaciones
+  contiguas y grafo ESM; campos ES2022 y asignación tras directivas/super
+  directo (también try). Comparación TS 7.0.2, API/CLI/Vite/LSP y paquetes.
+  Sin checker; se diagnostican formas de super no soportadas.
+- **I.3.K (siguiente propuesta) — Enumeraciones:** gramática y AST de enum,
+  emisión de valores y mapas, inicializadores y diferencias de ejecución;
+  determinar límites de const enum antes de habilitar su transformación.
 - **Siguientes entregas:** continuar I.3 y la hoja de ruta agrupada.
   La API experimental no implica soporte de JSX ni React.

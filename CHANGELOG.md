@@ -7,6 +7,7 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.3.G (entrega agrupada): as, as const, aserción angular, satisfies, no-null, asignación definida y predicados is/asserts (incluido this). AST propio, disambiguación genérica, borrado con precedencia y cortocircuito, API/CLI/Vite/LSP y paquetes; comparación TS 7.0.2. Sin checker/narrowing.
 - I.3.F (entrega agrupada): condicionales e infer con restricciones, acceso indexado, operadores keyof/unique/typeof, tipos mapeados con remapeo y modificadores, plantillas de tipos, import() exclusivamente de tipo y claves computadas estáticas. AST propio, borrado y mapas; pruebas diferenciales TS 7.0.2, profundidad, API/CLI/Vite/LSP/paquetes. Sin binder/checker.
 - I.3.E (entrega agrupada): genéricos con parámetros, restricciones, defaults, sintaxis const/in/out y argumentos anidados; alias/interfaces, funciones/flechas/métodos, clases/herencia, firmas, llamadas/new/plantillas y especializaciones. Scanner type-open/type-close, disambiguación de comparaciones, AST y borrado estructural, mapas y profundidad. API/CLI/Vite/LSP/paquetes, pruebas diferenciales TS 7.0.2. Sin inferencia, sustitución ni checker. Hoja de ruta agrupada I.3–I.10 y J.
 

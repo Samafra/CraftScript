@@ -329,3 +329,19 @@ it('I.3.F: Vite empaqueta tipos condicionales y mapeados sin resolver import() d
   file(dep,'type Keys<T>=T extends string?; export const value=21;');
   await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*dep\.csc/s);
 }));
+
+it('I.3.G: Vite empaqueta predicados y aserciones sin cargar imports exclusivos de tipos', async () => fixture(async dir => {
+  const { main, dep }=project(dir);
+  const source='import {value,isNumber} from "./con espacio/dep.csc"; const raw=value() as import("./missing.csc").Only; export const result=(isNumber(raw)?<number>raw!:0) satisfies number;';
+  file(main,source);
+  file(dep,'export function value():unknown{return 42;} export function isNumber(v:unknown):v is number{return typeof v==="number";}');
+  const built=await build(buildConfig(dir,main));
+  const output=Array.isArray(built)?built[0]:built;
+  assert.ok(output && 'output' in output);
+  const chunk=output.output.find(f=>f.type==='chunk');
+  assert.ok(chunk?.type==='chunk' && chunk.map);
+  assert.ok(chunk.map.sourcesContent?.includes(source));
+  assert.equal((await import('data:text/javascript,'+encodeURIComponent(chunk.code))).result,42);
+  file(dep,'export function value():unknown{return 42;} export function isNumber(v:unknown):v is {}');
+  await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*dep\.csc/s);
+}));

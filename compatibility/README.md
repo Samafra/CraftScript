@@ -292,7 +292,13 @@ se subdividen en entregas pequeñas y revisables.
   y claves calculadas estáticas. AST, borrado, profundidad y diagnósticos
   verificados mediante TypeScript 7.0.2, API, CLI, Vite, LSP y paquetes
   instalados. Sin resolución o comprobación de tipos.
-- **I.3.G — Aserciones y predicados de tipo:** ampliar expresiones y
-  firmas con sintaxis TypeScript conservando evaluación JS.
+- **I.3.G — Aserciones y predicados de tipo (entrega agrupada):**
+  as/as const, aserciones angulares, satisfies, no-null y asignación
+  definida, retornos is/asserts y this. AST propio, precedencia,
+  agrupación, borrado y diagnósticos verificados con TS 7.0.2,
+  API/CLI/Vite/LSP y paquetes. Sin checker ni narrowing.
+- **I.3.H — Importaciones y exportaciones exclusivamente de tipo:**
+  cláusulas explícitas, specifiers mixtos y separación sintáctica
+  del grafo de ejecución, antes de resolver símbolos de tipo.
 - **Siguientes entregas:** continuar I.3 y la hoja de ruta agrupada.
   La API experimental no implica soporte de JSX ni React.

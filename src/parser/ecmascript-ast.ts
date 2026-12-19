@@ -1,4 +1,4 @@
-import type { TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsInterfaceDeclaration, TsTypeReference, TsGenericDeclaration, TsGenericUse, TsInstantiationExpression } from './typescript-ast.js';
+import type { TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsInterfaceDeclaration, TsTypeReference, TsGenericDeclaration, TsGenericUse, TsInstantiationExpression, TsAssertionExpression, TsNonNullExpression, TsReturnTypeAnnotation } from './typescript-ast.js';
 import type { EcmaTemplateSegment, RegExpLexeme } from '../lexer/token.js';
 
 /**
@@ -115,7 +115,7 @@ export interface EcmaNewExpression extends EcmaNode<'NewExpression'>, TsGenericU
 
 /** Delimita el encadenamiento opcional; los paréntesis pueden interrumpirlo. */
 export interface EcmaChain extends EcmaNode<'ChainExpression'> {
-  expression: EcmaMember | EcmaCall;
+  expression: EcmaMember | EcmaCall | TsNonNullExpression;
 }
 
 export type EcmaUnaryOperator = '+' | '-' | '!' | '~' | 'typeof' | 'void' | 'delete';
@@ -171,7 +171,7 @@ export interface EcmaSequence extends EcmaNode<'SequenceExpression'> {
  * en hijos anidados; en asignación los destinos simples sí son válidos.
  */
 export type EcmaBindingTarget = EcmaIdentifier | EcmaArrayPattern | EcmaObjectPattern;
-export type EcmaPatternTarget = EcmaBindingTarget | EcmaMember | EcmaParenthesized;
+export type EcmaPatternTarget = EcmaBindingTarget | EcmaMember | EcmaParenthesized | TsNonNullExpression;
 export interface EcmaAssignmentPattern extends EcmaNode<'AssignmentPattern'> {
   left: EcmaPatternTarget;
   right: EcmaExpression;
@@ -227,6 +227,7 @@ export interface EcmaMethodDefinition extends EcmaNode<'MethodDefinition'> {
   value: EcmaFunctionExpression;
 }
 export interface EcmaPropertyDefinition extends EcmaNode<'PropertyDefinition'> {
+  definite?: true;
   typeAnnotation?: TsTypeAnnotation;
   key: EcmaExpression;
   computed: boolean;
@@ -263,14 +264,14 @@ export interface EcmaFunctionExpression extends EcmaNode<'FunctionExpression'>, 
   async: boolean;
   generator: boolean;
   params: EcmaParameter[];
-  returnType?: TsTypeAnnotation;
+  returnType?: TsReturnTypeAnnotation;
   body: EcmaBlock;
 }
 
 export interface EcmaArrow extends EcmaNode<'ArrowFunctionExpression'>, TsGenericDeclaration {
   async: boolean;
   params: EcmaParameter[];
-  returnType?: TsTypeAnnotation;
+  returnType?: TsReturnTypeAnnotation;
   body: EcmaBlock | EcmaExpression;
   expression: boolean;
 }
@@ -281,9 +282,10 @@ export type EcmaExpression =
   | EcmaUnary | EcmaUpdate | EcmaBinary | EcmaLogical | EcmaConditional | EcmaAssignment
   | EcmaSequence | EcmaFunctionExpression | EcmaArrow | EcmaAwait | EcmaYield
   | EcmaImportExpression | EcmaMetaProperty | EcmaClassExpression
-  | EcmaNewExpression | EcmaSuper | EcmaPrivateIdentifier | TsInstantiationExpression;
+  | EcmaNewExpression | EcmaSuper | EcmaPrivateIdentifier | TsInstantiationExpression | TsAssertionExpression;
 
 export interface EcmaVariableDeclarator extends EcmaNode<'VariableDeclarator'> {
+  definite?: true;
   typeAnnotation?: TsTypeAnnotation;
   id: EcmaBindingTarget;
   init: EcmaExpression | null;
@@ -299,7 +301,7 @@ export interface EcmaDefaultFunctionDeclaration extends EcmaNode<'FunctionDeclar
   async: boolean;
   generator: boolean;
   params: EcmaParameter[];
-  returnType?: TsTypeAnnotation;
+  returnType?: TsReturnTypeAnnotation;
   body: EcmaBlock;
 }
 

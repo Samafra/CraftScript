@@ -16,7 +16,7 @@ I.3.B añade alias, tipos de objeto y tuplas; I.3.C añade tipos de función,
 constructores y firmas de llamada/método; I.3.D añade interfaces, herencia e
 implementación de contratos en clases; I.3.E incorpora genéricos en
 declaraciones, firmas y expresiones; I.3.F incorpora tipos avanzados y
-operadores de tipo. El checker y la sintaxis completa
+operadores de tipo; I.3.G añade aserciones y predicados. El checker y la sintaxis completa
 siguen pendientes.
 
 En el clon del repositorio, `npm run audit:ecmascript` ejecuta la auditoría
@@ -634,7 +634,7 @@ Los comandos admiten entradas `.csc` y `.mjs`.
   de archivo y hardlinks. Se rechazan colisiones de mayúsculas/Unicode
   de forma conservadora para los sistemas de archivos de macOS.
   `--no-map` omite los nuevos mapas (no borra artefactos anteriores).
-- `--ast` muestra el AST original compatible (incluidas anotaciones y declaraciones de tipo I.3.A–F); `fmt` sigue reservado
+- `--ast` muestra el AST original compatible (incluidas anotaciones y declaraciones de tipo I.3.A–G); `fmt` sigue reservado
   porque el emisor todavía no preserva comentarios y trivia.
 
 ```sh
@@ -647,7 +647,7 @@ node dist/ejemplo-compatible/main.mjs
 
 Los comandos run y node imprimen `Perfil compatible: 42`. La API nativa
 histórica sigue reservada; Vite se integra en I.2.L y los diagnósticos
-del LSP en I.2.M. I.3.A–F añaden sintaxis de tipos (no checker); JSX, downlevel y resolución
+del LSP en I.2.M. I.3.A–G añaden sintaxis de tipos (no checker); JSX, downlevel y resolución
 estática de paquetes siguen pendientes.
 
 ### Consolidación ECMAScript (I.2.N)
@@ -696,7 +696,7 @@ Salida: `Sintaxis TypeScript: 42`.
 de tipos; `const n: number = "texto";` pasa el análisis sintáctico aunque
 TypeScript lo rechace semánticamente. Desde I.3.B se admiten alias, objetos
 y tuplas de tipo; I.3.C añade tipos de función y firmas, I.3.D interfaces
-e I.3.E genéricos; I.3.F añade operadores y tipos avanzados. Aún no se admiten aserciones,
+e I.3.E genéricos; I.3.F añade operadores y tipos avanzados e I.3.G aserciones y predicados. Aún no se admiten
 cláusulas explícitas de importación/exportación de tipos,
 anotaciones catch, modificadores TS, JSX/TSX ni la compilación de archivos
 TS/TSX como fuentes propias. En el brazo verdadero de un ternario, una
@@ -882,7 +882,7 @@ Salida: `Genéricos TypeScript: 42`.
 **Límites:** no se resuelven ni sustituyen parámetros, no se infieren
 tipos ni se verifica la aridad, restricciones, defaults o varianza.
 I.3.F añade tipos condicionales, mapeados, indexados y operadores avanzados
-de tipo. Aserciones, JSX/TSX, declaraciones de sobrecarga de
+de tipo. I.3.G añade aserciones y predicados. JSX/TSX, declaraciones de sobrecarga de
 implementación y cláusulas explícitas de import/export de tipos
 siguen pendientes. Las ambigüedades con expresiones se cubren con
 un subconjunto probado frente a TS 7.0.2; no se certifica todavía
@@ -924,12 +924,60 @@ Salida: `Tipos avanzados TypeScript: 42`.
 inferencias, remapeos, operadores ni referencias de tipo. No resuelve
 ni comprueba imports exclusivamente de tipo, atributos ni nombres.
 Las claves calculadas arbitrarias y los miembros adicionales en
-un tipo mapeado quedan fuera del subconjunto. Las aserciones,
-predicados de tipo, cláusulas explícitas import/export de tipos,
+un tipo mapeado quedan fuera del subconjunto. I.3.G añade aserciones
+y predicados. Las cláusulas explícitas import/export de tipos,
 declaraciones restantes y JSX/TSX se abordarán en entregas posteriores.
 Se verifican los casos incorporados contra TS 7.0.2; no se certifica
 todavía toda la gramática. ECMAScript estricto, perfil nativo y
 corpus I.0 no cambian.
+
+### Aserciones y predicados de tipo (I.3.G)
+
+El perfil compatible CSC admite `as T`, `as const`, `<T>valor`,
+`<const>valor`, `satisfies T` y la aserción no-null postfija `!`.
+También conserva la asignación definida en variables simples y campos
+anotados sin inicializador. Los retornos de funciones/flechas y firmas
+de llamada/método pueden expresar `v is T`, `this is T`,
+`asserts v`, `asserts v is T` y `asserts this is T`.
+
+```ts
+function esNumero(v: unknown): v is number {
+  return typeof v === "number";
+}
+function comprobar(v: unknown): asserts v is number {
+  if (!esNumero(v)) throw Error("Número no válido");
+}
+let dato!: unknown;
+dato = 21;
+comprobar(dato);
+const n = dato as number;
+const factor = [2] as const;
+const resultado = (<number>(n * factor[0])) satisfies number;
+```
+
+El AST distingue todos los operadores y sus operandos/tipos; al emitir
+se borra exclusivamente la sintaxis de tipo. Las agrupaciones preservan
+precedencia, receptores, evaluación única, cadenas opcionales y directivas.
+Los predicados son un retorno especial, no un tipo autónomo. Los tipos
+públicos de retornos de función y firma admiten ahora `TsReturnType`.
+
+```sh
+npm run build
+node build/cli.js run examples/aserciones-typescript/main.csc
+```
+
+Salida: `Aserciones TypeScript: 42`.
+
+**Límites:** se admite la gramática comprobada sin checker. Ninguna
+aserción convierte valores, comprueba nulidad, congela objetos o
+valida contratos en runtime; las comprobaciones escritas en el cuerpo
+de una función sí se ejecutan. Todavía no se aplica el narrowing ni
+la semántica de asignación definida, const o satisfies. Las aserciones
+angulares son sintaxis CSC sin JSX; su disambiguación con JSX/TSX
+será posterior. Las cláusulas import/export solo de tipo, declaraciones
+restantes y modificadores de clase aún están pendientes. Los casos
+diferenciales se contrastan con TS 7.0.2; el modo ECMAScript estricto,
+perfil nativo y corpus I.0 no cambian.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

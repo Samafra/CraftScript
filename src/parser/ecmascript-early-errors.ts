@@ -120,6 +120,11 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail): void 
       case 'TsTypeParameterList':
       case 'TsTypeArgumentList':
       case 'TsTypeAnnotation': return;
+      case 'TsAsExpression':
+      case 'TsSatisfiesExpression':
+      case 'TsTypeAssertion':
+        visit((value as import('./typescript-ast.js').TsAssertionExpression).expression, here);
+        return;
       case 'VariableDeclaration': {
         const node = value as EcmaVariableDeclaration;
         for (const id of declarationNames(node)) {

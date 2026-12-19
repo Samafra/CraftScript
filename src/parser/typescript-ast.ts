@@ -1,6 +1,6 @@
 import type { EcmaBindingTarget, EcmaIdentifier, EcmaLiteral, EcmaNode, EcmaStringLiteral, EcmaImportAttribute, EcmaTemplateElement } from './ecmascript-ast.js';
 
-/** Sintaxis de tipos I.3.A–F. No representa tipos resueltos ni inferidos. */
+/** Sintaxis de tipos I.3.A–G. No representa tipos resueltos ni inferidos. */
 export type TsKeyword = 'any' | 'unknown' | 'never' | 'void' | 'undefined'
   | 'null' | 'boolean' | 'number' | 'string' | 'bigint' | 'symbol' | 'object';
 
@@ -38,6 +38,37 @@ export interface TsGenericUse {
 export interface TsInstantiationExpression extends EcmaNode<'TsInstantiationExpression'> {
   expression: import('./ecmascript-ast.js').EcmaExpression;
   typeArguments: TsTypeArgumentList;
+}
+/** Las aserciones conservan el operando de ejecución y su tipo por separado.
+ * Ninguna introduce una conversión, validación o copia en runtime. */
+export interface TsConstType extends EcmaNode<'TsConstType'> {}
+export interface TsAsExpression extends EcmaNode<'TsAsExpression'> {
+  expression: import('./ecmascript-ast.js').EcmaExpression;
+  type: TsType | TsConstType;
+}
+export interface TsSatisfiesExpression extends EcmaNode<'TsSatisfiesExpression'> {
+  expression: import('./ecmascript-ast.js').EcmaExpression;
+  type: TsType;
+}
+export interface TsTypeAssertion extends EcmaNode<'TsTypeAssertion'> {
+  expression: import('./ecmascript-ast.js').EcmaExpression;
+  type: TsType | TsConstType;
+}
+export interface TsNonNullExpression extends EcmaNode<'TsNonNullExpression'> {
+  expression: import('./ecmascript-ast.js').EcmaExpression;
+}
+export type TsAssertionExpression = TsAsExpression | TsSatisfiesExpression | TsTypeAssertion | TsNonNullExpression;
+
+/** Exclusivo de retornos de firmas y funciones. asserts sin is no
+ * contiene tipo; el checker determinará el alcance del predicado. */
+export interface TsTypePredicate extends EcmaNode<'TsTypePredicate'> {
+  parameter: EcmaIdentifier | TsThisType;
+  asserts: boolean;
+  type: TsType | null;
+}
+export type TsReturnType = TsType | TsTypePredicate;
+export interface TsReturnTypeAnnotation extends EcmaNode<'TsTypeAnnotation'> {
+  type: TsReturnType;
 }
 export interface TsArrayType extends EcmaNode<'TsArrayType'> { elementType: TsType }
 /** Acceso a un tipo por su clave, no una lectura de propiedad runtime. */
@@ -131,10 +162,10 @@ export interface TsSignatureParameter extends EcmaNode<'TsSignatureParameter'> {
  * exige el retorno después de =>. */
 export interface TsSignature extends TsGenericDeclaration {
   params: TsSignatureParameter[];
-  returnType: TsType | null;
+  returnType: TsReturnType | null;
 }
 export interface TsFunctionType extends EcmaNode<'TsFunctionType'>, TsSignature {
-  returnType: TsType;
+  returnType: TsReturnType;
 }
 export interface TsConstructorType extends EcmaNode<'TsConstructorType'>, TsSignature {
   returnType: TsType;

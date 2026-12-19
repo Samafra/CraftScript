@@ -320,7 +320,7 @@ class EcmaEmitter {
         // y (function/class ...) de las declaraciones correspondientes.
         // Una especialización borrada tampoco debe crear una directiva
         // literal ni convertir una expresión en una declaración.
-        const group = preventDirective || node.expression.kind === 'TsInstantiationExpression';
+        const group = preventDirective || node.expression.kind === 'TsInstantiationExpression' || node.expression.kind === 'TsNonNullExpression';
         if (group) this.write('(');
         this.expression(node.expression);
         if (group) this.write(')');
@@ -505,6 +505,7 @@ class EcmaEmitter {
       case 'Identifier':
       case 'MemberExpression':
       case 'ParenthesizedExpression':
+      case 'TsNonNullExpression':
         this.expression(node); return;
       default: return this.unsupported(node);
     }
@@ -577,6 +578,22 @@ class EcmaEmitter {
         return;
       case 'ThisExpression': this.write('this'); return;
       case 'Super': this.write('super'); return;
+      case 'TsAsExpression':
+      case 'TsSatisfiesExpression':
+      case 'TsTypeAssertion':
+        // La aserción puede haber cambiado la precedencia sintáctica
+        // (y delimitado una cadena opcional). Agrupar el valor borrado
+        // conserva referencias, receptores y el orden de evaluación.
+        this.write('('); this.expression(node.expression); this.write(')'); return;
+      case 'TsNonNullExpression':
+        // ! dentro de una cadena opcional no la delimita. Evitar
+        // paréntesis en los miembros/llamadas; una literal numérica
+        // puede ser seguida de punto, y requiere separación.
+        const groupNonNull = node.expression.kind === 'Literal' && node.expression.literalKind === 'number';
+        if (groupNonNull) this.write('(');
+        this.expression(node.expression);
+        if (groupNonNull) this.write(')');
+        return;
       case 'TsInstantiationExpression':
         // Borrar solo argumentos. Una especialización independiente
         // delimita su cadena opcional, igual que TypeScript; conservar
@@ -600,7 +617,12 @@ class EcmaEmitter {
         return;
       case 'TemplateLiteral': this.template(node); return;
       case 'TaggedTemplateExpression':
-        this.expression(node.tag); this.template(node.quasi); return;
+        // Una cadena opcional seguida de ! y usada como etiqueta
+        // se delimita al borrar !, como en TypeScript.
+        if (node.tag.kind === 'ChainExpression') this.write('(');
+        this.expression(node.tag);
+        if (node.tag.kind === 'ChainExpression') this.write(')');
+        this.template(node.quasi); return;
       case 'MemberExpression':
         this.expression(node.object);
         if (node.optional) this.write('?.');

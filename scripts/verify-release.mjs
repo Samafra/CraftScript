@@ -255,6 +255,16 @@ assert.deepEqual([...advancedModule.exports.keys()], ['result']);
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(advancedModule.code))).result, 42);
 assert.deepEqual(advancedModule.map.sourcesContent, [advancedSource]);
 assert.throws(() => parseEcmaSource(advancedSource, 'virtual.csc'), CraftError);
+const assertionSource = 'export function ensure(v:unknown):asserts v is number{if(typeof v!=="number")throw Error("number");} let v!:unknown; v=42; ensure(v); export const result=(<number>v! as number) satisfies number;';
+const assertionAst = parseTypeScriptSource(assertionSource, 'virtual.csc');
+assert.equal(assertionAst.body[0].declaration.returnType.type.kind, 'TsTypePredicate');
+assert.equal(assertionAst.body[1].declarations[0].definite, true);
+assert.equal(assertionAst.body[4].declaration.declarations[0].init.kind, 'TsSatisfiesExpression');
+const assertionModule = createCompatibleCompiler().compileSource(assertionSource, 'virtual.csc');
+assert.deepEqual([...assertionModule.exports.keys()], ['ensure','result']);
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(assertionModule.code))).result, 42);
+assert.deepEqual(assertionModule.map.sourcesContent, [assertionSource]);
+assert.throws(() => parseEcmaSource(assertionSource, 'virtual.csc'), CraftError);
 const genericScanner = createContextualScanner('<<T>>=x', 'virtual.csc');
 assert.equal(genericScanner.peek().raw, '<<');
 assert.equal(genericScanner.next('type-open').raw, '<');
@@ -389,6 +399,8 @@ import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadPr
   scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType, type ScannedToken,
   type EcmaEmitOptions, type EcmaEmitResult, type EcmaSourceEmission, type TsType, type TsTypeAnnotation, type TsParameterSyntax,
   type TsTypeParameterList, type TsTypeParameter, type TsTypeArgumentList, type TsInstantiationExpression, type TsTypeParameterModifier,
+  type TsAsExpression, type TsSatisfiesExpression, type TsTypeAssertion, type TsNonNullExpression, type TsConstType,
+  type TsAssertionExpression, type TsReturnType, type TsReturnTypeAnnotation, type TsTypePredicate,
   type TsIndexedAccessType, type TsTypeOperator, type TsTypeQuery, type TsImportType, type TsImportTypeAttributes,
   type TsConditionalType, type TsInferType, type TsTemplateLiteralType, type TsMappedType, type TsMappedModifier, type TsComputedTypeKey, type TsPropertyKey,
   type TsInterfaceDeclaration, type TsThisType, type TsTypeReference, type TsTypeAliasDeclaration, type TsObjectType, type TsPropertySignature, type TsIndexSignature, type TsObjectMember,
@@ -493,6 +505,21 @@ const advancedMember = advancedF.type.members[0];
 if (advancedMember.kind !== 'TsPropertySignature' || advancedMember.key.kind !== 'TsComputedTypeKey') throw Error('computed');
 const advancedKey: TsComputedTypeKey = advancedMember.key;
 const advancedPropertyKey: TsPropertyKey = advancedKey;
+const assertionTree = parseTypeScriptSource('function p(v:unknown):v is number{return true;} const a=42 as const; const b=<number>v!; const c=v satisfies number;', 'virtual.csc');
+const [predicateDecl, assertedDecl, angularDecl, satisfiesDecl] = assertionTree.body;
+if (predicateDecl.kind !== 'FunctionDeclaration' || !predicateDecl.returnType || predicateDecl.returnType.type.kind !== 'TsTypePredicate') throw Error('predicate');
+const assertionReturn: TsReturnTypeAnnotation = predicateDecl.returnType;
+const assertionPredicate: TsTypePredicate = predicateDecl.returnType.type;
+const assertionReturnType: TsReturnType = assertionPredicate;
+if (assertedDecl.kind !== 'VariableDeclaration' || assertedDecl.declarations[0].init?.kind !== 'TsAsExpression' || assertedDecl.declarations[0].init.type.kind !== 'TsConstType') throw Error('as const');
+const assertionAs: TsAsExpression = assertedDecl.declarations[0].init;
+const assertionConst: TsConstType = assertedDecl.declarations[0].init.type;
+if (angularDecl.kind !== 'VariableDeclaration' || angularDecl.declarations[0].init?.kind !== 'TsTypeAssertion' || angularDecl.declarations[0].init.expression.kind !== 'TsNonNullExpression') throw Error('angle');
+const assertionAngle: TsTypeAssertion = angularDecl.declarations[0].init;
+const assertionNonNull: TsNonNullExpression = angularDecl.declarations[0].init.expression;
+if (satisfiesDecl.kind !== 'VariableDeclaration' || satisfiesDecl.declarations[0].init?.kind !== 'TsSatisfiesExpression') throw Error('satisfies');
+const assertionSatisfies: TsSatisfiesExpression = satisfiesDecl.declarations[0].init;
+const assertionUnion: TsAssertionExpression = assertionSatisfies;
 const ast: EcmaProgram = parseEcmaSource('const n=2 ** 3;', 'virtual.ts');
 const emitOptions: EcmaEmitOptions = {outputFile:'output.mjs'};
 const emission: EcmaSourceEmission = emitEcmaSource('const n=2 ** 3;', 'virtual.ts', emitOptions);
@@ -740,6 +767,15 @@ const advancedOutput = Array.isArray(advancedOutputs) ? advancedOutputs[0] : adv
 const advancedChunk = advancedOutput.output.find(file => file.type === 'chunk');
 assert.ok(advancedChunk.map.sourcesContent.includes(advancedSource));
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(advancedChunk.code))).result, 42);
+writeFileSync(join(root, 'dep.csc'), 'export function ensure(v:unknown):asserts v is number{if(typeof v!=="number")throw Error("number");}');
+const assertionSource = 'import {ensure} from "./dep.csc"; let v!:unknown; v=42; ensure(v); export const result=(<number>v! as number) satisfies number;';
+writeFileSync(join(root, 'main.csc'), assertionSource);
+const assertionOutputs = await build(config);
+const assertionOutput = Array.isArray(assertionOutputs) ? assertionOutputs[0] : assertionOutputs;
+const assertionChunk = assertionOutput.output.find(file => file.type === 'chunk');
+assert.ok(assertionChunk.map.sourcesContent.includes(assertionSource));
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(assertionChunk.code))).result, 42);
+
 
 process.stdout.write('Vite OK');
 `);
@@ -984,7 +1020,20 @@ main();\n`);
   assert.equal(successful(node([join(advancedOut, 'main.mjs')], workspace), 'JS de tipos avanzados instalado').trim(), expectedAdvanced);
   assert.deepEqual(JSON.parse(readFileSync(join(advancedOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(advancedMain, 'utf8')]);
   assert.ok(!readFileSync(join(advancedOut, 'main.mjs'), 'utf8').includes('keyof'));
-  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain };
+  const assertionDir = join(workspace, 'compatible-assertions');
+  mkdirSync(assertionDir);
+  for (const name of ['craftscript.json', 'main.csc', 'modelo.csc']) {
+    writeFileSync(join(assertionDir, name), readFileSync(join(root, 'examples', 'aserciones-typescript', name)));
+  }
+  const assertionMain = join(assertionDir, 'main.csc');
+  const expectedAssertion = 'Aserciones TypeScript: 42';
+  assert.equal(successful(run('run', assertionMain), 'ejemplo aserciones instalado').trim(), expectedAssertion);
+  const assertionOut = join(workspace, 'assertion-output');
+  successful(run('build', assertionMain, '-o', assertionOut), 'build aserciones instalado');
+  assert.equal(successful(node([join(assertionOut, 'main.mjs')], workspace), 'JS de aserciones instalado').trim(), expectedAssertion);
+  assert.deepEqual(JSON.parse(readFileSync(join(assertionOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(assertionMain, 'utf8')]);
+  assert.ok(!readFileSync(join(assertionOut, 'main.mjs'), 'utf8').includes('satisfies'));
+  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain };
 }
 
 function smokeVsix(extensionRoot, workspace, fixture) {
@@ -1002,6 +1051,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const interfaceUri = pathToFileURL(fixture.interfaceMain).href;
   const genericUri = pathToFileURL(fixture.genericMain).href;
   const advancedUri = pathToFileURL(fixture.advancedMain).href;
+  const assertionUri = pathToFileURL(fixture.assertionMain).href;
   const badUri = pathToFileURL(fixture.bad).href;
   const badDefaultUri = pathToFileURL(fixture.badDefault).href;
   const badCallbackUri = pathToFileURL(fixture.badCallback).href;
@@ -1043,6 +1093,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
       open(interfaceUri, readFileSync(fixture.interfaceMain, 'utf8')),
       open(genericUri, readFileSync(fixture.genericMain, 'utf8')),
       open(advancedUri, readFileSync(fixture.advancedMain, 'utf8')),
+      open(assertionUri, readFileSync(fixture.assertionMain, 'utf8')),
       open(dependencyUri, 'export const other=1;'),
       { jsonrpc: '2.0', method: 'textDocument/didChange', params: {
         textDocument: { uri: dependencyUri }, contentChanges: [{ text: 'export const factor=2;' }],
@@ -1103,6 +1154,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   assert.deepEqual(diagnostics(interfaceUri), []);
   assert.deepEqual(diagnostics(genericUri), []);
   assert.deepEqual(diagnostics(advancedUri), []);
+  assert.deepEqual(diagnostics(assertionUri), []);
   assert.deepEqual(responses.find(r => r.id === 11)?.error?.data, fixture.blockedDiagnostic);
   const compatibleHistory = responses.filter(r =>
     r.method === 'textDocument/publishDiagnostics' && r.params.uri === compatibleUri).map(r => r.params.diagnostics);

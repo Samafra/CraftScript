@@ -3,7 +3,7 @@ import { createContextualScanner, type ContextualScanner, type EcmaLexicalGoal }
 import type { ScannedToken } from '../compiler/scan.js';
 import { KEYWORDS, TokenType as T } from '../lexer/token.js';
 import type { TsKeyword, TsType, TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsObjectMember, TsObjectType, TsTupleElement, TsTupleType,
-  TsSignature, TsSignatureParameter, TsFunctionType, TsConstructorType, TsInterfaceDeclaration, TsTypeReference, TsTypeArgumentList, TsTypeParameterList, TsTypeParameter, TsTypeParameterModifier, TsTypeQuery, TsImportType, TsImportTypeAttributes, TsInferType, TsMappedType, TsMappedModifier, TsTemplateLiteralType, TsPropertyKey } from './typescript-ast.js';
+  TsSignature, TsSignatureParameter, TsFunctionType, TsConstructorType, TsInterfaceDeclaration, TsTypeReference, TsTypeArgumentList, TsTypeParameterList, TsTypeParameter, TsTypeParameterModifier, TsTypeQuery, TsImportType, TsImportTypeAttributes, TsInferType, TsMappedType, TsMappedModifier, TsTemplateLiteralType, TsPropertyKey, TsReturnType, TsReturnTypeAnnotation, TsConstType, TsNonNullExpression } from './typescript-ast.js';
 import { CraftError } from '../utils/errors.js';
 import { bindingNames, validateEcmaEarlyErrors } from './ecmascript-early-errors.js';
 import { validateRegExpPattern } from './ecmascript-regexp.js';
@@ -78,6 +78,11 @@ function logical(operator: Operator): operator is EcmaLogicalOperator {
   return operator === '??' || operator === '&&' || operator === '||';
 }
 
+function isAssertion(expression: EcmaExpression): expression is import('./typescript-ast.js').TsAssertionExpression {
+  return expression.kind === 'TsAsExpression' || expression.kind === 'TsSatisfiesExpression' ||
+    expression.kind === 'TsTypeAssertion' || expression.kind === 'TsNonNullExpression';
+}
+
 function unparenthesize(expression: EcmaExpression): EcmaExpression {
   while (expression.kind === 'ParenthesizedExpression') expression = expression.expression;
   return expression;
@@ -113,6 +118,7 @@ export class EcmaParser {
   private privateUses: { id: EcmaPrivateIdentifier; scope: PrivateScope | null }[] = [];
 
   private typeDepth = 0;
+  private trailingTypeParameterComma = new WeakSet<TsTypeParameterList>();
   private untypedReturnInConditional = false;
 
   constructor(source: string, filePath: string, private readonly typescript = false) {
@@ -138,6 +144,10 @@ export class EcmaParser {
     if (!value || typeof value !== 'object') return;
     if (Array.isArray(value)) { value.forEach(v => this.validateCover(v)); return; }
     if ('kind' in value && (value.kind === 'TsTypeAnnotation' || value.kind === 'TsTypeAliasDeclaration' || value.kind === 'TsInterfaceDeclaration' || value.kind === 'TsTypeParameterList' || value.kind === 'TsTypeArgumentList')) return;
+    if ('kind' in value && (value.kind === 'TsAsExpression' || value.kind === 'TsSatisfiesExpression' || value.kind === 'TsTypeAssertion')) {
+      this.validateCover((value as import('./typescript-ast.js').TsAssertionExpression).expression);
+      return;
+    }
     if ('kind' in value && value.kind === 'ObjectExpression') {
       const problem = this.coverErrors.get(value as EcmaObject);
       if (problem) this.error(problem.at, problem.message);
@@ -673,12 +683,45 @@ export class EcmaParser {
     return types;
   }
 
-  /** I.3.A–F: la gramática de tipos no pasa por la de expresiones.
+  /** I.3.A–G: la gramática de tipos no pasa por la de expresiones.
    * Intersección liga más fuerte que unión; [] más fuerte que ambas. */
   private annotation(): TsTypeAnnotation | undefined {
     if (!this.typescript || !this.at(T.COLON)) return undefined;
     const colon = this.take();
     return this.node('TsTypeAnnotation', colon, { type: this.type() });
+  }
+
+  /** Los predicados son exclusivamente sintaxis de retorno, no TsType
+   * en anotaciones de variables, argumentos ni alias independientes. */
+  private returnType(construct = false): TsReturnType {
+    if (construct) return this.conditionalType();
+    const first = this.peek();
+    const next = this.following();
+    const asserts = this.isWord('asserts') && !next.lineBreakBefore &&
+      (next.type === T.IDENTIFIER || next.type === T.THIS) && next.raw !== 'is';
+    if (asserts || ((first.type === T.IDENTIFIER || first.type === T.THIS) &&
+        next.raw === 'is' && !next.lineBreakBefore)) {
+      if (asserts) this.word('asserts');
+      const token = this.peek();
+      const parameter = token.type === T.THIS
+        ? this.node('TsThisType', this.word('this'), {}, token)
+        : this.identifier(this.expect(T.IDENTIFIER, 'Se esperaba el parámetro del predicado'));
+      const type = this.isWord('is') && !this.peek().lineBreakBefore
+        ? (this.word('is'), this.conditionalType()) : null;
+      if (!asserts && !type) this.error(this.peek(), 'Se esperaba el tipo del predicado');
+      return this.node('TsTypePredicate', first, { parameter, asserts, type });
+    }
+    return this.conditionalType();
+  }
+
+  private returnAnnotation(): TsReturnTypeAnnotation | undefined {
+    if (!this.typescript || !this.at(T.COLON)) return undefined;
+    const colon = this.take();
+    const type = this.returnType();
+    if (type.kind === 'TsTypePredicate') {
+      if (type.type) this.validateTypeDepth(type.type);
+    } else this.validateTypeDepth(type);
+    return this.node('TsTypeAnnotation', colon, { type });
   }
 
   /** Controlar tanto recursión del parser como altura del AST. Una cadena
@@ -710,7 +753,9 @@ export class EcmaParser {
           if (param.defaultType) add(param.defaultType);
         }
         for (const param of signature.params) if (param.typeAnnotation) add(param.typeAnnotation.type);
-        if (signature.returnType) add(signature.returnType);
+        if (signature.returnType?.kind === 'TsTypePredicate') {
+          if (signature.returnType.type) add(signature.returnType.type);
+        } else if (signature.returnType) add(signature.returnType);
       };
       switch (node.kind) {
         case 'TsTypeReference':
@@ -788,8 +833,11 @@ export class EcmaParser {
         const defaultType = this.match(T.ASSIGN) ? this.type() : null;
         params.push(this.node('TsTypeParameter', start, { id, modifiers, constraint, defaultType }));
       } while (this.match(T.COMMA) && !this.atTypeClose());
+      const trailing = this.last?.type === T.COMMA;
       this.typeClose();
-      return this.node('TsTypeParameterList', first, { params });
+      const list = this.node('TsTypeParameterList', first, { params });
+      if (trailing) this.trailingTypeParameterComma.add(list);
+      return list;
     });
   }
 
@@ -833,6 +881,7 @@ export class EcmaParser {
       T.SHIFT_UNSIGNED].includes(next.type) || assignmentTokens.has(next.type)) return false;
     if (heritage && (next.type === T.LBRACE || next.raw === 'implements')) return true;
     if (next.lineBreakBefore) return true;
+    if (this.typescript && (next.raw === 'as' || next.raw === 'satisfies')) return true;
     if ([T.LPAREN, T.TEMPLATE_HEAD, T.TEMPLATE_NO_SUBSTITUTION, T.EOF, T.SEMICOLON,
       T.COMMA, T.COLON, T.QUESTION, T.OPTIONAL_DOT, T.DOT, T.RBRACE, T.RPAREN, T.RBRACKET].includes(next.type)) return true;
     return binaryTokens.has(next.type) && Object.hasOwn(binaryPrecedence, next.lexeme);
@@ -930,10 +979,9 @@ export class EcmaParser {
       const params = this.signatureParameters(construct);
       const generic = typeParameters ? { typeParameters } : {};
       this.expect(T.ARROW, "Se esperaba '=>' en el tipo de función");
-      const returnType = this.conditionalType();
       return construct
-        ? this.node('TsConstructorType', first, { params, returnType, abstract, ...generic })
-        : this.node('TsFunctionType', first, { params, returnType, ...generic });
+        ? this.node('TsConstructorType', first, { params, returnType: this.conditionalType(), abstract, ...generic })
+        : this.node('TsFunctionType', first, { params, returnType: this.returnType(), ...generic });
     });
   }
 
@@ -1026,7 +1074,7 @@ export class EcmaParser {
   private objectSignature(construct = false): TsSignature {
     const typeParameters = this.maybeTypeParameters();
     const params = this.signatureParameters(construct);
-    const returnType = this.match(T.COLON) ? this.conditionalType() : null;
+    const returnType = this.match(T.COLON) ? this.returnType(construct) : null;
     return { params, returnType, ...(typeParameters ? { typeParameters } : {}) };
   }
 
@@ -1362,9 +1410,13 @@ export class EcmaParser {
     const declarations: EcmaVariableDeclarator[] = [];
     do {
       const id = this.bindingTarget();
+      const definite = this.typescript && !this.peek().lineBreakBefore && this.match(T.BANG);
       const typeAnnotation = this.annotation();
+      if (definite && (declarationKind === 'const' || id.kind !== 'Identifier' || forHeader || !typeAnnotation || this.at(T.ASSIGN))) {
+        this.error(id, 'La aserción de asignación definida requiere una variable simple anotada sin inicializador');
+      }
       const init = this.match(T.ASSIGN) ? this.assignment() : null;
-      declarations.push(this.node('VariableDeclarator', id, { id, init, ...(typeAnnotation ? { typeAnnotation } : {}) }));
+      declarations.push(this.node('VariableDeclarator', id, { id, init, ...(definite ? { definite: true as const } : {}), ...(typeAnnotation ? { typeAnnotation } : {}) }));
     } while (this.match(T.COMMA));
     const declaration = this.node('VariableDeclaration', first, { declarationKind, declarations });
     if (declarationKind !== 'var') this.validateBindingNames(declarations.map(d => d.id), 'Binding léxico duplicado');
@@ -1470,7 +1522,7 @@ export class EcmaParser {
     }
     if (binding && value.kind !== 'Identifier') this.error(value, 'Se esperaba un binding o patrón válido');
     this.assertAssignmentTarget(value);
-    return value as EcmaIdentifier | EcmaMember | EcmaParenthesized;
+    return value as EcmaIdentifier | EcmaMember | EcmaParenthesized | TsNonNullExpression;
   }
 
   private parameters(): EcmaParameter[] {
@@ -1531,7 +1583,7 @@ export class EcmaParser {
       this.inParameters = true;
       const params = this.parameters();
       this.inParameters = false;
-      const returnType = this.annotation();
+      const returnType = this.returnAnnotation();
       const body = this.block();
       this.checkDirective(params, body);
       return { params, body, ...(returnType ? { returnType } : {}), ...(typeParameters ? { typeParameters } : {}) };
@@ -1727,10 +1779,12 @@ export class EcmaParser {
     }
     if (name === 'constructor') this.error(key, 'Un campo no puede llamarse constructor');
     if (key.kind === 'PrivateIdentifier') this.registerPrivate(key, isStatic, 'field');
+    const definite = this.typescript && !this.peek().lineBreakBefore && this.match(T.BANG);
     const typeAnnotation = this.annotation();
+    if (definite && (!typeAnnotation || this.at(T.ASSIGN))) this.error(key, 'La aserción de asignación definida requiere un campo anotado sin inicializador');
     const value = this.match(T.ASSIGN) ? this.classInitializer(() => this.assignment()) : null;
     this.semicolon();
-    return this.node('PropertyDefinition', first, { key, computed, static: isStatic, value, ...(typeAnnotation ? { typeAnnotation } : {}) });
+    return this.node('PropertyDefinition', first, { key, computed, static: isStatic, value, ...(definite ? { definite: true as const } : {}), ...(typeAnnotation ? { typeAnnotation } : {}) });
   }
 
   private expression(): EcmaExpression {
@@ -1792,7 +1846,7 @@ export class EcmaParser {
     return params;
   }
 
-  private arrow(first: EcmaRange, params: EcmaParameter[], async: boolean, returnType?: TsTypeAnnotation, typeParameters?: TsTypeParameterList): EcmaArrow {
+  private arrow(first: EcmaRange, params: EcmaParameter[], async: boolean, returnType?: TsReturnTypeAnnotation, typeParameters?: TsTypeParameterList): EcmaArrow {
     this.expect(T.ARROW, "Se esperaba '=>'");
     this.validateParams(params);
     const expression = !this.at(T.LBRACE);
@@ -1852,6 +1906,16 @@ export class EcmaParser {
     if (left.kind === 'ArrowFunctionExpression') return left;
     while (true) {
       const token = this.peek();
+      // as/satisfies tienen precedencia relacional y no cruzan una
+      // ruptura de línea; su lado derecho pertenece al espacio de tipos.
+      if (this.typescript && !token.lineBreakBefore && minimum <= 7 &&
+          (this.isWord('as', token) || this.isWord('satisfies', token))) {
+        this.word(token.raw);
+        left = token.raw === 'as'
+          ? this.node('TsAsExpression', left, { expression: left, type: this.assertedType() })
+          : this.node('TsSatisfiesExpression', left, { expression: left, type: this.type() });
+        continue;
+      }
       if (!binaryTokens.has(token.type)) break;
       const operator = token.lexeme as Operator;
       if (operator === 'in' && !this.allowIn) break;
@@ -1860,7 +1924,7 @@ export class EcmaParser {
       const precedence = binaryPrecedence[operator]!;
       if (precedence < minimum) break;
       this.assertWord(this.take());
-      if (operator === '**' && (left.kind === 'UnaryExpression' || left.kind === 'AwaitExpression')) {
+      if (operator === '**' && (left.kind === 'UnaryExpression' || left.kind === 'AwaitExpression' || left.kind === 'TsTypeAssertion')) {
         this.error(left, 'La base unaria de una potencia requiere paréntesis');
       }
       const right = this.binary(operator === '**' ? precedence : precedence + 1);
@@ -1879,7 +1943,15 @@ export class EcmaParser {
   }
 
   private assertAssignmentTarget(expression: EcmaExpression): void {
-    const target = unparenthesize(expression);
+    let target = expression;
+    // Las aserciones binarias y angulares necesitan paréntesis
+    // como destinos; ! postfijo es una referencia transparente.
+    while (target.kind === 'ParenthesizedExpression' || target.kind === 'TsNonNullExpression') {
+      if (target.kind === 'ParenthesizedExpression') {
+        target = target.expression;
+        while (isAssertion(target)) target = target.expression;
+      } else target = target.expression;
+    }
     if (target.kind !== 'Identifier' && target.kind !== 'MemberExpression') {
       this.error(expression, 'Destino de asignación o actualización no válido');
     }
@@ -1901,7 +1973,7 @@ export class EcmaParser {
       const argument = this.unary();
       if (operator === 'delete') {
         let target = unparenthesize(argument);
-        while (target.kind === 'ChainExpression' || target.kind === 'TsInstantiationExpression') {
+        while (target.kind === 'ChainExpression' || target.kind === 'TsInstantiationExpression' || isAssertion(target)) {
           target = unparenthesize(target.expression);
         }
         if (target.kind === 'Identifier') this.error(first, 'delete de un identificador no permitido en modo estricto');
@@ -1917,7 +1989,11 @@ export class EcmaParser {
       this.assertAssignmentTarget(argument);
       return this.node('UpdateExpression', first, { operator, argument, prefix: true });
     }
-    const argument = this.chain(allowArrow);
+    if (this.typescript && this.atTypeOpen()) return this.angleOrArrow(allowArrow);
+    return this.postfixUpdate(this.chain(allowArrow));
+  }
+
+  private postfixUpdate(argument: EcmaExpression): EcmaExpression {
     if (argument.kind === 'ArrowFunctionExpression') return argument;
     const next = this.peek();
     if (!next.lineBreakBefore && (next.type === T.PLUS_PLUS || next.type === T.MINUS_MINUS)) {
@@ -1928,12 +2004,46 @@ export class EcmaParser {
     return argument;
   }
 
-  private genericArrow(first: EcmaRange): EcmaArrow {
-    const typeParameters = this.typeParameters();
-    const { items, trailing, syntax } = this.argumentList(true);
-    const returnType = this.coverReturn(syntax, true);
-    if (!this.at(T.ARROW) || this.peek().lineBreakBefore) this.error(this.peek(), 'Se esperaba una flecha genérica');
-    return this.arrow(first, this.coverParams(items, trailing, syntax), false, returnType, typeParameters);
+  private assertedType(): TsType | TsConstType {
+    if (this.isWord('const')) return this.node('TsConstType', this.word('const'), {});
+    return this.type();
+  }
+
+  /** <T>(x) admite aserción o flecha genérica. Solo especulamos con
+   * parámetros de tipo. La lista de cobertura se analiza una vez,
+   * y se reutiliza como expresión agrupada si no aparece =>. */
+  private angleOrArrow(allowArrow: boolean): EcmaExpression {
+    const first = this.peek();
+    const parameters = allowArrow && this.at(T.LT) ? this.tryTypeSyntax(() => {
+      const params = this.typeParameters();
+      return this.at(T.LPAREN) ? params : undefined;
+    }) : undefined;
+    if (parameters) {
+      const open = this.peek();
+      const { items, trailing, syntax } = this.argumentList(true);
+      const close = this.last!;
+      const arrowOnly = parameters.params.length !== 1 || parameters.params.some(p => p.constraint || p.defaultType || p.modifiers.length) ||
+        this.trailingTypeParameterComma.has(parameters);
+      const returnType = this.coverReturn(syntax, arrowOnly);
+      if (this.at(T.ARROW) && !this.peek().lineBreakBefore) {
+        return this.arrow(first, this.coverParams(items, trailing, syntax), false, returnType, parameters);
+      }
+      if (arrowOnly || syntax.some(Boolean) || !items.length || trailing || items.some(i => i.kind === 'SpreadElement')) {
+        this.error(close, 'Se esperaba una flecha genérica');
+      }
+      const expressions = items as EcmaExpression[];
+      const grouped = this.node('ParenthesizedExpression', open, {
+        expression: expressions.length === 1 ? expressions[0] :
+          this.node('SequenceExpression', expressions[0], { expressions }, expressions[expressions.length - 1]),
+      }, close);
+      const id = parameters.params[0].id;
+      const type = this.node('TsTypeReference', id, { name: [id] }, id);
+      return this.node('TsTypeAssertion', first, { type, expression: this.postfixUpdate(this.chain(false, false, grouped)) });
+    }
+    this.take('type-open');
+    const type = this.nestedType(first, () => this.assertedType());
+    this.typeClose();
+    return this.node('TsTypeAssertion', first, { type, expression: this.unary() });
   }
 
   /** async<T>(x) puede ser una llamada o el inicio de una flecha.
@@ -1961,8 +2071,8 @@ export class EcmaParser {
     return this.node('CallExpression', expression, { callee: expression, arguments: items, optional: false, typeArguments });
   }
 
-  private chain(allowArrow: boolean, typeHeritage = false): EcmaExpression {
-    let expression = this.primary(allowArrow);
+  private chain(allowArrow: boolean, typeHeritage = false, initial?: EcmaExpression): EcmaExpression {
+    let expression = initial ?? this.primary(allowArrow);
     if (expression.kind === 'ArrowFunctionExpression') return expression;
     let optional = false;
     while (true) {
@@ -1997,7 +2107,11 @@ export class EcmaParser {
         if (!typeArguments) break;
         if (this.at(T.LPAREN)) expression = this.call(expression, false, typeArguments);
         else if (this.at(T.TEMPLATE_HEAD) || this.at(T.TEMPLATE_NO_SUBSTITUTION)) {
-          if (optional) this.error(this.peek(), 'Una cadena opcional no puede ser etiqueta de plantilla');
+          if (optional) {
+            if (expression.kind !== 'TsNonNullExpression') this.error(this.peek(), 'Una cadena opcional no puede ser etiqueta de plantilla');
+            expression = this.node('ChainExpression', expression, { expression });
+            optional = false;
+          }
           const quasi = this.template(true);
           expression = this.node('TaggedTemplateExpression', expression, { tag: expression, quasi, typeArguments });
         } else {
@@ -2006,22 +2120,29 @@ export class EcmaParser {
           // especialización sin llamada. Un índice posterior (p. ej.
           // en otra línea) opera sobre su resultado, no dentro de ella.
           if (optional) {
-            expression = this.node('ChainExpression', expression, { expression: expression as EcmaMember | EcmaCall });
+            expression = this.node('ChainExpression', expression, { expression: expression as EcmaMember | EcmaCall | TsNonNullExpression });
             optional = false;
           }
           expression = this.node('TsInstantiationExpression', expression, { expression, typeArguments });
         }
+      } else if (this.typescript && this.at(T.BANG) && !this.peek().lineBreakBefore) {
+        this.take();
+        expression = this.node('TsNonNullExpression', expression, { expression });
       } else if (this.match(T.DOT)) {
         expression = this.member(expression, false, false);
       } else if (this.at(T.LBRACKET)) {
         expression = this.member(expression, true, false);
       } else if (this.at(T.TEMPLATE_HEAD) || this.at(T.TEMPLATE_NO_SUBSTITUTION)) {
-        if (optional) this.error(this.peek(), 'Una cadena opcional no puede ser etiqueta de plantilla');
+        if (optional) {
+          if (expression.kind !== 'TsNonNullExpression') this.error(this.peek(), 'Una cadena opcional no puede ser etiqueta de plantilla');
+          expression = this.node('ChainExpression', expression, { expression });
+          optional = false;
+        }
         const quasi = this.template(true);
         expression = this.node('TaggedTemplateExpression', expression, { tag: expression, quasi });
       } else break;
     }
-    return optional ? this.node('ChainExpression', expression, { expression: expression as EcmaMember | EcmaCall }) : expression;
+    return optional ? this.node('ChainExpression', expression, { expression: expression as EcmaMember | EcmaCall | TsNonNullExpression }) : expression;
   }
 
   private member(object: EcmaExpression, computed: boolean, optional: boolean): EcmaMember {
@@ -2096,14 +2217,14 @@ export class EcmaParser {
 
   /** Después de ) los dos puntos también pueden pertenecer a un ternario.
    * Solo confirmar el tipo especulativo cuando va seguido de =>. */
-  private coverReturn(syntax: TsParameterSyntax[], arrowOnly = false): TsTypeAnnotation | undefined {
+  private coverReturn(syntax: TsParameterSyntax[], arrowOnly = false): TsReturnTypeAnnotation | undefined {
     if (!this.typescript || !this.at(T.COLON)) return undefined;
-    if (arrowOnly || syntax.some(Boolean)) return this.annotation();
+    if (arrowOnly || syntax.some(Boolean)) return this.returnAnnotation();
     if (this.untypedReturnInConditional) return undefined;
     const mark = this.scanner.checkpoint();
     const last = this.last;
     try {
-      const annotation = this.annotation();
+      const annotation = this.returnAnnotation();
       if (this.at(T.ARROW) && !this.peek().lineBreakBefore) return annotation;
     } catch (error) {
       if (!(error instanceof CraftError)) throw error;
@@ -2320,7 +2441,10 @@ export class EcmaParser {
     while (true) {
       if (this.match(T.DOT)) callee = this.member(callee, false, false);
       else if (this.at(T.LBRACKET)) callee = this.member(callee, true, false);
-      else if (this.typescript && this.atTypeOpen()) {
+      else if (this.typescript && this.at(T.BANG) && !this.peek().lineBreakBefore) {
+        this.take();
+        callee = this.node('TsNonNullExpression', callee, { expression: callee });
+      } else if (this.typescript && this.atTypeOpen()) {
         const args = this.tryExpressionTypeArguments();
         if (!args) break;
         if (this.at(T.TEMPLATE_HEAD) || this.at(T.TEMPLATE_NO_SUBSTITUTION)) {
@@ -2366,7 +2490,6 @@ export class EcmaParser {
       case T.THIS:
         this.assertWord(this.take());
         return this.node('ThisExpression', token, {});
-      case T.LT: if (this.typescript && allowArrow) return this.genericArrow(token); break;
       case T.LPAREN: return this.grouping(allowArrow);
       case T.LBRACKET: return this.array();
       case T.LBRACE: return this.object();
@@ -2384,7 +2507,7 @@ export function parseEcmaSource(source: string, filePath: string): EcmaProgram {
   return new EcmaParser(source, filePath).parse();
 }
 
-/** API sintáctica TypeScript I.3.A–F. No comprueba tipos. */
+/** API sintáctica TypeScript I.3.A–G. No comprueba tipos. */
 export function parseTypeScriptSource(source: string, filePath: string): EcmaProgram {
   return new EcmaParser(source, filePath, true).parse();
 }

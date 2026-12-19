@@ -612,7 +612,7 @@ el grafo resultante; no adquieren servicios de tipos. La referencia
 TypeScript 7.0.2 se usa solo para pruebas diferenciales. La auditoría
 JS I.2.N comprueba además identidad de AST y emisión para los casos JS
 aceptados en ambos modos. La fase I.3.B amplía esta base con tipos
-estructurales, I.3.D interfaces, I.3.E genéricos e I.3.F tipos avanzados. Resolución/binder/checker,
+estructurales, I.3.D interfaces, I.3.E genéricos e I.3.F tipos avanzados e I.3.G aserciones/predicados. Resolución/binder/checker,
 JSX y transformaciones se reservan para fases posteriores. I.0 y el perfil
 nativo permanecen intactos.
 
@@ -778,6 +778,43 @@ válidos se contrastan con TS 7.0.2 y Node. No se verifica inferencia,
 asignabilidad, remapeo ni resolución semántica. Las claves computadas
 arbitrarias y los miembros adicionales de mapeados quedan pendientes.
 Modo JS estricto, perfil nativo y corpus I.0 permanecen intactos.
+
+### 2.24 Aserciones y predicados de tipo (I.3.G)
+
+`TsAsExpression`, `TsSatisfiesExpression`, `TsTypeAssertion` y
+`TsNonNullExpression` conservan la expresión de valor. Los tipos
+asociados son metadatos separados; `TsConstType` es exclusivo de
+aserciones. `as` y `satisfies` tienen precedencia relacional,
+asociatividad izquierda y no cruzan una ruptura de línea. La
+aserción angular pertenece al nivel unario; si una lista simple
+puede ser una flecha genérica, se prueba solo la lista de parámetros
+de tipo y se comparte la lista de cobertura de valores. La presencia
+de => confirma la flecha; una lista sin restricciones ni coma final
+puede convertirse en agrupación bajo la aserción sin reanalizar valores.
+
+El no-null postfijo no delimita una cadena opcional. Se mantiene
+dentro de `ChainExpression` hasta que termina la cadena, o hasta
+una especialización aislada/etiqueta que requiera delimitarla.
+El emisor agrupa aserciones angulares/binarias y elimina ! sin
+interrumpir cortocircuito ni perder receptores de llamadas.
+Los destinos de asignación y delete se comprueban sobre la referencia
+subyacente; no se ocultan destinos inválidos ni propiedades privadas.
+Las agrupaciones evitan activar directivas al borrar aserciones.
+`definite?: true` conserva la marca en declaradores/campos; no
+genera una operación nueva en runtime.
+
+`TsTypePredicate` almacena parámetro o this, indicador asserts y tipo
+nullable. `TsReturnType` amplía el contrato de retornos con predicados;
+`TsReturnTypeAnnotation` conserva el mismo discriminante
+TsTypeAnnotation pero admite ese retorno ampliado. En anotaciones
+ordinarias `TsTypeAnnotation` sigue admitiendo solo TsType. El
+recorrido de profundidad incluye los tipos de predicados; validación
+de cobertura y ámbitos visita los operandos ejecutables, no los
+tipos de aserciones. No se resuelven ni comprueban predicados,
+narrowing, asignación definida o contratos; se conservan los
+diagnósticos sintácticos. El linker de valores no resuelve
+referencias import() exclusivamente de tipo. Se verifican API,
+CLI, Vite, LSP y paquetes instalados frente a TS 7.0.2 y Node.
 
 ## 3. Estructura del Repositorio
 

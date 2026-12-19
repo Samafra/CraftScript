@@ -385,3 +385,21 @@ it('I.3.F: LSP valida tipos avanzados en buffers y se recupera sin enlazar refer
   assert.deepEqual(diagnostics(recovered,dep),[]);
   assert.deepEqual(diagnostics(recovered,main),[]);
 }));
+
+it('I.3.G: LSP valida aserciones y predicados en buffers y recupera el grafo', async () => fixture(async (dir,c) => {
+  const main=join(dir,'main.csc'), dep=join(dir,'dep.csc');
+  file(join(dir,'craftscript.json'),compatible);
+  const source='import {ensure} from "./dep.csc"; const v:unknown=42; ensure(v); const r=(<number>v!) satisfies number;';
+  const valid='export function ensure(v:unknown):asserts v is number{if(typeof v!=="number")throw Error("number");}';
+  file(main,source); file(dep,valid);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(main,source)),main),[]);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(dep,valid)),dep),[]);
+  const invalid='export function ensure(v:unknown):asserts v is ;';
+  const messages=await c.batch(()=>c.change(dep,invalid));
+  assert.equal(diagnostics(messages,dep)[0].code,'PARSER_ERROR');
+  assert.equal(diagnostics(messages,main)[0].code,'PARSER_ERROR');
+  const recovered=await c.batch(()=>c.change(dep,valid));
+  assert.deepEqual(diagnostics(recovered,dep),[]);
+  assert.deepEqual(diagnostics(recovered,main),[]);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.change(main,'const v="x" as number;')),main),[]);
+}));

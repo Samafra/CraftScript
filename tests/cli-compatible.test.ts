@@ -425,3 +425,26 @@ it('I.3.F: CLI borra tipos avanzados y conserva sus nodos y mapas sin enlazar im
   assert.equal(JSON.parse(bad.stdout)[0].filePath,dep);
   clean(temp);
 }));
+
+it('I.3.G: CLI conserva aserciones y predicados en AST, ejecuta y construye con mapas', () => fixture((dir,project,temp) => {
+  const main=join(project,'main.csc'), dep=join(project,'dep.csc');
+  const source='import {ensure} from "./dep.csc"; let v!:unknown; v=21; ensure(v); const n=<number>v!; const r=(n*2 as number) satisfies number; console.log(r);';
+  file(main,source); file(dep,'export function ensure(v:unknown):asserts v is number{if(typeof v!=="number")throw Error("number");}');
+  const checked=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(checked.status,0,checked.stderr); assert.deepEqual(JSON.parse(checked.stdout),[]);
+  const ast=craft(dir,temp,'check',main,'--ast');
+  assert.equal(ast.status,0,ast.stderr);
+  for(const kind of ['TsTypeAssertion','TsNonNullExpression','TsAsExpression','TsSatisfiesExpression']) assert.match(ast.stdout,new RegExp(kind));
+  const run=craft(dir,temp,'run',main);
+  assert.equal(run.status,0,run.stderr); assert.equal(run.stdout.trim(),'42');
+  const out=join(dir,'out'), built=craft(dir,temp,'build',main,'-o',out);
+  assert.equal(built.status,0,built.stderr);
+  assert.equal(execute(dir,temp,join(out,'main.mjs')).stdout.trim(),'42');
+  assert.deepEqual(JSON.parse(readFileSync(join(out,'main.mjs.map'),'utf8')).sourcesContent,[source]);
+  assert.doesNotMatch(readFileSync(join(out,'main.mjs'),'utf8'),/satisfies|as number|<number>|v!/);
+  file(dep,'export function ensure(v:unknown):asserts v is {}');
+  const bad=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(bad.status,1,bad.stderr); assert.equal(JSON.parse(bad.stdout)[0].code,'PARSER_ERROR');
+  assert.equal(JSON.parse(bad.stdout)[0].filePath,dep);
+  clean(temp);
+}));

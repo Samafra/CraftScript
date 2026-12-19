@@ -213,9 +213,9 @@ export class EcmaParser {
   }
 
   /** Lookahead de dos tokens sin consumir ni contaminar el objetivo léxico. */
-  private following(): ScannedToken {
+  private following(distance = 1): ScannedToken {
     const saved = this.scanner.checkpoint();
-    try { this.scanner.next(); return this.scanner.peek(); }
+    try { for (let i = 0; i < distance; i++) this.scanner.next(); return this.scanner.peek(); }
     finally { this.scanner.restore(saved); }
   }
 
@@ -540,8 +540,34 @@ export class EcmaParser {
     return attributes;
   }
 
+  /** type es contextual: import type from "m" importa el default
+   * con nombre local type; type seguido de otro nombre o { / * es
+   * una cláusula de tipos. No se toca el modo ECMAScript. */
+  private startsTypeImport(): boolean {
+    if (!this.typescript || this.peek().raw !== 'type') return false;
+    const next = this.following();
+    return next.type === T.LBRACE || next.type === T.STAR ||
+      (next.type === T.IDENTIFIER && (next.raw !== 'from' || this.following(2).raw === 'from'));
+  }
+
+  /** En {type as T}, type es el nombre importado/exportado.
+   * En {type as} y {type as as T}, as es el nombre de tipo.
+   * Solo confirmar el modificador con lookahead, no consumir nombres. */
+  private startsTypeSpecifier(): boolean {
+    if (!this.typescript || this.peek().raw !== 'type') return false;
+    const end = (t: ScannedToken) => t.type === T.COMMA || t.type === T.RBRACE;
+    const next = this.following();
+    if (end(next)) return false;
+    if (next.raw !== 'as') return true;
+    const after = this.following(2);
+    if (end(after)) return true;
+    return after.raw === 'as' && !end(this.following(3));
+  }
+
   private importDeclaration(): EcmaImportDeclaration {
     const first = this.word('import');
+    const typeOnly = this.startsTypeImport();
+    if (typeOnly) this.word('type');
     const specifiers: EcmaImportBinding[] = [];
     if (!this.at(T.STRING)) {
       let named = true;
@@ -559,10 +585,13 @@ export class EcmaParser {
         } else {
           this.expect(T.LBRACE, "Se esperaba '{' o '*' en import");
           while (!this.at(T.RBRACE)) {
+            const start = this.peek();
+            const inlineType = this.startsTypeSpecifier();
+            if (inlineType) this.word('type');
             const token = this.peek();
             const imported = this.moduleName();
             const local = this.optionalWord('as') ? this.bindingIdentifier() : this.importLocal(token);
-            specifiers.push(this.node('ImportSpecifier', imported, { imported, local }));
+            specifiers.push(this.node('ImportSpecifier', start, { imported, local, ...(inlineType ? { typeOnly: true as const } : {}) }));
             if (!this.match(T.COMMA)) break;
           }
           this.expect(T.RBRACE, "Se esperaba '}' en import");
@@ -576,15 +605,19 @@ export class EcmaParser {
     // Los errores entre declaraciones se comprueban al finalizar el módulo.
     const names = new Set<string>();
     for (const specifier of specifiers) {
+      if (typeOnly || specifier.typeOnly) continue;
       if (names.has(specifier.local.name)) this.error(specifier.local, 'Binding importado duplicado');
       names.add(specifier.local.name);
     }
-    return this.node('ImportDeclaration', first, { specifiers, source, attributes });
+    return this.node('ImportDeclaration', first, { specifiers, source, attributes, ...(typeOnly ? { typeOnly: true as const } : {}) });
   }
 
   private exportDeclaration(): EcmaStatement {
     const first = this.word('export');
-    if (this.typescript && this.peek().raw === 'type') return this.typeAlias(first, true);
+    const typeOnly = this.typescript && this.peek().raw === 'type' &&
+      [T.LBRACE, T.STAR].includes(this.following().type);
+    if (typeOnly) this.word('type');
+    else if (this.typescript && this.peek().raw === 'type') return this.typeAlias(first, true);
     if (this.typescript && this.isWord('interface')) return this.interfaceDeclaration(first, true, false);
     if (this.optionalWord('default')) {
       if (this.typescript && this.isWord('interface')) return this.interfaceDeclaration(first, true, true);
@@ -606,16 +639,19 @@ export class EcmaParser {
       const source = this.stringLiteral();
       const attributes = this.importAttributes();
       this.semicolon();
-      return this.node('ExportAllDeclaration', first, { exported, source, attributes });
+      return this.node('ExportAllDeclaration', first, { exported, source, attributes, ...(typeOnly ? { typeOnly: true as const } : {}) });
     }
     if (this.match(T.LBRACE)) {
       const specifiers: EcmaExportSpecifier[] = [];
       const localTokens: ScannedToken[] = [];
       while (!this.at(T.RBRACE)) {
+        const start = this.peek();
+        const inlineType = this.startsTypeSpecifier();
+        if (inlineType) this.word('type');
         localTokens.push(this.peek());
         const local = this.moduleName();
         const exported = this.optionalWord('as') ? this.moduleName() : local;
-        specifiers.push(this.node('ExportSpecifier', local, { local, exported }));
+        specifiers.push(this.node('ExportSpecifier', start, { local, exported, ...(inlineType ? { typeOnly: true as const } : {}) }));
         if (!this.match(T.COMMA)) break;
       }
       this.expect(T.RBRACE, "Se esperaba '}' en export");
@@ -627,7 +663,7 @@ export class EcmaParser {
         }
       }
       this.semicolon();
-      return this.node('ExportNamedDeclaration', first, { declaration: null, specifiers, source, attributes });
+      return this.node('ExportNamedDeclaration', first, { declaration: null, specifiers, source, attributes, ...(typeOnly ? { typeOnly: true as const } : {}) });
     }
     let declaration: EcmaVariableDeclaration | EcmaFunctionDeclaration | EcmaClassDeclaration;
     if (this.isWord('let') || this.isWord('const') || this.isWord('var')) declaration = this.variableDeclaration();
@@ -683,7 +719,7 @@ export class EcmaParser {
     return types;
   }
 
-  /** I.3.A–G: la gramática de tipos no pasa por la de expresiones.
+  /** I.3.A–H: la gramática de tipos no pasa por la de expresiones.
    * Intersección liga más fuerte que unión; [] más fuerte que ambas. */
   private annotation(): TsTypeAnnotation | undefined {
     if (!this.typescript || !this.at(T.COLON)) return undefined;
@@ -2507,7 +2543,7 @@ export function parseEcmaSource(source: string, filePath: string): EcmaProgram {
   return new EcmaParser(source, filePath).parse();
 }
 
-/** API sintáctica TypeScript I.3.A–G. No comprueba tipos. */
+/** API sintáctica TypeScript I.3.A–H. No comprueba tipos. */
 export function parseTypeScriptSource(source: string, filePath: string): EcmaProgram {
   return new EcmaParser(source, filePath, true).parse();
 }

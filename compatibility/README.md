@@ -298,7 +298,11 @@ se subdividen en entregas pequeñas y revisables.
   agrupación, borrado y diagnósticos verificados con TS 7.0.2,
   API/CLI/Vite/LSP y paquetes. Sin checker ni narrowing.
 - **I.3.H — Importaciones y exportaciones exclusivamente de tipo:**
-  cláusulas explícitas, specifiers mixtos y separación sintáctica
-  del grafo de ejecución, antes de resolver símbolos de tipo.
+  cláusulas explícitas, specifiers mixtos, estrellas y namespaces
+  de tipo; flags AST, borrado verbatimModuleSyntax y separación
+  del grafo ESM. Pruebas TS 7.0.2, API/CLI/Vite/LSP/paquetes.
+  Sin resolver símbolos de tipo.
+- **I.3.I — Declaraciones y modificadores TypeScript:** ampliar la
+  gramática de declaraciones y miembros antes del binder/checker.
 - **Siguientes entregas:** continuar I.3 y la hoja de ruta agrupada.
   La API experimental no implica soporte de JSX ni React.

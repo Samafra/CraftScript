@@ -197,16 +197,20 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail): void 
       }
       case 'ImportDeclaration': {
         const node = value as EcmaImportDeclaration;
-        for (const specifier of node.specifiers) lexical(specifier.local, here);
+        if (!node.typeOnly) for (const specifier of node.specifiers) {
+          if (!specifier.typeOnly) lexical(specifier.local, here);
+        }
         return;
       }
       case 'ExportNamedDeclaration': {
         const node = value as EcmaExportDeclaration;
+        if (node.typeOnly) return;
         if (node.declaration) {
           for (const id of declarationNames(node.declaration)) declaredExport(id.name, id);
           visit(node.declaration, here);
         }
         for (const specifier of node.specifiers) {
+          if (specifier.typeOnly) continue;
           declaredExport(moduleName(specifier.exported), specifier.exported);
           if (!node.source && specifier.local.kind === 'Identifier') localExports.push(specifier.local);
         }
@@ -220,7 +224,7 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail): void 
       }
       case 'ExportAllDeclaration': {
         const node = value as EcmaExportAllDeclaration;
-        if (node.exported) declaredExport(moduleName(node.exported), node.exported);
+        if (!node.typeOnly && node.exported) declaredExport(moduleName(node.exported), node.exported);
         return;
       }
       default:

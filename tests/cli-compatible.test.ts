@@ -448,3 +448,24 @@ it('I.3.G: CLI conserva aserciones y predicados en AST, ejecuta y construye con 
   assert.equal(JSON.parse(bad.stdout)[0].filePath,dep);
   clean(temp);
 }));
+
+it('I.3.H: CLI omite cláusulas de tipo y mantiene los efectos de specifiers inline', () => fixture((dir,project,temp) => {
+  const main=join(project,'main.csc'), dep=join(project,'dep.csc'), side=join(project,'side.csc');
+  const source='import type {T} from "./missing.csc"; import {type T as X,value} from "./dep.csc"; import {type T as Y} from "./side.csc"; export type * from "./missing2.csc"; const r:T=value*2; console.log(r);';
+  file(main,source); file(dep,'export type T=number; export const value=21;'); file(side,'export type T=number; console.log("efecto");');
+  const checked=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(checked.status,0,checked.stderr); assert.deepEqual(JSON.parse(checked.stdout),[]);
+  const ast=craft(dir,temp,'check',main,'--ast');
+  assert.equal(ast.status,0,ast.stderr); assert.match(ast.stdout,/"typeOnly": true/);
+  const run=craft(dir,temp,'run',main);
+  assert.equal(run.status,0,run.stderr); assert.equal(run.stdout.trim(),'efecto\n42');
+  const out=join(dir,'out'), built=craft(dir,temp,'build',main,'-o',out);
+  assert.equal(built.status,0,built.stderr);
+  assert.equal(execute(dir,temp,join(out,'main.mjs')).stdout.trim(),'efecto\n42');
+  assert.deepEqual(JSON.parse(readFileSync(join(out,'main.mjs.map'),'utf8')).sourcesContent,[source]);
+  assert.doesNotMatch(readFileSync(join(out,'main.mjs'),'utf8'),/missing|type T/);
+  file(main,'import {type T} from "./missing.csc";');
+  const bad=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(bad.status,1,bad.stderr); assert.equal(JSON.parse(bad.stdout)[0].code,'MODULE_LINK_ERROR');
+  clean(temp);
+}));

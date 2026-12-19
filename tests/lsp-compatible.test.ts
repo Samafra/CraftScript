@@ -403,3 +403,21 @@ it('I.3.G: LSP valida aserciones y predicados en buffers y recupera el grafo', a
   assert.deepEqual(diagnostics(recovered,main),[]);
   assert.deepEqual(diagnostics(await c.batch(()=>c.change(main,'const v="x" as number;')),main),[]);
 }));
+
+it('I.3.H: LSP ignora dependencias de cláusulas de tipo, valida grafo mixto y se recupera', async () => fixture(async (dir,c) => {
+  const main=join(dir,'main.csc'), dep=join(dir,'dep.csc');
+  file(join(dir,'craftscript.json'),compatible);
+  const source='import type {T} from "./missing.csc"; import {type Only,value} from "./dep.csc"; export type {T}; const r:T=value;';
+  const valid='export type Only=number; export const value=42;';
+  file(main,source); file(dep,valid);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(main,source)),main),[]);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(dep,valid)),dep),[]);
+  const invalid='export type Only=number; export const other=42;';
+  const messages=await c.batch(()=>c.change(dep,invalid));
+  assert.equal(diagnostics(messages,main)[0].code,'MODULE_LINK_ERROR');
+  const recovered=await c.batch(()=>c.change(dep,valid));
+  assert.deepEqual(diagnostics(recovered,main),[]);
+  const bad=await c.batch(()=>c.change(main,'import {type T} from "./missing.csc";'));
+  assert.equal(diagnostics(bad,main)[0].code,'MODULE_LINK_ERROR');
+  assert.deepEqual(diagnostics(await c.batch(()=>c.change(main,source)),main),[]);
+}));

@@ -233,9 +233,9 @@ it('I.3.B: diagnósticos de alias, objetos, tuplas y sintaxis reservada a fases 
     'type A = [number,,string];','type A = [number string];','type A = [x:];',
     'type A = [x:number?];','type A = [...xs?:number[]];','type A = [number;',
     'type A = readonly number;','type A = readonly {x:number};',
-    'type A=number & | string;', 'if(true) type A=number;', 'export type {A};',
+    'type A=number & | string;', 'if(true) type A=number;', 'export type {A as};',
      'type A<T extends>=T;',
-    'interface A<T extends> {x:T}', 'import type {A} from "./dep.csc";',
+    'interface A<T extends> {x:T}', 'import type {A} from ;',
     'const a:{x:number}={x:42}; const a:number=1;',
   ];
   for (const source of rejected) {

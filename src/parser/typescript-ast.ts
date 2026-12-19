@@ -1,6 +1,6 @@
 import type { EcmaBindingTarget, EcmaIdentifier, EcmaLiteral, EcmaNode, EcmaStringLiteral, EcmaImportAttribute, EcmaTemplateElement } from './ecmascript-ast.js';
 
-/** Sintaxis de tipos I.3.A–G. No representa tipos resueltos ni inferidos. */
+/** Sintaxis de tipos I.3.A–H. No representa tipos resueltos ni inferidos. */
 export type TsKeyword = 'any' | 'unknown' | 'never' | 'void' | 'undefined'
   | 'null' | 'boolean' | 'number' | 'string' | 'bigint' | 'symbol' | 'object';
 

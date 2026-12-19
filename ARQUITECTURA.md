@@ -650,8 +650,7 @@ CLI/Vite/LSP usan el mismo parser y linker; las pruebas cubren
 declaraciones privadas/exportadas, exportación de valor homónima,
 módulos solo de tipos y referencia TypeScript 7.0.2. Todavía no se
 comprueban semánticamente tipos. I.3.C amplía las firmas de función;
-I.3.D añade interfaces e I.3.E genéricos. Import/export de tipos
-mediante cláusulas sigue pendiente.
+I.3.D añade interfaces e I.3.E genéricos. I.3.H añade import/export explícito de tipos.
 
 ### 2.20 Tipos de función y callbacks (I.3.C)
 
@@ -708,8 +707,7 @@ no registran sus nombres en el espacio de valor, ni siquiera en
 `export default interface`; los nombres homónimos de valor se
 mantienen. No se fusionan redeclaraciones ni se comprueban
 implementaciones, bases, tipos o ámbito semántico de this. El binder,
-checker y cláusulas de import/export de tipos quedan
-pendientes. API, CLI, Vite, LSP y paquetes instalados usan el mismo
+checker quedan pendientes; I.3.H añade las cláusulas explícitas de tipos. API, CLI, Vite, LSP y paquetes instalados usan el mismo
 motor; se compara la ejecución con TypeScript 7.0.2. El perfil nativo,
 MJS, modo ECMAScript estricto y corpus I.0 permanecen intactos.
 
@@ -815,6 +813,29 @@ narrowing, asignación definida o contratos; se conservan los
 diagnósticos sintácticos. El linker de valores no resuelve
 referencias import() exclusivamente de tipo. Se verifican API,
 CLI, Vite, LSP y paquetes instalados frente a TS 7.0.2 y Node.
+
+### 2.25 Cláusulas de tipo (I.3.H)
+
+Los nodos ESM existentes incorporan `typeOnly?: true` en cláusulas
+import, export nombrado/star y specifiers. La ausencia conserva
+exactamente el AST ECMAScript. El lookahead contextual distingue
+`import type from "m"` (default de valor llamado type),
+`{type as T}` (alias de valor), `{type as}` (tipo llamado as)
+y `{type as as T}` (alias de tipo); export type seguido de
+{ o * se distingue de un alias de tipo. Los rangos incluyen la
+marca original y se conservan atributos.
+
+El linker ignora cláusulas enteras marcadas, y en listas mixtas
+omite únicamente los bindings y checks marcados. La validación
+de ámbitos/exportaciones de valor aplica la misma política.
+No crea una tabla de símbolos de tipo ni resuelve sus módulos.
+El emisor omite cláusulas completas sin mappings ficticios y
+conserva la barrera de directivas. Las listas inline vacías
+mantienen la solicitud de módulo, conforme a verbatimModuleSyntax.
+El mismo grafo ESM alimenta CLI/Vite/LSP; el build no emite
+dependencias alcanzadas solo por cláusulas de tipo. MJS y perfil
+nativo no cambian. Las restricciones semánticas (incluidos
+conflictos de nombres de tipo) se posponen al binder/checker.
 
 ## 3. Estructura del Repositorio
 

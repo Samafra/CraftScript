@@ -310,12 +310,18 @@ export interface EcmaFunctionDeclaration extends EcmaDefaultFunctionDeclaration 
 }
 
 export interface EcmaImportDefaultSpecifier extends EcmaNode<'ImportDefaultSpecifier'> {
+  /** Marca explícita de TypeScript; ausente en AST ECMAScript. */
+  typeOnly?: true;
   local: EcmaIdentifier;
 }
 export interface EcmaImportNamespaceSpecifier extends EcmaNode<'ImportNamespaceSpecifier'> {
+  /** Marca explícita de TypeScript; ausente en AST ECMAScript. */
+  typeOnly?: true;
   local: EcmaIdentifier;
 }
 export interface EcmaImportSpecifier extends EcmaNode<'ImportSpecifier'> {
+  /** Marca explícita de TypeScript; ausente en AST ECMAScript. */
+  typeOnly?: true;
   imported: EcmaModuleName;
   local: EcmaIdentifier;
 }
@@ -327,17 +333,23 @@ export interface EcmaImportAttribute extends EcmaNode<'ImportAttribute'> {
 }
 
 export interface EcmaImportDeclaration extends EcmaNode<'ImportDeclaration'> {
+  /** Marca explícita de TypeScript; ausente en AST ECMAScript. */
+  typeOnly?: true;
   specifiers: EcmaImportBinding[];
   source: EcmaStringLiteral;
   attributes: EcmaImportAttribute[];
 }
 
 export interface EcmaExportSpecifier extends EcmaNode<'ExportSpecifier'> {
+  /** Marca explícita de TypeScript; ausente en AST ECMAScript. */
+  typeOnly?: true;
   local: EcmaModuleName;
   exported: EcmaModuleName;
 }
 
 export interface EcmaExportDeclaration extends EcmaNode<'ExportNamedDeclaration'> {
+  /** Marca explícita de TypeScript; ausente en AST ECMAScript. */
+  typeOnly?: true;
   declaration: EcmaVariableDeclaration | EcmaFunctionDeclaration | EcmaClassDeclaration | null;
   specifiers: EcmaExportSpecifier[];
   source: EcmaStringLiteral | null;
@@ -347,6 +359,8 @@ export interface EcmaExportDefaultDeclaration extends EcmaNode<'ExportDefaultDec
   declaration: EcmaDefaultFunctionDeclaration | EcmaDefaultClassDeclaration | EcmaExpression;
 }
 export interface EcmaExportAllDeclaration extends EcmaNode<'ExportAllDeclaration'> {
+  /** Marca explícita de TypeScript; ausente en AST ECMAScript. */
+  typeOnly?: true;
   exported: EcmaModuleName | null;
   source: EcmaStringLiteral;
   attributes: EcmaImportAttribute[];

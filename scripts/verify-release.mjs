@@ -265,6 +265,16 @@ assert.deepEqual([...assertionModule.exports.keys()], ['ensure','result']);
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(assertionModule.code))).result, 42);
 assert.deepEqual(assertionModule.map.sourcesContent, [assertionSource]);
 assert.throws(() => parseEcmaSource(assertionSource, 'virtual.csc'), CraftError);
+const typeModuleSource = 'import type {T} from "./absent.csc"; export type * as Only from "./other.csc"; const value:T=42; export {type T,value as result};';
+const typeModuleAst = parseTypeScriptSource(typeModuleSource, 'virtual.csc');
+assert.equal(typeModuleAst.body[0].typeOnly, true);
+assert.equal(typeModuleAst.body[1].typeOnly, true);
+assert.equal(typeModuleAst.body[3].specifiers[0].typeOnly, true);
+const typeModule = createCompatibleCompiler().compileSource(typeModuleSource, 'virtual.csc');
+assert.deepEqual([...typeModule.exports.keys()], ['result']);
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(typeModule.code))).result, 42);
+assert.deepEqual(typeModule.map.sourcesContent, [typeModuleSource]);
+assert.throws(() => parseEcmaSource(typeModuleSource, 'virtual.csc'), CraftError);
 const genericScanner = createContextualScanner('<<T>>=x', 'virtual.csc');
 assert.equal(genericScanner.peek().raw, '<<');
 assert.equal(genericScanner.next('type-open').raw, '<');
@@ -520,6 +530,12 @@ const assertionNonNull: TsNonNullExpression = angularDecl.declarations[0].init.e
 if (satisfiesDecl.kind !== 'VariableDeclaration' || satisfiesDecl.declarations[0].init?.kind !== 'TsSatisfiesExpression') throw Error('satisfies');
 const assertionSatisfies: TsSatisfiesExpression = satisfiesDecl.declarations[0].init;
 const assertionUnion: TsAssertionExpression = assertionSatisfies;
+const typeModuleTree = parseTypeScriptSource('import type {T} from "m"; export {type T}; export type * as X from "m";', 'virtual.csc');
+const [typeImportDecl,typeExportDecl,typeStarDecl] = typeModuleTree.body;
+if (typeImportDecl.kind !== 'ImportDeclaration' || typeExportDecl.kind !== 'ExportNamedDeclaration' || typeStarDecl.kind !== 'ExportAllDeclaration') throw Error('type modules');
+const clauseFlag: true | undefined = typeImportDecl.typeOnly;
+const inlineFlag: true | undefined = typeExportDecl.specifiers[0].typeOnly;
+const starFlag: true | undefined = typeStarDecl.typeOnly;
 const ast: EcmaProgram = parseEcmaSource('const n=2 ** 3;', 'virtual.ts');
 const emitOptions: EcmaEmitOptions = {outputFile:'output.mjs'};
 const emission: EcmaSourceEmission = emitEcmaSource('const n=2 ** 3;', 'virtual.ts', emitOptions);
@@ -775,6 +791,15 @@ const assertionOutput = Array.isArray(assertionOutputs) ? assertionOutputs[0] : 
 const assertionChunk = assertionOutput.output.find(file => file.type === 'chunk');
 assert.ok(assertionChunk.map.sourcesContent.includes(assertionSource));
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(assertionChunk.code))).result, 42);
+writeFileSync(join(root, 'dep.csc'), 'export type T=number; export const value=21;');
+const typeModuleSource = 'import type {Missing} from "./missing.csc"; import {type T,value} from "./dep.csc"; export type * as Only from "./other.csc"; export {type T}; export const result=value*2;';
+writeFileSync(join(root, 'main.csc'), typeModuleSource);
+const typeModuleOutputs = await build(config);
+const typeModuleOutput = Array.isArray(typeModuleOutputs) ? typeModuleOutputs[0] : typeModuleOutputs;
+const typeModuleChunk = typeModuleOutput.output.find(file => file.type === 'chunk');
+assert.ok(typeModuleChunk.map.sourcesContent.includes(typeModuleSource));
+assert.equal((await import('data:text/javascript,' + encodeURIComponent(typeModuleChunk.code))).result, 42);
+
 
 
 process.stdout.write('Vite OK');
@@ -1033,7 +1058,20 @@ main();\n`);
   assert.equal(successful(node([join(assertionOut, 'main.mjs')], workspace), 'JS de aserciones instalado').trim(), expectedAssertion);
   assert.deepEqual(JSON.parse(readFileSync(join(assertionOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(assertionMain, 'utf8')]);
   assert.ok(!readFileSync(join(assertionOut, 'main.mjs'), 'utf8').includes('satisfies'));
-  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain };
+  const typeModuleDir = join(workspace, 'compatible-type-modules');
+  mkdirSync(typeModuleDir);
+  for (const name of ['craftscript.json', 'main.csc', 'modelo.csc', 'tipos.csc']) {
+    writeFileSync(join(typeModuleDir, name), readFileSync(join(root, 'examples', 'modulos-typescript', name)));
+  }
+  const typeModuleMain = join(typeModuleDir, 'main.csc');
+  const expectedTypeModule = 'Módulos TypeScript: 42';
+  assert.equal(successful(run('run', typeModuleMain), 'ejemplo módulos de tipo instalado').trim(), expectedTypeModule);
+  const typeModuleOut = join(workspace, 'type-module-output');
+  successful(run('build', typeModuleMain, '-o', typeModuleOut), 'build módulos de tipo instalado');
+  assert.equal(successful(node([join(typeModuleOut, 'main.mjs')], workspace), 'JS de módulos de tipo instalado').trim(), expectedTypeModule);
+  assert.deepEqual(JSON.parse(readFileSync(join(typeModuleOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(typeModuleMain, 'utf8')]);
+  assert.ok(!readFileSync(join(typeModuleOut, 'main.mjs'), 'utf8').includes('tipos.csc'));
+  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain };
 }
 
 function smokeVsix(extensionRoot, workspace, fixture) {
@@ -1052,6 +1090,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const genericUri = pathToFileURL(fixture.genericMain).href;
   const advancedUri = pathToFileURL(fixture.advancedMain).href;
   const assertionUri = pathToFileURL(fixture.assertionMain).href;
+  const typeModuleUri = pathToFileURL(fixture.typeModuleMain).href;
   const badUri = pathToFileURL(fixture.bad).href;
   const badDefaultUri = pathToFileURL(fixture.badDefault).href;
   const badCallbackUri = pathToFileURL(fixture.badCallback).href;
@@ -1094,6 +1133,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
       open(genericUri, readFileSync(fixture.genericMain, 'utf8')),
       open(advancedUri, readFileSync(fixture.advancedMain, 'utf8')),
       open(assertionUri, readFileSync(fixture.assertionMain, 'utf8')),
+      open(typeModuleUri, readFileSync(fixture.typeModuleMain, 'utf8')),
       open(dependencyUri, 'export const other=1;'),
       { jsonrpc: '2.0', method: 'textDocument/didChange', params: {
         textDocument: { uri: dependencyUri }, contentChanges: [{ text: 'export const factor=2;' }],
@@ -1155,6 +1195,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   assert.deepEqual(diagnostics(genericUri), []);
   assert.deepEqual(diagnostics(advancedUri), []);
   assert.deepEqual(diagnostics(assertionUri), []);
+  assert.deepEqual(diagnostics(typeModuleUri), []);
   assert.deepEqual(responses.find(r => r.id === 11)?.error?.data, fixture.blockedDiagnostic);
   const compatibleHistory = responses.filter(r =>
     r.method === 'textDocument/publishDiagnostics' && r.params.uri === compatibleUri).map(r => r.params.diagnostics);

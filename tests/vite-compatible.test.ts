@@ -345,3 +345,19 @@ it('I.3.G: Vite empaqueta predicados y aserciones sin cargar imports exclusivos 
   file(dep,'export function value():unknown{return 42;} export function isNumber(v:unknown):v is {}');
   await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*dep\.csc/s);
 }));
+
+it('I.3.H: Vite omite tipos de cláusula y conserva dependencias inline solo de tipos', async () => fixture(async dir => {
+  const { main, dep }=project(dir);
+  const source='import type {Missing} from "./missing.csc"; import {type Only,value} from "./con espacio/dep.csc"; export type * from "./missing2.csc"; export {type Only}; export const result=value*2;';
+  file(main,source);
+  file(dep,'export type Only=number; export const value=21;');
+  const built=await build(buildConfig(dir,main));
+  const output=Array.isArray(built)?built[0]:built;
+  assert.ok(output && 'output' in output);
+  const chunk=output.output.find(f=>f.type==='chunk');
+  assert.ok(chunk?.type==='chunk' && chunk.map);
+  assert.ok(chunk.map.sourcesContent?.includes(source));
+  assert.equal((await import('data:text/javascript,'+encodeURIComponent(chunk.code))).result,42);
+  file(main,'import {type Missing} from "./missing.csc"; export const result=42;');
+  await assert.rejects(()=>build(buildConfig(dir,main)),/MODULE_LINK_ERROR.*missing\.csc/s);
+}));

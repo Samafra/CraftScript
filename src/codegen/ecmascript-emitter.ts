@@ -110,7 +110,8 @@ class EcmaEmitter {
     // ("use strict" con parámetros no simples produciría JS inválido).
     let prologue = true, erasedBarrier = false;
     for (const node of nodes) {
-      if (node.kind === 'TsTypeAliasDeclaration' || node.kind === 'TsInterfaceDeclaration') {
+      if (node.kind === 'TsTypeAliasDeclaration' || node.kind === 'TsInterfaceDeclaration' ||
+          ((node.kind === 'ImportDeclaration' || node.kind === 'ExportNamedDeclaration' || node.kind === 'ExportAllDeclaration') && node.typeOnly)) {
         erasedBarrier ||= prologue;
         continue;
       }
@@ -172,9 +173,10 @@ class EcmaEmitter {
 
   private staticImport(node: EcmaImportDeclaration): void {
     this.write('import ');
-    const defaultBinding = node.specifiers.find(specifier => specifier.kind === 'ImportDefaultSpecifier');
-    const namespace = node.specifiers.find(specifier => specifier.kind === 'ImportNamespaceSpecifier');
-    const named = node.specifiers.filter(specifier => specifier.kind === 'ImportSpecifier');
+    const specifiers = node.specifiers.filter(s => !s.typeOnly);
+    const defaultBinding = specifiers.find(specifier => specifier.kind === 'ImportDefaultSpecifier');
+    const namespace = specifiers.find(specifier => specifier.kind === 'ImportNamespaceSpecifier');
+    const named = specifiers.filter(specifier => specifier.kind === 'ImportSpecifier');
     if (defaultBinding) this.name(defaultBinding.local);
     if (namespace) {
       if (defaultBinding) this.write(', ');
@@ -193,6 +195,9 @@ class EcmaEmitter {
       });
       this.write(' }');
     }
+    // verbatimModuleSyntax: una lista inline que queda vacía conserva
+    // la solicitud de módulo y sus efectos; import type no llega aquí.
+    if (!specifiers.length && node.specifiers.length) this.write('{}');
     if (node.specifiers.length) this.write(' from ');
     this.moduleSpecifier(node.source, 'static', node.attributes.length > 0);
     this.attributes(node.attributes);
@@ -331,9 +336,10 @@ class EcmaEmitter {
         if (node.declaration) this.statement(node.declaration);
         else {
           this.write('{');
-          if (node.specifiers.length) {
+          const specifiers = node.specifiers.filter(s => !s.typeOnly);
+          if (specifiers.length) {
             this.write(' ');
-            this.separated(node.specifiers, specifier => {
+            this.separated(specifiers, specifier => {
               this.mark(specifier);
               this.moduleName(specifier.local);
               if (specifier.local.kind !== specifier.exported.kind || specifier.local.raw !== specifier.exported.raw) {

@@ -112,8 +112,10 @@ function collect(filePath: string, source: string): Record {
       case 'TsInterfaceDeclaration':
       case 'TsTypeAliasDeclaration': break; // Las declaraciones de tipo no crean bindings ESM.
       case 'ImportDeclaration': {
+        if (statement.typeOnly) break;
         const req = request(statement.source, 'import', statement.attributes.length > 0);
         for (const specifier of statement.specifiers) {
+          if (specifier.typeOnly) continue;
           const name = specifier.kind === 'ImportNamespaceSpecifier' ? null
             : specifier.kind === 'ImportDefaultSpecifier' ? 'default' : moduleName(specifier.imported);
           rec.imports.set(specifier.local.name, { request: req, name });
@@ -124,6 +126,7 @@ function collect(filePath: string, source: string): Record {
         break;
       }
       case 'ExportNamedDeclaration': {
+        if (statement.typeOnly) break;
         const decl = statement.declaration;
         if (decl?.kind === 'VariableDeclaration') {
           for (const d of decl.declarations) {
@@ -132,8 +135,8 @@ function collect(filePath: string, source: string): Record {
         } else if (decl) direct(decl.id.name);
         else if (statement.source) {
           const req = request(statement.source, 'reexport', statement.attributes.length > 0);
-          for (const spec of statement.specifiers) indirect(moduleName(spec.exported), req, moduleName(spec.local), spec.local);
-        } else for (const spec of statement.specifiers) direct(moduleName(spec.exported), moduleName(spec.local));
+          for (const spec of statement.specifiers) if (!spec.typeOnly) indirect(moduleName(spec.exported), req, moduleName(spec.local), spec.local);
+        } else for (const spec of statement.specifiers) if (!spec.typeOnly) direct(moduleName(spec.exported), moduleName(spec.local));
         break;
       }
       case 'ExportDefaultDeclaration': {
@@ -145,6 +148,7 @@ function collect(filePath: string, source: string): Record {
         break;
       }
       case 'ExportAllDeclaration': {
+        if (statement.typeOnly) break;
         const req = request(statement.source, 'reexport', statement.attributes.length > 0);
         if (statement.exported) indirect(moduleName(statement.exported), req, null, statement.exported);
         else rec.stars.push(req);

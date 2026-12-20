@@ -166,7 +166,7 @@ function smokeApi(install) {
   const script = join(install, 'api-check.mjs');
   writeFileSync(script, `
 import assert from 'node:assert/strict';
-import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
+import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram,
   CompilerProfileError, CraftError, formatCraftScript, scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType } from 'craftscript';
 import { resolve } from 'node:path';
 import { craftscriptVite } from 'craftscript/vite';
@@ -379,6 +379,13 @@ assert.deepEqual(em.map.sourcesContent, ['export const answer=2**3+34;']);
 assert.equal(emitEcmaProgram(em.ast, em.map.sourcesContent[0], em.filePath).code, em.code);
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(em.code))).answer, 42);
 const compatible = createCompatibleCompiler();
+const binderSource='type Score=number;const Score=42;type T=number;type T=string;';
+const binderAst=parseTypeScriptSource(binderSource,'virtual.csc');
+const binder=bindCompatibleProgram(binderAst,'virtual.csc');
+assert.deepEqual(binder.ownSymbol(binder.rootScopeId,'Score','type').spaces,['value','type']);
+assert.equal(binder.symbolOfDeclaration(binderAst.body[0].id),binder.ownSymbol(binder.rootScopeId,'Score','value').id);
+assert.equal(binder.diagnostics[0].code,'BINDER_DUPLICATE_DECLARATION');
+assert.equal(JSON.stringify(compatible.bindSource(binderSource,'virtual.csc')),JSON.stringify(bindCompatibleSource(binderSource,'virtual.csc')));
 assert.equal(compatible.profile, 'compatible');
 const entryJs = resolve('i2j-main.mjs');
 const depJs = resolve('i2j-dep.mjs');
@@ -440,7 +447,7 @@ process.stdout.write('API OK');
   // y verificación del paquete; no está instalado en el prefijo aislado.
   const typed = join(install, 'api-check.mts');
   writeFileSync(typed, `
-import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic,
+import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram,
   scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType, type ScannedToken,
   type EcmaEmitOptions, type EcmaEmitResult, type EcmaSourceEmission, type TsType, type TsTypeAnnotation, type TsParameterSyntax,
   type TsTypeParameterList, type TsTypeParameter, type TsTypeArgumentList, type TsInstantiationExpression, type TsTypeParameterModifier,
@@ -457,6 +464,7 @@ import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadPr
   type TsSignature, type TsSignatureParameter, type TsFunctionType, type TsConstructorType,
   type TsMethodSignature, type TsCallSignature, type TsConstructSignature,
   type CompatibleCompiler, type CompatibleCompilerOptions, type EcmaLinkedProject, type EcmaCompiledProject,
+  type CompatibleBinding, type BinderScope, type BinderSymbol, type BinderDiagnostic, type BinderSpace,
   type EcmaLinkedModule, type EcmaCompiledModule, type EcmaTransformedModule, type EcmaExportResolution, type EcmaModuleRequest, type EcmaBindingCheck,
   type EcmaProgram, type EcmaExpression, type EcmaBinaryOperator,
   type EcmaParameter, type EcmaImportDeclaration, type EcmaImportBinding, type EcmaExportDeclaration,
@@ -614,6 +622,13 @@ const emittedCode: string = emission.code;
 const emittedMapVersion: number = emitted.map.version;
 const compatibleOptions: CompatibleCompilerOptions = {host};
 const compatible: CompatibleCompiler = createCompatibleCompiler(compatibleOptions);
+const binderSpace: BinderSpace = 'type';
+const bound: CompatibleBinding = bindCompatibleSource('type X=number;const X=42;', 'virtual.csc');
+const bound2: CompatibleBinding = bindCompatibleProgram(parseTypeScriptSource('type X=number;const X=42;', 'virtual.csc'), 'virtual.csc');
+const bound3: CompatibleBinding = compatible.bindSource('type X=number;', 'virtual.csc');
+const boundScope: BinderScope = bound.scopes[bound.rootScopeId];
+const boundSymbol: BinderSymbol | undefined = bound.ownSymbol(boundScope.id,'X',binderSpace);
+const boundDiagnostics: readonly BinderDiagnostic[] = bound2.diagnostics;
 const compatibleMod: EcmaCompiledModule = compatible.compileSource('export const answer=42;', 'virtual.mjs');
 const transformedCompatible: EcmaTransformedModule = compatible.transformSource('export const answer=42;', 'virtual.mjs');
 const compatibleLinked: EcmaLinkedProject = compatible.checkProject(compatibleMod.filePath, new Map([[compatibleMod.filePath,'export const answer=42;']]));
@@ -1234,7 +1249,18 @@ main();\n`);
   assert.equal(successful(node([join(legacyOut,'main.mjs')],workspace),'JS alias instalado').trim(),expectedLegacy);
   assert.deepEqual(JSON.parse(readFileSync(join(legacyOut,'main.mjs.map'),'utf8')).sourcesContent,[readFileSync(legacyMain,'utf8')]);
   assert.doesNotMatch(readFileSync(join(legacyOut,'modelo.mjs'),'utf8'),/require|servicio-legacy|servicio-externo/);
-  return { legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
+  const binderDir=join(workspace,'compatible-binder');
+  mkdirSync(binderDir);
+  for(const name of ['craftscript.json','main.csc']) {
+    writeFileSync(join(binderDir,name),readFileSync(join(root,'examples','binder-compatible',name)));
+  }
+  const binderMain=join(binderDir,'main.csc');
+  const bound=JSON.parse(successful(run('check',binderMain,'--symbols'),'binder CLI instalado'));
+  assert.deepEqual(bound.diagnostics,[]);
+  assert.deepEqual(bound.symbols.find(s=>s.name==='Datos').spaces,['value','type']);
+  assert.ok(bound.scopes.some(s=>s.kind==='namespace-exports'));
+  assert.equal(successful(run('run',binderMain),'ejemplo binder instalado').trim(),'Binder I.4.A: 42, ok');
+  return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 
 function smokeVsix(extensionRoot, workspace, fixture) {
@@ -1256,6 +1282,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const typeModuleUri = pathToFileURL(fixture.typeModuleMain).href;
   const declarationsUri = pathToFileURL(fixture.declarationsMain).href;
   const overloadUri = pathToFileURL(fixture.overloadMain).href;
+  const binderUri = pathToFileURL(fixture.binderMain).href;
   const legacyUri = pathToFileURL(fixture.legacyMain).href;
   const namespaceUri = pathToFileURL(fixture.namespaceMain).href;
   const enumUri = pathToFileURL(fixture.enumMain).href;
@@ -1307,6 +1334,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
       open(enumUri, readFileSync(fixture.enumMain, 'utf8')),
       open(namespaceUri,readFileSync(fixture.namespaceMain,'utf8')),
       open(legacyUri,readFileSync(fixture.legacyMain,'utf8')),
+      open(binderUri,readFileSync(fixture.binderMain,'utf8')),
       open(dependencyUri, 'export const other=1;'),
       { jsonrpc: '2.0', method: 'textDocument/didChange', params: {
         textDocument: { uri: dependencyUri }, contentChanges: [{ text: 'export const factor=2;' }],
@@ -1374,6 +1402,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   assert.deepEqual(diagnostics(enumUri), []);
   assert.deepEqual(diagnostics(namespaceUri), []);
   assert.deepEqual(diagnostics(legacyUri), []);
+  assert.deepEqual(diagnostics(binderUri), []);
   assert.deepEqual(responses.find(r => r.id === 11)?.error?.data, fixture.blockedDiagnostic);
   const compatibleHistory = responses.filter(r =>
     r.method === 'textDocument/publishDiagnostics' && r.params.uri === compatibleUri).map(r => r.params.diagnostics);

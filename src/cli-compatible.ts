@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { constants as osConstants, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -20,6 +20,7 @@ interface CommandOptions {
   outOption?: string;
   diagnosticsJson: boolean;
   showAst: boolean;
+  showSymbols: boolean;
   includeMap: boolean;
 }
 
@@ -265,6 +266,14 @@ export function runCompatibleCommand(options: CommandOptions): number {
   if (!/\.(?:csc|mjs)$/.test(options.filePath)) throw new Error('El perfil compatible requiere una entrada .csc o .mjs.');
   const compiler = createCompatibleCompiler({ host: createCompatibleProjectHost(options.filePath, { configFile: options.configFile }) });
   if (options.command === 'check') {
+    if(options.showSymbols) {
+      // El binder I.4.A es unitario: no consulta ni exige dependencias.
+      // El check normal mantiene su contrato histórico de enlace ESM.
+      const file=resolve(options.filePath);
+      const result=compiler.bindSource(readFileSync(file,'utf8'),file);
+      console.log(JSON.stringify(result,null,2));
+      return result.diagnostics.length ? 1 : 0;
+    }
     const project = compiler.checkProject(options.filePath);
     reportAst(project, options.showAst);
     const deferred = [...project.modules.values()].reduce((count, mod) =>

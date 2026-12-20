@@ -444,3 +444,15 @@ it('I.3.M: Vite empaqueta alias interno sin introducir dependencias require', as
   file(dep,'export import Alias=require("pkg");');
   await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*CommonJS/s);
 }));
+
+it('I.4.A: la transformación Vite conserva la canalización ESM sin activar el binder',async()=>fixture(async dir=>{
+  const {main,dep}=project(dir);
+  const source='import {value} from "./con espacio/dep.csc"; type A=number;type A=string;export const result=value*2;';
+  file(main,source);file(dep,'export const value=21;');
+  const built=await build(buildConfig(dir,main)),output=Array.isArray(built)?built[0]:built;
+  assert.ok(output&&'output' in output);
+  const chunk=output.output.find(f=>f.type==='chunk');
+  assert.ok(chunk?.type==='chunk'&&chunk.map);
+  assert.ok(chunk.map.sourcesContent?.includes(source));
+  assert.equal((await import('data:text/javascript,'+encodeURIComponent(chunk.code))).result,42);
+}));

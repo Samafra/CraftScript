@@ -973,6 +973,54 @@ además de API, CLI, Vite, LSP y paquetes. El caso de referencia no
 cualificada a un export de namespace fusionado preserva la propiedad
 viva de CraftScript incluso donde TS 7.0.2 emite un identificador libre.
 
+### 2.31 Infraestructura del binder compatible (I.4.A)
+
+`src/binder/model.ts` define el contrato de `CompatibleBinding`:
+tablas indexadas por ID de scope/símbolo, contribuciones de declaración
+con rangos UTF-16 y espacios, cláusulas de export sin resolución y
+diagnósticos. El ID se asigna en orden de recorrido y es local a la
+unidad; no identifica símbolos entre módulos. Un símbolo agrupa
+grafías iguales en la misma tabla, pero conserva los espacios de cada
+declaración (p. ej., const + type). Clase/enum aportan valor y tipo, enum
+también namespace; namespace de solo tipos aporta espacio namespace.
+Los aliases importados anotan origen/objetivo y espacios candidatos.
+
+`compatible-binder.ts` recorre el AST sin mutarlo ni ejecutar entradas.
+Los mapas de identidad de nodo a ámbito/declaración son WeakMap privados;
+el resultado serializable es una instantánea congelada con consultas
+por identidad y tabla propia. Las declaraciones de uso no se resuelven.
+Las propiedades, etiquetas y claves no son bindings léxicos; se conservan
+los parámetros de firmas y las variables de mapped/infer. El binder
+no construye todavía tablas de miembros de clase/interfaz.
+
+El registro de ámbitos distingue padres léxicos, frontera var y tabla
+compartida de miembros. Los parámetros tienen scope propio: var del
+cuerpo comparte esa tabla si no hay expresiones de parámetro; con defaults
+o claves calculadas hay frontera de var separada. Rest/patrones sin
+expresiones no separan esa frontera. Los bloques static, catch,
+for y switch tienen sus ámbitos correspondientes. Para declaraciones
+namespace/enum fusionadas hay una tabla compartida por símbolo y un
+cuerpo por declaración; sharedScopeId no es parentId. El padre de cada
+cuerpo corresponde a su lugar de declaración, sin filtrar privados de
+otro cuerpo. Los namespaces ambientales describen valores si se reconocen
+declaraciones de valor; las declaraciones normales internas se exportan
+implícitamente salvo imports sin export. Los módulos ambientales literales
+y declare global tienen ámbitos aislados, sin aplicar ampliaciones ni
+resolver miembros ambientales.
+
+Una matriz conservadora registra conflictos inequívocos de contribuciones
+con espacio solapado, permitiendo fusiones estructurales (interfaces,
+sobrecargas, namespace/enum, etc.) en el AST ya permitido. Se omiten
+conflictos que dependan de aliases o semántica de tipos; la comparación
+de representantes por categoría evita coste cuadrático por repeticiones.
+`BINDER_DUPLICATE_DECLARATION` amplía el contrato de diagnósticos con fase
+Binder y previos; no lanza ni impide la emisión histórica. La API
+`bindCompatibleSource`, `bindCompatibleProgram` y `bindSource` en el
+compilador compatible, y CLI `check --symbols`, son opt-in y unitarias.
+No enlazan módulos, no buscan referencias, ni alteran check/run/build,
+Vite/LSP o el checker nativo. Próximo: resolución local de referencias
+por espacios y ámbito usando estas tablas, con diagnóstico gradual.
+
 ## 3. Estructura del Repositorio
 
 ```text

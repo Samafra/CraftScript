@@ -500,3 +500,14 @@ it('I.3.M: LSP diagnostica alias no demostrable y recupera consumidores', async 
   assert.deepEqual(diagnostics(recovered,dep),[]);
   assert.deepEqual(diagnostics(recovered,main),[]);
 }));
+
+it('I.4.A: el binder opt-in no modifica la validación histórica del LSP',async()=>fixture(async(dir,c)=>{
+  const main=join(dir,'main.csc');
+  file(join(dir,'craftscript.json'),compatible);
+  const text='type A=number;type A=string;export const value=42;';
+  file(main,text);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(main,text)),main),[]);
+  const messages=await c.batch(()=>c.change(main,'const value=;'));
+  assert.equal(diagnostics(messages,main)[0].code,'PARSER_ERROR');
+  assert.deepEqual(diagnostics(await c.batch(()=>c.change(main,text)),main),[]);
+}));

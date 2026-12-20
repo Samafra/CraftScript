@@ -16,8 +16,7 @@ I.3.B añade alias, tipos de objeto y tuplas; I.3.C añade tipos de función,
 constructores y firmas de llamada/método; I.3.D añade interfaces, herencia e
 implementación de contratos en clases; I.3.E incorpora genéricos en
 declaraciones, firmas y expresiones; I.3.F incorpora tipos avanzados y
-operadores de tipo; I.3.G añade aserciones y predicados e I.3.H las cláusulas explícitas de tipos; I.3.I añade declaraciones ambientales y modificadores de clase; I.3.J añade sobrecargas y propiedades de constructor; I.3.K añade enumeraciones ordinarias y ambientales; I.3.L añade namespaces y módulos ambientales; I.3.M añade alias legacy internos y ambientales y cierra el alcance de I.3. El checker y la sintaxis completa
-siguen pendientes.
+operadores de tipo; I.3.G añade aserciones y predicados e I.3.H las cláusulas explícitas de tipos; I.3.I añade declaraciones ambientales y modificadores de clase; I.3.J añade sobrecargas y propiedades de constructor; I.3.K añade enumeraciones ordinarias y ambientales; I.3.L añade namespaces y módulos ambientales; I.3.M añade alias legacy internos y ambientales y cierra el alcance de I.3. I.4.A incorpora las primeras tablas de símbolos y ámbitos del binder compatible, de forma opt-in. La resolución de usos, el checker y la sintaxis completa siguen pendientes.
 
 En el clon del repositorio, `npm run audit:ecmascript` ejecuta la auditoría
 diferencial del motor y sus adaptadores (I.2.N). Consulta
@@ -1258,6 +1257,70 @@ I.3 concluye el alcance sintáctico planificado, **no** la conformidad
 completa con TypeScript. Las funcionalidades pendientes y su fase de
 destino se mantienen en `compatibility/README.md`. El siguiente hito
 es I.4 (binder y checker base).
+
+### Infraestructura del binder compatible (I.4.A)
+
+El binder registra las declaraciones de una fuente ya parseada y prepara
+los ámbitos y símbolos que necesitará la resolución de nombres. No
+modifica el AST ni infiere ni juzga tipos. Una misma grafía puede tener
+contribuciones independientes de valor y tipo:
+
+```ts
+type Datos = number;
+const Datos = 21;
+interface Registro { valor: number }
+interface Registro { etiqueta: string }
+```
+
+API experimental:
+
+```ts
+import { bindCompatibleSource, bindCompatibleProgram, createCompatibleCompiler } from "craftscript";
+
+const binding = bindCompatibleSource("type N=number; const N=42;", "virtual.csc");
+const value = binding.ownSymbol(binding.rootScopeId, "N", "value");
+const type = binding.ownSymbol(binding.rootScopeId, "N", "type");
+// value y type comparten el ID de símbolo, con declaraciones distintas.
+console.log(binding.diagnostics);
+```
+
+`createCompatibleCompiler().bindSource` ofrece el mismo análisis unitario.
+`bindCompatibleProgram` utiliza la identidad de nodos del AST original:
+`scopeOf` consulta su ámbito y `symbolOfDeclaration` identifica solo
+nodos de declaración (no referencias de uso). Las tablas y sus rangos
+son instantáneas inmutables; IDs deterministas locales a una llamada,
+no persistentes entre archivos/versiones. `ownSymbol` consulta únicamente
+la tabla indicada, por nombre y espacio, no asciende padres ni resuelve aliases.
+
+- Espacios valor/tipo/namespace y contribuciones por declaración; aliases
+  conservan candidatos y su origen sin resolver el módulo.
+- Ámbitos léxicos, fronteras var, parámetros con y sin expresiones,
+  funciones/clases, firmas, genéricos, mapped/infer, catch, switch y for.
+- Namespaces/enum fusionados conservan tablas de miembros compartidas;
+  los cuerpos privados de namespaces siguen separados.
+- Los módulos/global ambientales se registran en ámbitos aislados; no
+  se aplican augmentations ni se inventan exports/resoluciones.
+- Diagnósticos acumulados `BINDER_DUPLICATE_DECLARATION` con rangos de
+  la declaración conflictiva y su precedente para conflictos inequívocos.
+
+```sh
+npm run build
+node build/cli.js check examples/binder-compatible/main.csc --symbols
+node examples/binder-compatible/inspect.mjs
+```
+
+El primer comando de check imprime JSON con scopes, symbols,
+exportClauses y diagnostics del archivo de entrada; devuelve 1 si hay
+conflictos de binder, sin exigir módulos externos. No se combina con
+--ast ni --diagnostics-json. El ejemplo de inspección devuelve
+`Binder I.4.A: 0 diagnósticos; valor/tipo y ámbitos correctos.`
+
+**Límite:** el binder de I.4.A es opt-in. El check/run/build habitual,
+Vite, LSP y checker nativo conservan el comportamiento previo. No se
+resuelven referencias de uso, cadenas de namespace, nombres importados,
+alias, miembros de clase/interfaz, augmentations, TDZ ni reglas completas
+de fusión/asignabilidad. Los conflictos que dependen de alias, firmas
+o tipos aún no se diagnostican; se conservan las contribuciones.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

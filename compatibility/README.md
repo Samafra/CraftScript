@@ -350,7 +350,18 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
 | React/Vite con tipado y dependencias reales | I.8 |
 | Cobertura de casos no inventariados, conformidad, rendimiento | I.10 |
 
-**Próxima entrega propuesta: I.4.A — Infraestructura del binder:** contrato
-de símbolos, espacios de tipo/valor, ámbitos y diagnósticos, sin mutar el
-AST ni sustituir el checker nativo. Preparar la resolución local antes
-de enlazar nombres y checker base en las siguientes subfases.
+### Entregas de I.4
+
+- **I.4.A — Infraestructura del binder:** tablas unitarias inmutables de
+  símbolos y contribuciones, espacios valor/tipo/namespace, scopes y
+  fronteras var, parámetros, firmas, genéricos, mapped/infer,
+  namespaces/enum compartidos (privados separados), alias candidatos,
+  export clauses y diagnósticos acumulados de colisión inequívoca.
+  API opt-in y CLI check --symbols; contraste TS 7.0.2, pruebas de identidad,
+  rangos, aislamiento, CLI, Vite, LSP y paquetes. Sin resolver usos
+  ni activar checker, no se modifica AST ni semántica histórica.
+- **I.4.B (siguiente propuesta) — Resolución local de referencias:** clasificar
+  usos de valor, tipo y namespace, buscar por ámbito/espacio, referenciar
+  símbolos mediante tablas laterales; distinguir nombres de propiedad,
+  predicados, declaraciones y referencias. Diagnósticos opt-in antes de
+  resolver imports, miembros y checker base.

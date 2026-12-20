@@ -575,3 +575,29 @@ it('I.3.M: CLI enlaza alias de valor y elimina las referencias ambientales legac
   assert.match(bad.stdout,/PARSER_ERROR.*CommonJS/s);
   clean(temp);
 }));
+
+it('I.4.A: CLI --symbols es unitario, serializable y opt-in',()=>fixture((dir,project,temp)=>{
+  const main=join(project,'main.csc');
+  file(main,'import {X} from "./absent.csc";type Score=number;const Score=42;function f(a:number){var b=2;return a+b;}');
+  const bound=craft(dir,temp,'check',main,'--symbols');
+  assert.equal(bound.status,0,bound.stderr);
+  const model=JSON.parse(bound.stdout);
+  assert.deepEqual(model.diagnostics,[]);
+  assert.deepEqual(model.symbols.find((s:{name:string})=>s.name==='Score').spaces,['value','type']);
+  assert.ok(model.scopes.some((s:{kind:string})=>s.kind==='parameters'));
+  assert.ok(model.symbols.find((s:{name:string})=>s.name==='X').declarations[0].alias);
+  assert.equal(craft(dir,temp,'check',main,'--diagnostics-json').status,1);
+  file(main,'type A=number;type A=string;const result=42;');
+  const invalid=craft(dir,temp,'check',main,'--symbols');
+  assert.equal(invalid.status,1,invalid.stderr);
+  assert.equal(JSON.parse(invalid.stdout).diagnostics[0].code,'BINDER_DUPLICATE_DECLARATION');
+  const normal=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(normal.status,0,normal.stderr);assert.deepEqual(JSON.parse(normal.stdout),[]);
+  assert.equal(craft(dir,temp,'check',main,'--symbols','--ast').status,1);
+  assert.equal(craft(dir,temp,'check',main,'--symbols','--diagnostics-json').status,1);
+  assert.equal(craft(dir,temp,'run',main,'--symbols').status,1);
+  file(join(project,'craftscript.json'),'{"profile":"native"}');
+  const native=craft(dir,temp,'check',main,'--symbols');
+  assert.equal(native.status,1);assert.match(native.stderr,/perfil compatible/);
+  clean(temp);
+}));

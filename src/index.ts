@@ -33,3 +33,7 @@ export { createCompatibleCompiler } from './compiler/compatible.js';
 export type { CompatibleCompilerHost } from './compiler/compatible-host.js';
 export type { CompatibleCompiler, CompatibleCompilerOptions, EcmaCompiledModule, EcmaCompiledProject, EcmaTransformedModule } from './compiler/compatible.js';
 export type { EcmaLinkedModule, EcmaLinkedProject, EcmaModuleRequest, EcmaBindingCheck, EcmaExportResolution } from './compiler/ecmascript-linker.js';
+
+// I.4.A: tablas de declaraciones opt-in, independientes del checker nativo.
+export { bindCompatibleProgram, bindCompatibleSource } from './binder/compatible-binder.js';
+export type * from './binder/model.js';

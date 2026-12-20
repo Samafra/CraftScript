@@ -1,4 +1,6 @@
 import { resolve } from 'node:path';
+import { bindCompatibleSource } from '../binder/compatible-binder.js';
+import type { CompatibleBinding } from '../binder/model.js';
 import { emitEcmaProgram, type EcmaEmitResult } from '../codegen/ecmascript-emitter.js';
 import { parseCompatibleSource } from '../parser/ecmascript-parser.js';
 import type { EcmaProgram } from '../parser/ecmascript-ast.js';
@@ -27,6 +29,8 @@ export interface EcmaCompiledProject extends EcmaLinkedProject {
 export interface CompatibleCompiler {
   readonly profile: 'compatible';
   parseSource(source: string, filePath: string): EcmaProgram;
+  /** I.4.A: análisis de declaraciones de una fuente, sin leer el host. */
+  bindSource(source: string, filePath: string): CompatibleBinding;
   checkProject(entryFile: string, overrides?: ReadonlyMap<string, string>): EcmaLinkedProject;
   compileProject(entryFile: string, overrides?: ReadonlyMap<string, string>): EcmaCompiledProject;
   compileSource(source: string, filePath: string): EcmaCompiledModule;
@@ -51,6 +55,7 @@ export function createCompatibleCompiler(options: CompatibleCompilerOptions = {}
   const compiler: CompatibleCompiler = {
     profile: 'compatible',
     parseSource: parseCompatibleSource,
+    bindSource: bindCompatibleSource,
     checkProject: (entryFile, overrides) => linkEcmaProject(entryFile, host, overrides).project,
     compileProject,
     transformSource(source, filePath, overrides) {

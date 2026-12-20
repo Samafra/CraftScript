@@ -10,12 +10,12 @@ const phaseCodes = {
 
 export type DiagnosticCode =
   typeof phaseCodes[keyof typeof phaseCodes] | CompilerProfileError['code'] |
-  ProjectConfigError['code'] | 'INFRASTRUCTURE_ERROR';
+  ProjectConfigError['code'] | 'BINDER_DUPLICATE_DECLARATION' | 'INFRASTRUCTURE_ERROR';
 
 /** Contrato serializable compartido; posiciones de origen en base 1. */
 export interface CompilerDiagnostic {
   readonly code: DiagnosticCode;
-  readonly phase: CraftError['phase'] | 'Configuration' | 'Infrastructure';
+  readonly phase: CraftError['phase'] | 'Binder' | 'Configuration' | 'Infrastructure';
   readonly severity: 'error';
   readonly message: string;
   readonly filePath?: string;

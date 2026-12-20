@@ -39,6 +39,7 @@ Opciones:
   --no-map           No generar archivos de mapas en 'build'
   --check            Comprueba formato sin escribir (solo 'fmt'; 0 correcto, 1 cambios/error)
   --ast              Muestra el AST del archivo de entrada en consola
+  --symbols          Emite tablas del binder JSON (check compatible, solo entrada)
   -h, --help         Muestra esta ayuda
   -v, --version      Muestra la versión
 `);
@@ -157,6 +158,7 @@ function main(): void {
   let configFile: string | undefined;
   let diagnosticsJson = false;
   let showAst = false;
+  let showSymbols = false;
   let includeMap = true;
   let checkFormat = false;
 
@@ -174,6 +176,8 @@ function main(): void {
       }
       configFile = next;
       i++;
+    } else if (arg === '--symbols' && command === 'check') {
+      showSymbols = true;
     } else if (arg === '--ast') {
       showAst = true;
     } else if (arg === '--no-map' && command === 'build') {
@@ -207,11 +211,21 @@ function main(): void {
     process.exit(1);
   }
 
+  if (showSymbols && (diagnosticsJson || showAst)) {
+    console.error("Error: '--symbols' es incompatible con '--ast' y '--diagnostics-json'.");
+    process.exit(1);
+  }
+
   try {
     const config = loadProjectConfig(filePath, { configFile });
     if (config.profile === 'compatible') {
       process.exitCode = runCompatibleCommand({ command, filePath, config, configFile, outOption,
-        diagnosticsJson, showAst, includeMap });
+        diagnosticsJson, showAst, showSymbols, includeMap });
+      return;
+    }
+    if (showSymbols) {
+      console.error("Error: '--symbols' requiere el perfil compatible.");
+      process.exitCode = 1;
       return;
     }
     const compiler = createProjectCompiler(filePath, { configFile });

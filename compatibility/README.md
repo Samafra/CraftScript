@@ -372,8 +372,16 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
   identidad; alias internos memoizados y ciclos con pila iterativa,
   externos/ambigüedades/propiedades ordinarias diferidos. API/CLI
   --references, pruebas TS 7.0.2 y paquetes; sin checker ni enlace interarchivo.
-- **I.4.D (siguiente propuesta) — Enlace semántico de módulos locales:**
-  conectar símbolos exportados e importados de archivos ESM locales
-  usando identidades por unidad; distinguir import/export type,
-  reexports y ciclos de módulos, sin resolver todavía paquetes y
-  librerías externas ni activar el checker.
+- **I.4.D — Enlace semántico de módulos locales:** grafo opt-in separado
+  del runtime, dependencias exclusivamente de tipo (.csc/.mjs),
+  import/export nominal/default/namespace y star, identidad por unidad,
+  espacios/contribuciones y restricciones type-only; resolución
+  de prefijos y consultas import() de tipo. Diamantes, ciclos nominales,
+  stars externos diferidos, diagnósticos localizados; API/CLI
+  --semantic-project, contraste TS 7.0.2 y paquetes. Sin checker,
+  sin resolución de paquetes ni interoperabilidad legacy ampliada.
+- **I.4.E (siguiente propuesta) — Modelo semántico de tipos y checker
+  base:** representar tipos primitivos, literales y tipos especiales
+  internamente, conectar anotaciones y expresiones con símbolos
+  resueltos, preparar asignabilidad y diagnósticos opt-in sin
+  activar el checker en la compilación habitual.

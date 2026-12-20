@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.4.D: grafo semántico opt-in de módulos locales .csc/.mjs, incluidas dependencias solo tipo y consultas import()/typeof de tipo; símbolos por unidad, contribuciones y restricciones type-only, import/export nominal/default/namespace, stars, diamantes, ambigüedades y ciclos nominales iterativos. API resolveProject, CLI --semantic-project, contraste TS 7.0.2 y paquetes instalados; sin checker ni cambios del grafo de ejecución.
+
 - I.4.C: segunda pasada opt-in de miembros cualificados namespace/enum y alias internos; destino y segmentos inmutables, espacios finales, exportaciones/privados, DFS iterativo con ciclos, aliases externos/propiedades ordinarias diferidos y diagnóstico localizado opcional. API/CLI --references ampliadas, contraste TS 7.0.2 y paquetes instalados. Sin enlace semántico interarchivo ni checker.
 
 - I.4.B: resolución local opt-in de referencias en los espacios valor/tipo/namespace; roles de uso, raíz cualificada, selección de contribuciones y diagnósticos de mundo cerrado opcionales. Alias, globales e implícitos pendientes sin símbolos inventados. API y CLI check --references [--strict-local], pruebas de identidad, comparación TS 7.0.2 y paquetes instalados; sin checker ni cambio en ejecución histórica.

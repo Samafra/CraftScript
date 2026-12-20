@@ -18,6 +18,8 @@ export interface BinderReference {
   readonly role: ReferenceRole;
   /** Ruta sintáctica: la raíz conserva el enlace léxico I.4.B. */
   readonly path: readonly string[];
+  /** Rangos de todos los segmentos, incluso si una raíz queda diferida. */
+  readonly pathRanges: readonly Readonly<EcmaRange>[];
   /** Una cola existe pero no se ha podido ligar completamente. */
   readonly qualifiedTailDeferred: boolean;
   readonly status: ReferenceStatus;

@@ -1403,6 +1403,61 @@ de I.3.M. El check/run/build habituales, Vite y LSP mantienen el
 comportamiento anterior.
 
 
+### Enlace semántico de módulos locales (I.4.D)
+
+`createCompatibleCompiler().resolveProject(entryFile, overrides?, options?)`
+y `resolveCompatibleProject(entryFile, host?, overrides?, options?)`
+construyen un grafo semántico **opt-in** independiente del grafo de
+ejecución. Conservan tanto las solicitudes ESM como las de tipo
+(`import type`, `export type`, `import("…").T` y `typeof import("…")`).
+Los overrides absolutos preceden a las lecturas del host y se comprueba
+el perfil y la identidad física de los módulos alcanzables.
+
+- `modules` es un array serializable. Cada unidad tiene AST, binder,
+  solicitudes, imports, exports, referencias semánticas e importTypes.
+  `moduleOf(path)`, `resolveExport(path, name)`, `referenceOf(node)` e
+  `importTypeOf(node)` permiten consultar el mismo modelo sin mutarlo.
+- Un destino de símbolo se identifica por `filePath + symbolId`, con
+  contribuciones y espacios reales; un namespace ESM conserva su módulo
+  y origen. Las rutas type-only conservan la consulta estática de valor
+  sin autorizar su lectura runtime (`valueAvailable`).
+- Se siguen imports default/nominales/de namespace y reexports
+  nominales, star y star de namespace. Los exports explícitos tienen
+  prioridad; default no atraviesa star. Los diamantes hacia una misma
+  identidad no son ambiguos; las colisiones conservan su estado.
+- Los ciclos normales de módulos son válidos; los ciclos nominales sin
+  destino se distinguen de un nombre ausente en stars cíclicos.
+  Los símbolos heredados de I.4.C conservan sus rangos e identidad;
+  los rangos de toda la ruta permiten localizar el miembro que falla.
+
+```bash
+node build/cli.js check examples/modulos-semanticos-compatible/main.csc --semantic-project
+node examples/modulos-semanticos-compatible/inspect.mjs
+node build/cli.js run examples/modulos-semanticos-compatible/main.csc
+```
+
+La primera orden emite JSON con el grafo y sale con código 1 si hay
+diagnósticos. El inspector verifica cuatro módulos semánticos y solo
+tres de ejecución; el programa imprime 42. `--strict-local` también
+funciona en esta inspección. Se diagnostican solicitudes locales
+ausentes, nombres importados/reexportados inexistentes o ambiguos,
+ciclos nominales sin destino y usos incompatibles. Un star ambiguo
+sin consumidor conserva su estado sin diagnosticarlo todavía como
+regla general del checker.
+
+**Límites:** la resolución local utiliza la misma política de relativos
+explícitos .csc/.mjs sin atributos. Paquetes, .ts/.d.ts, CommonJS,
+URLs, extensiones implícitas, import dinámico, ampliaciones globales
+y propiedades ordinarias no se certifican. Se siguen alias internos
+ya ligados y alias ambientales nominales o NS.Member sobre import de
+namespace ESM; rutas legacy cualificadas más complejas fuera de su
+unidad quedan explícitamente diferidas. No se resuelven tipos
+estructurales, asignabilidad ni orden de inicialización. No se altera
+check/run/build, --symbols, --references unitario, Vite ni LSP como
+canales de ejecución/comprobación anteriores; --semantic-project es
+incompatible con los otros modos de inspección JSON/AST.
+
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

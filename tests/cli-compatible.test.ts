@@ -649,3 +649,31 @@ it('I.4.C: CLI --references muestra miembros, alias y origen del diagnóstico; c
   assert.equal(craft(dir,temp,'check',main,'--diagnostics-json').status,0);
   clean(temp);
 }));
+
+it('I.4.D: CLI --semantic-project recorre tipos, comprueba perfil y mantiene check/run históricos',()=>fixture((dir,project,temp)=>{
+  const main=join(project,'main.csc'),dep=join(project,'dep.csc'),types=join(project,'types.csc');
+  file(main,'import {n} from "./dep.csc";import type {T} from "./types.csc";const result:T=n;console.log(result);');
+  file(dep,'export const n=42;');file(types,'export type T=number;');
+  const valid=craft(dir,temp,'check',main,'--semantic-project');
+  assert.equal(valid.status,0,valid.stderr);
+  const model=JSON.parse(valid.stdout);
+  assert.equal(model.modules.length,3);assert.deepEqual(model.diagnostics,[]);
+  const entry=model.modules[0];
+  assert.equal(entry.references.find((r:{referenceId:number})=>entry.binding.references[r.referenceId].name==='T').resolution.target.filePath,types);
+  assert.equal(craft(dir,temp,'run',main).stdout.trim(),'42');
+  const strict=craft(dir,temp,'check',main,'--semantic-project','--strict-local');
+  assert.equal(strict.status,1,strict.stderr);
+  assert.equal(JSON.parse(strict.stdout).diagnostics[0].code,'BINDER_UNRESOLVED_REFERENCE');
+  file(main,'import type {T} from "./absent.csc";type X=T;export const n=42;');
+  const absent=craft(dir,temp,'check',main,'--semantic-project');
+  assert.equal(absent.status,1,absent.stderr);
+  assert.equal(JSON.parse(absent.stdout).diagnostics[0].code,'SEMANTIC_MODULE_NOT_FOUND');
+  assert.equal(craft(dir,temp,'check',main,'--diagnostics-json').status,0);
+  for(const flag of ['--symbols','--references','--ast','--diagnostics-json'])
+    assert.equal(craft(dir,temp,'check',main,'--semantic-project',flag).status,1);
+  assert.equal(craft(dir,temp,'run',main,'--semantic-project').status,1);
+  file(join(project,'craftscript.json'),'{"profile":"native"}');
+  const native=craft(dir,temp,'check',main,'--semantic-project');
+  assert.equal(native.status,1);assert.match(native.stderr,/perfil compatible/);
+  clean(temp);
+}));

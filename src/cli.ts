@@ -41,7 +41,8 @@ Opciones:
   --ast              Muestra el AST del archivo de entrada en consola
   --symbols          Emite tablas del binder JSON (check compatible, solo entrada)
   --references       Emite referencias locales JSON (check compatible, solo entrada)
-  --strict-local     Diagnostica nombres no ligados (requiere --references)
+  --semantic-project Emite enlace semántico JSON (check compatible, grafo local)
+  --strict-local     Diagnostica nombres no ligados (--references o --semantic-project)
   -h, --help         Muestra esta ayuda
   -v, --version      Muestra la versión
 `);
@@ -162,6 +163,7 @@ function main(): void {
   let showAst = false;
   let showSymbols = false;
   let showReferences = false;
+  let showSemanticProject = false;
   let strictLocal = false;
   let includeMap = true;
   let checkFormat = false;
@@ -184,6 +186,8 @@ function main(): void {
       showSymbols = true;
     } else if (arg === '--references' && command === 'check') {
       showReferences = true;
+    } else if (arg === '--semantic-project' && command === 'check') {
+      showSemanticProject = true;
     } else if (arg === '--strict-local' && command === 'check') {
       strictLocal = true;
     } else if (arg === '--ast') {
@@ -228,8 +232,12 @@ function main(): void {
     console.error("Error: '--references' es incompatible con '--symbols', '--ast' y '--diagnostics-json'.");
     process.exit(1);
   }
-  if (strictLocal && !showReferences) {
-    console.error("Error: '--strict-local' requiere '--references'.");
+  if (showSemanticProject && (showSymbols || showReferences || showAst || diagnosticsJson)) {
+    console.error("Error: '--semantic-project' es incompatible con '--symbols', '--references', '--ast' y '--diagnostics-json'.");
+    process.exit(1);
+  }
+  if (strictLocal && !showReferences && !showSemanticProject) {
+    console.error("Error: '--strict-local' requiere '--references' o '--semantic-project'.");
     process.exit(1);
   }
 
@@ -237,11 +245,11 @@ function main(): void {
     const config = loadProjectConfig(filePath, { configFile });
     if (config.profile === 'compatible') {
       process.exitCode = runCompatibleCommand({ command, filePath, config, configFile, outOption,
-        diagnosticsJson, showAst, showSymbols, showReferences, strictLocal, includeMap });
+        diagnosticsJson, showAst, showSymbols, showReferences, showSemanticProject, strictLocal, includeMap });
       return;
     }
-    if (showSymbols || showReferences) {
-      console.error("Error: '"+(showReferences?"--references":"--symbols")+"' requiere el perfil compatible.");
+    if (showSymbols || showReferences || showSemanticProject) {
+      console.error("Error: '"+(showSemanticProject?"--semantic-project":showReferences?"--references":"--symbols")+"' requiere el perfil compatible.");
       process.exitCode = 1;
       return;
     }

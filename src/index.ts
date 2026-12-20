@@ -41,3 +41,7 @@ export type * from './binder/model.js';
 // I.4.B: resolución local de referencias, también opt-in.
 export { resolveCompatibleProgram, resolveCompatibleSource } from './binder/compatible-resolver.js';
 export type * from './binder/reference-model.js';
+
+// I.4.D: grafo semántico opt-in, separado del linker de ejecución.
+export { resolveCompatibleProject } from './binder/compatible-project.js';
+export type * from './binder/semantic-model.js';

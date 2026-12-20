@@ -1091,6 +1091,44 @@ semántico ESM local utilizando IDs por unidad, no IDs globales
 inventados.
 
 
+### 2.34 Enlace semántico del grafo local (I.4.D)
+
+`semantic-graph.ts` carga módulos con una cola iterativa, una sola
+lectura/parseo por unidad, overrides y las mismas fronteras de
+identidad/perfil de I.2. Añade solicitudes exclusivamente de tipo sin
+modificar el linker de ejecución; registra diagnósticos de archivos
+locales ausentes y no consulta paquetes delegados. Los exports de
+declaraciones se obtienen de contribuciones del binder de ámbito
+módulo; las cláusulas explícitas y star se registran por separado.
+
+`semantic-exports.ts` resuelve nombres de exportación siguiendo aristas
+nominales y star. Los estados de búsqueda incluyen la selección de
+contribuciones, la unidad y la restricción type-only. Reúne destinos
+antes de elegir, fusiona caminos a una misma identidad (incluidas las
+contribuciones de valor no restringidas), deja en suspenso stars
+externos y distingue namespace exports por origen. La búsqueda y
+detección de componentes fuertemente conexos son iterativas; una
+arista nominal dentro de un componente sin destino concreto
+distingue ciclos de bindings de stars cíclicos inocuos.
+
+`compatible-project.ts` integra las referencias locales I.4.C con
+destinos de importaciones y módulos namespace, resolviendo cada
+prefijo antes del siguiente miembro para no desambiguar un prefijo
+incorrectamente. `pathRanges` conserva la posición hasta los segmentos
+no visitados por el resolver unitario. El resultado distingue
+espacios reales, contribuciones de valor accesibles y la restricción
+type-only consultable por typeof. `semantic-model.ts` proporciona
+contratos serializables y consultas inmutables de tablas por unidad;
+el AST público sigue siendo el del parser.
+
+Los diagnósticos nominales de import/reexport se acumulan sin emitir
+ni evaluar. Las propiedades ordinarias, las rutas legacy cualificadas
+dependientes de otros módulos aún no soportadas, el resolver externo,
+las ampliaciones y el checker permanecen pendientes. No se confunde
+identidad semántica con identidad de binding/runtime de un alias
+legacy ni se certifica su disponibilidad de ejecución.
+
+
 ## 3. Estructura del Repositorio
 
 ```text

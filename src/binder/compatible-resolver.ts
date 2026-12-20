@@ -90,7 +90,7 @@ export function resolveCompatibleProgram(program: EcmaProgram, filePath: string,
       implicit?'deferred-implicit':wrong?'wrong-space':'unresolved';
     const reference: ReferenceSeed=Object.freeze({
       id:works.length,name:root.name,range:range(root),scopeId,space:requested,role,
-      path:Object.freeze(ids.map(n=>n.name)),qualifiedTailDeferred:ids.length>1,status,
+      path:Object.freeze(ids.map(n=>n.name)),pathRanges:Object.freeze(ids.map(range)),qualifiedTailDeferred:ids.length>1,status,
       symbolId:found?.symbol.id??(implicit?null:wrong?.id??null),matchedSpace:found?.space??null,
       declarationIndices:Object.freeze(found?.indices??[]),
     });

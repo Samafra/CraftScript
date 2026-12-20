@@ -1,5 +1,7 @@
 import { resolve } from 'node:path';
 import { bindCompatibleSource } from '../binder/compatible-binder.js';
+import { resolveCompatibleProject } from '../binder/compatible-project.js';
+import type { SemanticProject, SemanticProjectOptions } from '../binder/semantic-model.js';
 import { resolveCompatibleSource } from '../binder/compatible-resolver.js';
 import type { CompatibleResolution, ReferenceOptions } from '../binder/reference-model.js';
 import type { CompatibleBinding } from '../binder/model.js';
@@ -35,6 +37,8 @@ export interface CompatibleCompiler {
   bindSource(source: string, filePath: string): CompatibleBinding;
   /** I.4.B: referencias locales; no activa el checker ni consulta el host. */
   resolveSource(source: string, filePath: string, options?: ReferenceOptions): CompatibleResolution;
+  /** I.4.D: enlace semántico opt-in, incluidas dependencias de tipo. */
+  resolveProject(entryFile: string, overrides?: ReadonlyMap<string, string>, options?: SemanticProjectOptions): SemanticProject;
   checkProject(entryFile: string, overrides?: ReadonlyMap<string, string>): EcmaLinkedProject;
   compileProject(entryFile: string, overrides?: ReadonlyMap<string, string>): EcmaCompiledProject;
   compileSource(source: string, filePath: string): EcmaCompiledModule;
@@ -61,6 +65,7 @@ export function createCompatibleCompiler(options: CompatibleCompilerOptions = {}
     parseSource: parseCompatibleSource,
     bindSource: bindCompatibleSource,
     resolveSource: resolveCompatibleSource,
+    resolveProject: (entryFile, overrides, options) => resolveCompatibleProject(entryFile, host, overrides, options),
     checkProject: (entryFile, overrides) => linkEcmaProject(entryFile, host, overrides).project,
     compileProject,
     transformSource(source, filePath, overrides) {

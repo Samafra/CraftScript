@@ -166,7 +166,7 @@ function smokeApi(install) {
   const script = join(install, 'api-check.mjs');
   writeFileSync(script, `
 import assert from 'node:assert/strict';
-import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram,
+import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram, resolveCompatibleProject,
   CompilerProfileError, CraftError, formatCraftScript, scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType } from 'craftscript';
 import { resolve } from 'node:path';
 import { craftscriptVite } from 'craftscript/vite';
@@ -406,6 +406,21 @@ for(const [p,space,name] of [['A.C','type','C'],['A.x','value','x']]) {
 }
 const cyclic=compatible.resolveSource('declare module "vendor" { import A=B;import B=A;export = A; }','virtual.csc');
 assert.deepEqual(cyclic.diagnostics.map(d=>d.code),['BINDER_ALIAS_CYCLE','BINDER_ALIAS_CYCLE']);
+const semanticMain=resolve('semantic-main.csc'),semanticDep=resolve('semantic-dep.csc'),semanticType=resolve('semantic-type.csc');
+const semanticSources=new Map([
+  [semanticMain,'import {x} from "./semantic-dep.csc";import type {T} from "./semantic-type.csc";const n:T=x;'],
+  [semanticDep,'export const x=42;'],
+  [semanticType,'export type T=number;'],
+]);
+const semantic=compatible.resolveProject(semanticMain,semanticSources,{strictLocal:true});
+assert.deepEqual(semantic.diagnostics,[]);
+assert.equal(semantic.modules.length,3);
+assert.equal(compatible.checkProject(semanticMain,semanticSources).modules.size,2);
+assert.equal(semantic.resolveExport(semanticType,'T').target.filePath,semanticType);
+const semanticUnit=semantic.moduleOf(semanticMain);
+assert.equal(semanticUnit.references[0].resolution.target.filePath,semanticType);
+assert.equal(semanticUnit.references[1].resolution.target.filePath,semanticDep);
+assert.equal(JSON.stringify(semantic),JSON.stringify(resolveCompatibleProject(semanticMain,undefined,semanticSources,{strictLocal:true})));
 assert.equal(compatible.profile, 'compatible');
 const entryJs = resolve('i2j-main.mjs');
 const depJs = resolve('i2j-dep.mjs');
@@ -467,9 +482,10 @@ process.stdout.write('API OK');
   // y verificación del paquete; no está instalado en el prefijo aislado.
   const typed = join(install, 'api-check.mts');
   writeFileSync(typed, `
-import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram,
+import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram, resolveCompatibleProject,
   scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType, type ScannedToken,
   type CompatibleResolution, type BinderReference, type ReferenceOptions, type ReferenceTarget, type ReferenceSegment, type AliasResolution, type TargetStatus,
+  type SemanticProject, type SemanticModule, type SemanticResolution, type SemanticReference, type SemanticTarget, type SemanticProjectOptions,
   type EcmaEmitOptions, type EcmaEmitResult, type EcmaSourceEmission, type TsType, type TsTypeAnnotation, type TsParameterSyntax,
   type TsTypeParameterList, type TsTypeParameter, type TsTypeArgumentList, type TsInstantiationExpression, type TsTypeParameterModifier,
   type TsAsExpression, type TsSatisfiesExpression, type TsTypeAssertion, type TsNonNullExpression, type TsConstType,
@@ -656,6 +672,14 @@ const resolvedTarget: ReferenceTarget = resolvedReference.target;
 const resolvedSegment: ReferenceSegment = resolvedTarget.segments[0];
 const resolvedStatus: TargetStatus = resolvedTarget.status;
 const resolvedAlias: AliasResolution | undefined = resolvedModel.aliasOf(0,0);
+const semanticOptions: SemanticProjectOptions = {strictLocal:true};
+const semanticPath:string = 'virtual.csc';
+const semanticGraph: SemanticProject = compatible.resolveProject(semanticPath, new Map(), semanticOptions);
+const semanticDirect: SemanticProject = resolveCompatibleProject(semanticPath, host, new Map(), semanticOptions);
+const semanticModule: SemanticModule | undefined = semanticGraph.moduleOf(semanticPath);
+const semanticReference: SemanticReference | undefined = semanticModule?.references[0];
+const semanticResolution: SemanticResolution = semanticGraph.resolveExport(semanticPath,'X');
+const semanticTarget: SemanticTarget | null = semanticResolution.target;
 const boundScope: BinderScope = bound.scopes[bound.rootScopeId];
 const boundSymbol: BinderSymbol | undefined = bound.ownSymbol(boundScope.id,'X',binderSpace);
 const boundDiagnostics: readonly BinderDiagnostic[] = bound2.diagnostics;
@@ -1320,6 +1344,22 @@ main();\n`);
     assert.equal(member.qualifiedTailDeferred,false);
   }
   assert.equal(successful(run('run',qualifiedMain),'ejemplo miembros instalado').trim(),'42');
+  const semanticDir=join(workspace,'compatible-semantic');
+  mkdirSync(semanticDir);
+  for(const name of ['craftscript.json','main.csc','indice.csc','datos.csc','modelo.csc']) {
+    writeFileSync(join(semanticDir,name),readFileSync(join(root,'examples','modulos-semanticos-compatible',name)));
+  }
+  const semanticMain=join(semanticDir,'main.csc');
+  const semantic=JSON.parse(successful(run('check',semanticMain,'--semantic-project'),'grafo semántico CLI instalado'));
+  assert.deepEqual(semantic.diagnostics,[]);
+  assert.equal(semantic.modules.length,4);
+  const semanticUnit=semantic.modules[0];
+  const typeReference=semanticUnit.binding.references.find(r=>r.path.join('.')==='Registro');
+  assert.equal(semanticUnit.references[typeReference.id].resolution.target.filePath,join(semanticDir,'modelo.csc'));
+  const strictSemantic=run('check',semanticMain,'--semantic-project','--strict-local');
+  assert.equal(strictSemantic.status,1);
+  assert.equal(JSON.parse(strictSemantic.stdout).diagnostics[0].code,'BINDER_UNRESOLVED_REFERENCE');
+  assert.equal(successful(run('run',semanticMain),'ejemplo semántico instalado').trim(),'42');
   return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 

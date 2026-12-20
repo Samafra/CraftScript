@@ -6,7 +6,8 @@ import type {
   EcmaSwitch, EcmaVariableDeclaration,
 } from './ecmascript-ast.js';
 
-import type { TsEnumDeclaration } from './typescript-ast.js';
+import { namespaceHasValue, namespaceStatements } from './typescript-namespaces.js';
+import type { TsAmbientModuleDeclaration, TsNamespaceDeclaration, TsEnumDeclaration } from './typescript-ast.js';
 import { constantForEnum, numericBinding, planEnum, type EnumConstant, type EnumPlan, type EnumState } from './typescript-enums.js';
 
 type Fail = (at: EcmaRange, message: string) => never;
@@ -28,7 +29,7 @@ export function* bindingNames(target: EcmaPatternElement | EcmaRestElement, fail
   }
 }
 
-type ScopeKind = 'module' | 'function' | 'static' | 'block';
+type ScopeKind = 'module' | 'function' | 'static' | 'block' | 'namespace';
 
 interface Scope {
   kind: ScopeKind;
@@ -39,6 +40,7 @@ interface Scope {
   // referencias externas ni asumir ausencia de shadowing en otros ámbitos.
   constants: Map<string, EnumConstant>;
   enums: Map<string, EnumState>;
+  namespaces: Set<string>;
   numericNames: Set<string>;
   declaredNames: Set<string>;
   isGlobalName(name: string): boolean;
@@ -50,7 +52,7 @@ interface Scope {
 
 function scope(kind: ScopeKind, parent: Scope | null): Scope {
   const result: Scope = { kind, parent, lexical: new Set(), vars: new Set(), constants: new Map(),
-    enums: new Map(), numericNames: new Set(), declaredNames: new Set(), forbidLexical: new Set(), forbidVar: new Set(),
+    enums: new Map(), namespaces: new Set(), numericNames: new Set(), declaredNames: new Set(), forbidLexical: new Set(), forbidVar: new Set(),
     isGlobalName(name) {
       // Un import posterior también se alza; no reconocer constantes
       // estándar si el nombre está declarado en un ámbito visible.
@@ -131,7 +133,7 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail, planTy
         }
       } else if (decl.kind==='VariableDeclaration'||decl.kind==='FunctionDeclaration'||decl.kind==='ClassDeclaration') {
         for (const id of declarationNames(decl)) here.declaredNames.add(id.name);
-      } else if (decl.kind==='TsEnumDeclaration'&&!decl.ambient) here.declaredNames.add(decl.id.name);
+      } else if ((decl.kind==='TsEnumDeclaration'&&!decl.ambient)||(decl.kind==='TsNamespaceDeclaration'&&namespaceHasValue(decl))) here.declaredNames.add(decl.id.name);
     }
     for (let i = 0; i < statements.length; i++) {
       const statement = statements[i];
@@ -150,6 +152,16 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail, planTy
         if (!sameExport) fail(statement, 'La implementación de la sobrecarga debe seguir inmediatamente a sus firmas');
       }
       visit(statement, here);
+    }
+  }
+
+  /** Las firmas y cláusulas ambientales no crean bindings ESM, pero un
+   * enum ambiental conserva las mismas restricciones de inicializadores
+   * dentro o fuera de un módulo ambiental. */
+  function visitAmbient(statements: EcmaStatement[], parent: Scope): void {
+    const here=scope('namespace',parent);
+    for(const node of statements) {
+      if(node.kind==='TsEnumDeclaration'||node.kind==='TsNamespaceDeclaration') visit(node,here);
     }
   }
 
@@ -183,6 +195,22 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail, planTy
       case 'TsTypeAssertion':
         visit((value as import('./typescript-ast.js').TsAssertionExpression).expression, here);
         return;
+      case 'TsAmbientModuleDeclaration': {
+        const node=value as TsAmbientModuleDeclaration;
+        if(node.body) visitAmbient(node.body.body,here);
+        return;
+      }
+      case 'TsNamespaceDeclaration': {
+        const node=value as TsNamespaceDeclaration;
+        if (node.ambient) {visitAmbient(namespaceStatements(node),here);return;}
+        if (namespaceHasValue(node) && !here.namespaces.has(node.id.name)) {
+          lexical(node.id,here);
+          here.namespaces.add(node.id.name);
+          if(node.exported && here.kind==='module') declaredExport(node.id.name,node.id);
+        }
+        visitStatements(namespaceStatements(node),scope('namespace',here));
+        return;
+      }
       case 'TsEnumDeclaration': {
         const node = value as TsEnumDeclaration;
         let state = here.enums.get(node.id.name);
@@ -196,7 +224,7 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail, planTy
           here.enums.set(node.id.name,state);
           if (!node.ambient) {
             lexical(node.id,here);
-            if (node.exported) declaredExport(node.id.name,node.id);
+            if (node.exported && here.kind==='module') declaredExport(node.id.name,node.id);
           }
         }
         enumPlans.set(node,planEnum(node,here,state,first&&!node.ambient,here.kind==='module',fail));
@@ -231,7 +259,7 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail, planTy
         // TopLevelLexicallyDeclaredNames en módulos; las funciones
         // directamente en cuerpos de función o static son VarScopedDeclarations.
         if (node.id) {
-          if (here.kind === 'function' || here.kind === 'static') variable(node.id, here);
+          if (here.kind === 'function' || here.kind === 'static' || here.kind === 'namespace') variable(node.id, here);
           else lexical(node.id, here);
         }
         functionBody(node, here);
@@ -298,7 +326,7 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail, planTy
         const node = value as EcmaExportDeclaration;
         if (node.typeOnly) return;
         if (node.declaration) {
-          for (const id of declarationNames(node.declaration)) declaredExport(id.name, id);
+          if (here.kind==='module') for (const id of declarationNames(node.declaration)) declaredExport(id.name, id);
           visit(node.declaration, here);
         }
         for (const specifier of node.specifiers) {

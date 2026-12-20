@@ -1,3 +1,4 @@
+import { namespaceHasValue } from '../parser/typescript-namespaces.js';
 import { dirname, resolve } from 'node:path';
 import type { EcmaModuleName, EcmaProgram, EcmaRange, EcmaStringLiteral } from '../parser/ecmascript-ast.js';
 import { bindingNames } from '../parser/ecmascript-early-errors.js';
@@ -109,6 +110,10 @@ function collect(filePath: string, source: string): Record {
   }
   for (const statement of ast.body) {
     switch (statement.kind) {
+      case 'TsNamespaceDeclaration':
+        if (statement.exported && namespaceHasValue(statement)) direct(statement.id.name);
+        break;
+      case 'TsAmbientModuleDeclaration': break;
       case 'TsEnumDeclaration':
         if (statement.exported && !statement.ambient) direct(statement.id.name);
         break;

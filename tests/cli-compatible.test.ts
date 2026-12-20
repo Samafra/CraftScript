@@ -531,3 +531,25 @@ it('I.3.K: CLI conserva AST enum y emite valor y asignación inversa ESM', () =>
   assert.equal(bad.status,1,bad.stderr);assert.equal(JSON.parse(bad.stdout)[0].code,'PARSER_ERROR');
   clean(temp);
 }));
+
+it('I.3.L: CLI conserva AST namespace y ejecuta fusiones ESM', () => fixture((dir,project,temp) => {
+  const main=join(project,'main.csc'), dep=join(project,'dep.csc');
+  const source='import {N} from "./dep.csc"; console.log(N.inc(),N.value);';
+  const dependency='export namespace N{export let value=41;} export namespace N{export function inc(){return ++value;}} declare module "vendor"{export const x:number;}';
+  file(main,source);file(dep,dependency);
+  const ast=craft(dir,temp,'check',dep,'--ast');
+  assert.equal(ast.status,0,ast.stderr);assert.match(ast.stdout,/TsNamespaceDeclaration/);
+  assert.match(ast.stdout,/TsAmbientModuleDeclaration/);
+  const run=craft(dir,temp,'run',main);
+  assert.equal(run.status,0,run.stderr);assert.equal(run.stdout.trim(),'42 42');
+  const out=join(dir,'out'), built=craft(dir,temp,'build',main,'-o',out);
+  assert.equal(built.status,0,built.stderr);
+  assert.equal(execute(dir,temp,join(out,'main.mjs')).stdout.trim(),'42 42');
+  assert.deepEqual(JSON.parse(readFileSync(join(out,'dep.mjs.map'),'utf8')).sourcesContent,[dependency]);
+  assert.doesNotMatch(readFileSync(join(out,'dep.mjs'),'utf8'),/vendor/);
+  file(dep,'export namespace N{export type Only=number;}');
+  const bad=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(bad.status,1,bad.stderr);
+  assert.match(bad.stdout,/N/);
+  clean(temp);
+}));

@@ -3,9 +3,10 @@ import { createContextualScanner, type ContextualScanner, type EcmaLexicalGoal }
 import type { ScannedToken } from '../compiler/scan.js';
 import { KEYWORDS, TokenType as T } from '../lexer/token.js';
 import type { TsKeyword, TsType, TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsObjectMember, TsObjectType, TsTupleElement, TsTupleType,
-  TsSignature, TsSignatureParameter, TsFunctionType, TsConstructorType, TsInterfaceDeclaration, TsTypeReference, TsTypeArgumentList, TsTypeParameterList, TsTypeParameter, TsTypeParameterModifier, TsTypeQuery, TsImportType, TsImportTypeAttributes, TsInferType, TsMappedType, TsMappedModifier, TsTemplateLiteralType, TsPropertyKey, TsReturnType, TsReturnTypeAnnotation, TsConstType, TsNonNullExpression, TsClassModifier, TsAmbientDeclaration, TsAmbientVariable, TsFunctionOverloadDeclaration, TsParameterProperty, TsParameterPropertyModifier, TsEnumDeclaration, TsEnumMember } from './typescript-ast.js';
+  TsSignature, TsSignatureParameter, TsFunctionType, TsConstructorType, TsInterfaceDeclaration, TsTypeReference, TsTypeArgumentList, TsTypeParameterList, TsTypeParameter, TsTypeParameterModifier, TsTypeQuery, TsImportType, TsImportTypeAttributes, TsInferType, TsMappedType, TsMappedModifier, TsTemplateLiteralType, TsPropertyKey, TsReturnType, TsReturnTypeAnnotation, TsConstType, TsNonNullExpression, TsClassModifier, TsAmbientDeclaration, TsAmbientVariable, TsFunctionOverloadDeclaration, TsParameterProperty, TsParameterPropertyModifier, TsEnumDeclaration, TsEnumMember, TsNamespaceDeclaration, TsAmbientModuleDeclaration } from './typescript-ast.js';
 import { CraftError } from '../utils/errors.js';
 import { constructorInitialization, overloadKey } from './typescript-runtime.js';
+import { planNamespaces } from './typescript-namespaces.js';
 import { bindingNames, validateEcmaEarlyErrors } from './ecmascript-early-errors.js';
 import { validateRegExpPattern } from './ecmascript-regexp.js';
 import type {
@@ -122,6 +123,8 @@ export class EcmaParser {
 
   private typeDepth = 0;
   private hasEnums = false;
+  private hasNamespaces = false;
+  private inNamespaceBody = false;
   private trailingTypeParameterComma = new WeakSet<TsTypeParameterList>();
   private untypedReturnInConditional = false;
 
@@ -141,6 +144,7 @@ export class EcmaParser {
     const program = this.node('Program', { start: 0, end: 0, line: 1, column: 1, endLine: 1, endColumn: 1 },
       { sourceType: 'module' as const, body }, eof);
     validateEcmaEarlyErrors(program, (at, message) => this.error(at, message), this.hasEnums);
+    if (this.hasNamespaces) planNamespaces(program, (at,message)=>this.error(at,message));
     return program;
   }
 
@@ -285,9 +289,14 @@ export class EcmaParser {
       }
     }
     if (this.typescript && first.raw === 'declare' && !this.following().lineBreakBefore &&
-        ['let','const','var','function','class','abstract','enum'].includes(this.following().raw)) {
+        ['let','const','var','function','class','abstract','enum','namespace','module','global'].includes(this.following().raw)) {
       if (!declarationsAllowed) this.error(first, 'Una declaración ambient necesita una lista de sentencias');
+      if (['namespace','module','global'].includes(this.following().raw) && !topLevel) this.error(first,'Una declaración de namespace/módulo necesita nivel de módulo o namespace');
       return this.ambientDeclaration(first, false);
+    }
+    if (this.startsNamespace()) {
+      if (!topLevel) this.error(first,'Un namespace solo se admite en el nivel superior del módulo o namespace');
+      return this.namespaceDeclaration(first,false,false);
     }
     if (this.startsAbstractClass()) {
       if (!declarationsAllowed) this.error(first, 'Una clase abstracta necesita una lista de sentencias');
@@ -318,7 +327,7 @@ export class EcmaParser {
     if (this.isWord('import')) {
       const next = this.following();
       if (next.type !== T.LPAREN && next.type !== T.DOT) {
-        if (!topLevel) this.error(first, 'import estático solo se admite en el nivel superior del módulo');
+        if (!topLevel || this.inNamespaceBody) this.error(first, 'import estático solo se admite en el nivel superior del módulo');
         return this.importDeclaration();
       }
     }
@@ -634,6 +643,11 @@ export class EcmaParser {
 
   private exportDeclaration(): EcmaStatement {
     const first = this.word('export');
+    if (this.startsNamespace()) return this.namespaceDeclaration(first,true,false);
+    if (this.inNamespaceBody && (this.at(T.LBRACE)||this.at(T.STAR)||this.isWord('default')||
+        (this.isWord('type')&&[T.LBRACE,T.STAR].includes(this.following().type)))) {
+      this.error(this.peek(),'Dentro de namespace solo se admiten exportaciones de declaraciones');
+    }
     const typeOnly = this.typescript && this.peek().raw === 'type' &&
       [T.LBRACE, T.STAR].includes(this.following().type);
     if (typeOnly) this.word('type');
@@ -713,6 +727,99 @@ export class EcmaParser {
     return this.node('BlockStatement', first, { body });
   }
 
+  /** namespace/module son palabras contextuales: una propiedad,
+   * llamada o variable ECMAScript con ese nombre sigue siendo JS. */
+  private startsNamespace(): boolean {
+    const first=this.peek(),next=this.following();
+    return this.typescript && ['namespace','module'].includes(first.raw) &&
+      next.type===T.IDENTIFIER && !next.lineBreakBefore;
+  }
+
+  private namespaceDeclaration(first: EcmaRange, exported: boolean, ambient: boolean): TsNamespaceDeclaration {
+    const keyword=this.take().raw as 'namespace'|'module';
+    this.hasNamespaces=true;
+    const segment=(start:EcmaRange, isExported:boolean):TsNamespaceDeclaration=>this.nestedType(start,()=>{
+      const id=this.bindingIdentifier();
+      if (this.match(T.DOT)) {
+        const body=segment(this.peek(),true);
+        return this.node('TsNamespaceDeclaration',start,{id,keyword,exported:isExported,ambient,body});
+      }
+      const body=ambient?this.ambientBlock():this.namespaceBlock();
+      return this.node('TsNamespaceDeclaration',start,{id,keyword,exported:isExported,ambient,body});
+    });
+    return segment(first,exported);
+  }
+
+  private namespaceBlock(): EcmaBlock {
+    const first=this.expect(T.LBRACE,"Se esperaba '{' en namespace");
+    const outer=this.inNamespaceBody;
+    this.inNamespaceBody=true;
+    try {
+      return this.withMeta({...moduleMeta,forbidArguments:true},()=>this.withIn(true,()=>this.functionScope(false,false,()=>{
+        const depth=this.functionDepth;
+        this.functionDepth=0;
+        try {
+          const body:EcmaStatement[]=[];
+          while (!this.at(T.RBRACE)) {
+            if (this.at(T.EOF)) this.error(this.peek(),'Namespace sin cerrar');
+            body.push(this.statement(true,true));
+          }
+          this.take();
+          return this.node('BlockStatement',first,{body});
+        } finally { this.functionDepth=depth; }
+      })));
+    } finally { this.inNamespaceBody=outer; }
+  }
+
+  private ambientModule(first:EcmaRange):TsAmbientModuleDeclaration {
+    this.hasNamespaces=true;
+    if(this.inNamespaceBody) this.error(first,'Un módulo ambiental externo o global requiere el nivel del módulo');
+    const global=this.optionalWord('global');
+    const name=global?null:(this.word('module'),this.stringLiteral());
+    if (!global && !this.at(T.LBRACE)) {
+      this.semicolon();
+      return this.node('TsAmbientModuleDeclaration',first,{name,global,body:null});
+    }
+    return this.node('TsAmbientModuleDeclaration',first,{name,global,body:this.ambientBlock()});
+  }
+
+  /** Solo declaraciones dentro de un cuerpo ambiental. Las importaciones
+   * y cláusulas de exportación se conservan como sintaxis, nunca se ejecutan. */
+  private ambientBlock():EcmaBlock {
+    const first=this.expect(T.LBRACE,"Se esperaba '{' en cuerpo ambiental");
+    const body:EcmaStatement[]=[];
+    const outer=this.inNamespaceBody;
+    this.inNamespaceBody=true;
+    try {
+      while (!this.at(T.RBRACE)) {
+        const start=this.peek();
+        if (this.match(T.SEMICOLON)) {body.push(this.node('EmptyStatement',start,{}));continue;}
+        if (this.isWord('import')) {body.push(this.importDeclaration());continue;}
+        // Reusar la gramática ESM para las cláusulas ambientales. No
+        // introducir declaraciones de ejecución ni sus bindings.
+        if (this.isWord('export') && ([T.LBRACE,T.STAR].includes(this.following().type) ||
+          (this.following().raw==='type'&&[T.LBRACE,T.STAR].includes(this.following(2).type)))) {
+          this.inNamespaceBody=false;
+          try {body.push(this.exportDeclaration());} finally {this.inNamespaceBody=true;}
+          continue;
+        }
+        const exported=this.optionalWord('export');
+        const defaultExport=exported&&this.optionalWord('default');
+        this.optionalWord('declare');
+        if (this.isWord('type')&&!defaultExport) {body.push(this.typeAlias(start,exported));continue;}
+        if (this.isWord('interface')) {body.push(this.interfaceDeclaration(start,exported,defaultExport));continue;}
+        if (this.startsNamespace()&&!defaultExport) {body.push(this.namespaceDeclaration(start,exported,true));continue;}
+        if (!['let','const','var','function','class','abstract','enum'].includes(this.peek().raw) ||
+          (defaultExport&&!['function','class','abstract'].includes(this.peek().raw))) {
+          this.error(this.peek(),'Se esperaba una declaración ambiental');
+        }
+        body.push(this.ambientDeclaration(start,exported,true,defaultExport));
+      }
+      this.take();
+      return this.node('BlockStatement',first,{body});
+    } finally {this.inNamespaceBody=outer;}
+  }
+
   /** Una enumeración no es un alias de tipo: las ordinarias introducen
    * valor y tipo. El plan de valores se calcula en la lista de sentencias. */
   private enumDeclaration(first: EcmaRange, exported: boolean, ambient: boolean): TsEnumDeclaration {
@@ -743,8 +850,13 @@ export class EcmaParser {
 
   /** Declaraciones ambientales: describen valores externos, sin
    * introducir bindings o inicializadores en el módulo emitido. */
-  private ambientDeclaration(first: EcmaRange, exported: boolean): TsAmbientDeclaration | TsEnumDeclaration {
-    this.word('declare');
+  private ambientDeclaration(first: EcmaRange, exported: boolean, implicit = false, defaultExport = false): TsAmbientDeclaration | TsEnumDeclaration | TsNamespaceDeclaration | TsAmbientModuleDeclaration {
+    if (!implicit) this.word('declare');
+    if (this.isWord('global') || (this.isWord('module') && this.following().type===T.STRING)) {
+      if (this.inNamespaceBody || implicit || exported) this.error(this.peek(),'Un módulo ambiental externo/global debe declararse en el nivel del módulo');
+      return this.ambientModule(first);
+    }
+    if (this.startsNamespace()) return this.namespaceDeclaration(first,exported,true);
     if (this.isWord('enum') || (this.isWord('const') && this.following().raw === 'enum')) {
       return this.enumDeclaration(first, exported, true);
     }
@@ -764,7 +876,7 @@ export class EcmaParser {
       const id = this.bindingIdentifier();
       const signature = this.objectSignature();
       this.semicolon();
-      return this.node('TsAmbientFunctionDeclaration', first, { id, exported, ...signature });
+      return this.node('TsAmbientFunctionDeclaration', first, { id, exported, ...signature, ...(defaultExport?{defaultExport:true as const}:{}) });
     }
     const abstract = this.optionalWord('abstract');
     this.word('class');
@@ -774,7 +886,7 @@ export class EcmaParser {
     const implemented = this.optionalWord('implements') ? this.heritageTypes() : [];
     const body = this.classBody(base !== null, abstract, true);
     return this.node('TsAmbientClassDeclaration', first, { id, exported, abstract, extends: base,
-      implements: implemented, body, ...(typeParameters ? { typeParameters } : {}) });
+      implements: implemented, body, ...(typeParameters ? { typeParameters } : {}), ...(defaultExport?{defaultExport:true as const}:{}) });
   }
 
   private typeAlias(first: EcmaRange, exported: boolean): TsTypeAliasDeclaration {

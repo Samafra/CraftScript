@@ -469,3 +469,18 @@ it('I.3.K: LSP valida enum fusionado en buffers y recupera consumidores', async 
   assert.deepEqual(diagnostics(recovered,dep),[]);
   assert.deepEqual(diagnostics(recovered,main),[]);
 }));
+
+it('I.3.L: LSP diferencia namespace de valor/tipo y recupera consumidores', async () => fixture(async (dir,c) => {
+  const main=join(dir,'main.csc'), dep=join(dir,'dep.csc');
+  file(join(dir,'craftscript.json'),compatible);
+  const source='import {N} from "./dep.csc"; const result=N.value;';
+  const valid='export namespace N{export const value=42;} export namespace N{export type T=number;}';
+  file(main,source);file(dep,valid);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(main,source)),main),[]);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(dep,valid)),dep),[]);
+  const messages=await c.batch(()=>c.change(dep,'export namespace N{export type T=number;}'));
+  assert.ok(diagnostics(messages,main).length>0);
+  const recovered=await c.batch(()=>c.change(dep,valid));
+  assert.deepEqual(diagnostics(recovered,dep),[]);
+  assert.deepEqual(diagnostics(recovered,main),[]);
+}));

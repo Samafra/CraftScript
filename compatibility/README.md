@@ -317,8 +317,14 @@ se subdividen en entregas pequeñas y revisables.
   del mismo ámbito, emisión ES2022, asignación inversa, mapas y grafo ESM.
   Comparación TS 7.0.2, API/CLI/Vite/LSP y paquetes. Const enum se
   diagnostica hasta disponer de binder e inlining; sin checker.
-- **I.3.L (siguiente propuesta) — Namespaces y módulos ambientales:**
-  gramática, AST y límites de transformación/segregación de valor y tipo;
-  fusionar declaraciones del subconjunto soportado sin anticipar el binder.
+- **I.3.L — Namespaces y módulos ambientales:** gramática y AST de
+  namespaces de valor/tipo, locales, exportados, punteados, anidados y
+  fusionados; propiedades vivas con resolución localizada, módulos
+  ambientales literales y declare global, sin solicitudes ESM. Comparación
+  TS 7.0.2, API/CLI/Vite/LSP y paquetes. Sin binder/checker ni fusión con
+  clase/función/enum o patrones exportados.
+- **I.3.M (siguiente propuesta) — Sintaxis de módulos legacy y cierre
+  sintáctico:** estudiar import = / export =, sus límites ESM y auditar
+  sintaxis restante antes del binder; no asumir compatibilidad CJS.
 - **Siguientes entregas:** continuar I.3 y la hoja de ruta agrupada.
   La API experimental no implica soporte de JSX ni React.

@@ -16,7 +16,7 @@ I.3.B añade alias, tipos de objeto y tuplas; I.3.C añade tipos de función,
 constructores y firmas de llamada/método; I.3.D añade interfaces, herencia e
 implementación de contratos en clases; I.3.E incorpora genéricos en
 declaraciones, firmas y expresiones; I.3.F incorpora tipos avanzados y
-operadores de tipo; I.3.G añade aserciones y predicados e I.3.H las cláusulas explícitas de tipos; I.3.I añade declaraciones ambientales y modificadores de clase; I.3.J añade sobrecargas y propiedades de constructor; I.3.K añade enumeraciones ordinarias y ambientales. El checker y la sintaxis completa
+operadores de tipo; I.3.G añade aserciones y predicados e I.3.H las cláusulas explícitas de tipos; I.3.I añade declaraciones ambientales y modificadores de clase; I.3.J añade sobrecargas y propiedades de constructor; I.3.K añade enumeraciones ordinarias y ambientales; I.3.L añade namespaces y módulos ambientales. El checker y la sintaxis completa
 siguen pendientes.
 
 En el clon del repositorio, `npm run audit:ecmascript` ejecuta la auditoría
@@ -696,7 +696,7 @@ Salida: `Sintaxis TypeScript: 42`.
 de tipos; `const n: number = "texto";` pasa el análisis sintáctico aunque
 TypeScript lo rechace semánticamente. Desde I.3.B se admiten alias, objetos
 y tuplas de tipo; I.3.C añade tipos de función y firmas, I.3.D interfaces
-e I.3.E genéricos; I.3.F añade operadores y tipos avanzados e I.3.G aserciones y predicados; I.3.H añade cláusulas explícitas de tipos e I.3.I modificadores de clase y anotaciones catch; I.3.J sobrecargas y propiedades de constructor; I.3.K enumeraciones ordinarias y ambientales. Aún no se admiten
+e I.3.E genéricos; I.3.F añade operadores y tipos avanzados e I.3.G aserciones y predicados; I.3.H añade cláusulas explícitas de tipos e I.3.I modificadores de clase y anotaciones catch; I.3.J sobrecargas y propiedades de constructor; I.3.K enumeraciones ordinarias y ambientales; I.3.L namespaces y módulos ambientales. Aún no se admiten
 JSX/TSX ni la compilación de archivos
 TS/TSX como fuentes propias. En el brazo verdadero de un ternario, una
 flecha con retorno anotado pero parámetros no anotados requiere rodearse
@@ -1010,8 +1010,8 @@ Salida: `Módulos TypeScript: 42`.
 conflictos de nombres de tipo, atributos o restricciones semánticas.
 No se infiere que un import/export sin marca sea exclusivamente de
 tipo. Los errores de bindings/exportaciones de valor se conservan.
-La sintaxis legacy import = / export = y las declaraciones restantes
-quedan pendientes. El modo ECMAScript estricto, perfil nativo y
+La sintaxis legacy import = / export = queda pendiente. Las declaraciones
+ambientales, de enum y namespace se incorporan en I.3.I–I.3.L. El modo ECMAScript estricto, perfil nativo y
 corpus I.0 no cambian.
 
 ### Declaraciones y modificadores TypeScript (I.3.I)
@@ -1049,8 +1049,8 @@ Salida: `Declaraciones TypeScript: 42`.
 **Límites:** sin checker ni verificación semántica de visibilidad,
 override, readonly o implementaciones abstractas. Las sobrecargas y
 propiedades de parámetros se incorporan en I.3.J y enum ordinario y
-ambiental en I.3.K. Namespaces, módulos ambientales y declaraciones
-globales quedan pendientes.
+ambiental en I.3.K. I.3.L incorpora namespaces, módulos ambientales y
+declaraciones globales del subconjunto documentado.
 Se mantiene el perfil nativo y el modo ECMAScript estricto.
 
 ### Sobrecargas y propiedades de constructor (I.3.J)
@@ -1149,6 +1149,57 @@ node build/cli.js run examples/enumeraciones-typescript/main.csc
 ```
 
 Salida: `Enumeraciones TypeScript: 42, Procesado, ok`.
+
+### Namespaces y módulos ambientales (I.3.L)
+
+El perfil compatible conserva declaraciones `namespace` locales/exportadas,
+punteadas y anidadas en su AST. Se admite también la grafía histórica
+`module Nombre` (TypeScript 7 recomienda `namespace`). Dos declaraciones
+del mismo namespace pueden fusionarse, conservando el ámbito privado de
+cada cuerpo y compartiendo las propiedades exportadas del objeto.
+
+```ts
+export namespace Datos {
+  export interface Registro { valor: number }
+  export let valor = 40;
+  export namespace Estado { export const etiqueta = "ok"; }
+}
+export namespace Datos {
+  export function incrementar(paso: number) {
+    valor += paso;
+    return valor;
+  }
+}
+declare module "servicio-externo" {
+  export interface Respuesta { total: number }
+}
+```
+
+La emisión ESM usa un IIFE por declaración con valor, un binding por
+nombre en cada ámbito y un objeto compartido para los miembros fusionados.
+Las variables exportadas son propiedades vivas; las funciones, clases,
+enum y namespaces exportados conservan su binding local cuando corresponde.
+Se respetan parámetros, ámbitos de bloque, funciones, claves calculadas,
+abreviaturas de objeto y destinos de asignación. Los namespaces vacíos o
+exclusivamente de tipo no introducen exports de valor. Se borran
+`declare namespace`, `declare module "nombre"` (incluida la forma abreviada)
+y `declare global` sin crear solicitudes ESM; se conservan sus declaraciones
+y cláusulas ambientales admitidas en el AST.
+
+**Límites:** no se resuelven símbolos ambientales ni miembros de tipo, no
+se comprueban augmentations o declaraciones semánticamente. La fusión con
+clase/función/enum, los enum fusionados entre cuerpos distintos de namespace,
+desestructuración exportada, import = / export =, const enum y exportaciones
+default ambientales anónimas quedan pendientes. El subconjunto runtime
+solo admite exportaciones de declaraciones en namespaces de nivel de módulo
+o anidados. No hay binder/checker, JSX ni cambio de perfil nativo/ECMAScript.
+
+```sh
+npm run build
+node build/cli.js run examples/namespaces-typescript/main.csc
+```
+
+Salida: `Namespaces TypeScript: 42, ok`.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

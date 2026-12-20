@@ -283,10 +283,12 @@ export interface TsAmbientVariableDeclaration extends EcmaNode<'TsAmbientVariabl
   exported: boolean;
 }
 export interface TsAmbientFunctionDeclaration extends EcmaNode<'TsAmbientFunctionDeclaration'>, TsSignature {
+  defaultExport?: true;
   id: EcmaIdentifier;
   exported: boolean;
 }
 export interface TsAmbientClassDeclaration extends EcmaNode<'TsAmbientClassDeclaration'>, TsGenericDeclaration {
+  defaultExport?: true;
   id: EcmaIdentifier;
   exported: boolean;
   abstract: boolean;
@@ -308,4 +310,21 @@ export interface TsEnumDeclaration extends EcmaNode<'TsEnumDeclaration'> {
   members: TsEnumMember[];
   exported: boolean;
   ambient: boolean;
+}
+
+/** Un nombre punteado conserva sus segmentos mediante nodos anidados,
+ * sin inventar llaves: el cuerpo interior tiene el rango original. */
+export interface TsNamespaceDeclaration extends EcmaNode<'TsNamespaceDeclaration'> {
+  id: EcmaIdentifier;
+  keyword: 'namespace' | 'module';
+  exported: boolean;
+  ambient: boolean;
+  body: import('./ecmascript-ast.js').EcmaBlock | TsNamespaceDeclaration;
+}
+/** Un módulo de nombre de cadena o una ampliación global describe
+ * declaraciones; no es una solicitud ni un módulo ESM de ejecución. */
+export interface TsAmbientModuleDeclaration extends EcmaNode<'TsAmbientModuleDeclaration'> {
+  name: EcmaStringLiteral | null;
+  global: boolean;
+  body: import('./ecmascript-ast.js').EcmaBlock | null;
 }

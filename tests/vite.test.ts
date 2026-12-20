@@ -127,7 +127,10 @@ it('I.1.C: Vite build real empaqueta CSC, JS del mismo basename y un paquete ESM
 }));
 
 it('I.1.C: Vite build no oculta errores de configuración ni del módulo dependiente', async () => fixture(async dir => {
-  const { main, dep, config } = viteFixture(dir);
+  const { main, dep, config, text } = viteFixture(dir);
+  // I.3.L admite declare module en compatible; conservar la prueba
+  // de selección de perfil con una declaración exclusivamente nativa.
+  file(main, text+'\nstruct NativeOnly { value: number; }');
   file(config, '{"profile":"compatible"}');
   await assert.rejects(() => build(buildConfig(dir, main)), /PARSER_ERROR/);
   assert.ok(!existsSync(join(dir, 'dist')));

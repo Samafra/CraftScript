@@ -7,7 +7,8 @@ import type {
   EcmaPatternElement, EcmaProgram, EcmaRange, EcmaRestElement, EcmaSpread,
   EcmaStatement, EcmaStringLiteral, EcmaTemplate, EcmaVariableDeclaration,
 } from '../parser/ecmascript-ast.js';
-import type { TsEnumDeclaration } from '../parser/typescript-ast.js';
+import { namespaceHasValue, namespaceStatements, planNamespaces, type NamespaceAnalysis } from '../parser/typescript-namespaces.js';
+import type { TsNamespaceDeclaration, TsEnumDeclaration } from '../parser/typescript-ast.js';
 import { validateEcmaEarlyErrors } from '../parser/ecmascript-early-errors.js';
 import { enumMemberName, type EnumPlan } from '../parser/typescript-enums.js';
 import { constructorInitialization } from '../parser/typescript-runtime.js';
@@ -51,6 +52,7 @@ export interface EcmaSourceEmission extends EcmaEmitResult {
 function erasedStatement(node: EcmaStatement): boolean {
   return node.kind === 'TsTypeAliasDeclaration' || node.kind === 'TsInterfaceDeclaration' ||
     (node.kind === 'TsEnumDeclaration' && node.ambient) ||
+    node.kind === 'TsAmbientModuleDeclaration' || (node.kind === 'TsNamespaceDeclaration' && !namespaceHasValue(node)) ||
     node.kind === 'TsFunctionOverloadDeclaration' || node.kind === 'TsAmbientVariableDeclaration' || node.kind === 'TsAmbientFunctionDeclaration' || node.kind === 'TsAmbientClassDeclaration' ||
     ((node.kind === 'ImportDeclaration' || node.kind === 'ExportNamedDeclaration' || node.kind === 'ExportAllDeclaration') && !!node.typeOnly);
 }
@@ -66,6 +68,8 @@ class EcmaEmitter {
   private generatedColumn = 0;
   private indent = 0;
   private program!: EcmaProgram;
+  private namespaceAnalysis?: NamespaceAnalysis;
+  private namespaceAlias?: string;
   private enumPlans?: ReadonlyMap<TsEnumDeclaration,EnumPlan>;
   private enumReferenceContext?: { name: string; references: ReadonlySet<EcmaIdentifier> };
   // La inserción pertenece a una lista concreta del AST; las clases y
@@ -127,6 +131,11 @@ class EcmaEmitter {
     });
   }
 
+  private isErased(node: EcmaStatement): boolean {
+    return erasedStatement(node) || (!!this.namespaceAlias && node.kind==='ExportNamedDeclaration' &&
+      node.declaration?.kind==='VariableDeclaration' && node.declaration.declarations.every(d=>!d.init));
+  }
+
   private statements(nodes: readonly EcmaStatement[]): void {
     // Borrar declaraciones exclusivamente de tipo, sin introducir líneas
     // ni mappings ficticios. Si una declaración de tipo rompía el prólogo de directivas,
@@ -148,7 +157,7 @@ class EcmaEmitter {
     for (let index = 0; index < nodes.length; index++) {
       if (insertion?.index === index) emitAssignments();
       const node = nodes[index];
-      if (erasedStatement(node)) {
+      if (this.isErased(node)) {
         erasedBarrier ||= prologue;
         continue;
       }
@@ -165,7 +174,7 @@ class EcmaEmitter {
 
   private body(nodes: readonly EcmaStatement[]): void {
     this.write('{');
-    if (this.constructorAssignments.has(nodes) || nodes.some(node => !erasedStatement(node))) {
+    if (this.constructorAssignments.has(nodes) || nodes.some(node => !this.isErased(node))) {
       this.write('\n');
       this.indent++;
       this.statements(nodes);
@@ -276,7 +285,8 @@ class EcmaEmitter {
 
   private propertyKey(key: EcmaExpression, computed: boolean): void {
     if (computed) this.write('[');
-    this.expression(key);
+    if (!computed && key.kind==='Identifier') this.name(key);
+    else this.expression(key);
     if (computed) this.write(']');
   }
 
@@ -390,7 +400,7 @@ class EcmaEmitter {
     const plan=this.enumPlans.get(node);
     if (!plan || node.ambient) this.fail(node,'No se encontró el plan de una enumeración con valor');
     if (plan.emitBinding) {
-      if (node.exported) this.write('export ');
+      if (node.exported && !this.namespaceAlias) this.write('export ');
       this.write(plan.topLevel?'var ':'let ');
       this.name(node.id);
       this.write(';\n');
@@ -431,13 +441,66 @@ class EcmaEmitter {
       this.indent--;
       this.lineIndent();
     }
-    this.write('})('+raw+' || ('+raw+' = {}));');
+    const target=node.exported && this.namespaceAlias ? this.namespaceAlias+'['+JSON.stringify(node.id.name)+']' : raw;
+    this.write('})('+(target===raw?'':raw+' = ')+target+' || ('+target+' = {}));');
+  }
+
+  /** Los miembros exportados son propiedades vivas, no instantáneas al
+   * final del cuerpo. Cada declaración fusionada conserva su ámbito. */
+  private namespaceDeclaration(node: TsNamespaceDeclaration): void {
+    this.namespaceAnalysis ??= planNamespaces(this.program,(at,message)=>this.fail(at,message));
+    const plan=this.namespaceAnalysis.plans.get(node);
+    if(!plan) return this.fail(node,'Falta plan de namespace con valor');
+    const raw=node.id.raw;
+    if(plan.emitBinding) {
+      if(plan.topLevel && node.exported) this.write('export ');
+      this.write(plan.topLevel?'var ':'let ');
+      this.name(node.id);
+      this.write(';\n');
+      this.lineIndent();
+    }
+    const outer=this.namespaceAlias;
+    this.namespaceAlias=plan.alias;
+    try {
+      this.write('(function('+plan.alias+') ');
+      this.body(namespaceStatements(node));
+    } finally { this.namespaceAlias=outer; }
+    const target=plan.parentAlias ? plan.parentAlias+'['+JSON.stringify(node.id.name)+']' : raw;
+    this.write(')('+(target===raw?'':raw+' = ')+target+' || ('+target+' = {}));');
+  }
+
+  private namespaceExport(node: NonNullable<Extract<EcmaStatement,{kind:'ExportNamedDeclaration'}>['declaration']>): void {
+    const target=(id:EcmaIdentifier)=>this.namespaceAlias+'['+JSON.stringify(id.name)+']';
+    if(node.kind==='VariableDeclaration') {
+      let first=true;
+      for(const d of node.declarations) {
+        if(d.id.kind!=='Identifier') return this.fail(d.id,'Desestructuración exportada de namespace aún no soportada');
+        if(!d.init) continue;
+        if(!first) {this.write('\n');this.lineIndent();}
+        first=false;
+        this.mark(d.id);
+        this.write(target(d.id)+' = ');
+        this.expression(d.init);
+        this.write(';');
+      }
+    } else {
+      this.statement(node);
+      this.write('\n');this.lineIndent();
+      this.write(target(node.id)+' = ');this.name(node.id);this.write(';');
+    }
+  }
+
+  private namespaceShorthand(node: EcmaPatternElement): boolean {
+    const id=node.kind==='AssignmentPattern'?node.left:node;
+    return id.kind==='Identifier' && !!this.namespaceAnalysis?.references.has(id);
   }
 
   private statement(node: EcmaStatement, preventDirective = false): void {
     this.mark(node);
     switch (node.kind) {
+      case 'TsNamespaceDeclaration': this.namespaceDeclaration(node); return;
       case 'TsEnumDeclaration': this.enumDeclaration(node); return;
+      case 'TsAmbientModuleDeclaration':
       case 'TsFunctionOverloadDeclaration':
       case 'TsAmbientVariableDeclaration':
       case 'TsAmbientFunctionDeclaration':
@@ -464,6 +527,7 @@ class EcmaEmitter {
         this.write(';'); return;
       case 'ImportDeclaration': this.staticImport(node); return;
       case 'ExportNamedDeclaration':
+        if(this.namespaceAlias && node.declaration) {this.namespaceExport(node.declaration);return;}
         this.write('export ');
         if (node.declaration) this.statement(node.declaration);
         else {
@@ -619,7 +683,7 @@ class EcmaEmitter {
         this.mark(property);
         if (property.kind === 'SpreadElement') this.expressionOrSpread(property);
         else if (property.kind === 'ObjectMethod') this.method(property.key, property.computed, property.methodKind, property.value);
-        else if (property.shorthand) this.expression(property.value);
+        else if (property.shorthand && !(property.value.kind==='Identifier' && this.namespaceAnalysis?.references.has(property.value))) this.expression(property.value);
         else {
           this.propertyKey(property.key, property.computed);
           this.write(': ');
@@ -660,7 +724,7 @@ class EcmaEmitter {
       this.separated(node.properties, property => {
         this.mark(property);
         if (property.kind === 'RestElement') this.pattern(property);
-        else if (property.shorthand) this.pattern(property.value);
+        else if (property.shorthand && !this.namespaceShorthand(property.value)) this.pattern(property.value);
         else {
           this.propertyKey(property.key, property.computed);
           this.write(': ');
@@ -712,7 +776,7 @@ class EcmaEmitter {
           this.write(this.enumReferenceContext.name+'['+JSON.stringify(node.name)+']');
           return;
         }
-        this.write(node.raw);
+        this.write(this.namespaceAnalysis?.references.get(node) ?? node.raw);
         return;
       case 'PrivateIdentifier':
       case 'Literal':

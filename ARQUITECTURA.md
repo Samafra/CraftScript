@@ -910,6 +910,37 @@ tratamiento se aplaza al binder/checker. La fusión enum/namespace y la
 asignabilidad semántica se difieren. ECMAScript estricto y perfil nativo
 permanecen intactos.
 
+### 2.29 Namespaces y módulos ambientales (I.3.L)
+
+`TsNamespaceDeclaration` conserva la palabra contextual, nombre, indicadores
+export/ambient y cuerpo (bloque o tramo punteado). `TsAmbientModuleDeclaration`
+distingue nombre literal, global y declaración abreviada; los miembros
+ambientales reutilizan los nodos de firmas y declaraciones existentes.
+El parser aplica una gramática ambiental sin sentencias ejecutables y el
+límite de profundidad existente; los cuerpos normales solo admiten namespace
+en listas de nivel de módulo o namespace.
+
+`typescript-namespaces.ts` planifica la reducción local en dos pasadas:
+agrupa las declaraciones fusionadas y miembros de valor (incluidos
+namespaces hijos compartidos); luego identifica por identidad de nodo
+las referencias a propiedades vivas, respetando los bindings léxicos,
+var, parámetros, claves y patrones. Los alias de IIFE evitan colisiones
+con identificadores de origen. El AST es inmutable; el emisor puede
+recalcular el plan en una copia estructural. No es un binder general:
+no busca módulos, tipos ni símbolos ambientales. El validador de errores
+tempranos mantiene la frontera de ámbito namespace y separa sus
+exportaciones internas de los exports ESM del módulo.
+
+El emisor crea var/export var a nivel de módulo, let en cuerpos de namespace,
+un IIFE por declaración instanciada y propiedades del objeto compartido.
+Los módulos ambientales y namespaces exclusivamente de tipo se eliminan
+también del grafo de valores; no resuelven ni cargan módulos externos.
+Se conserva el mapa de origen y se verifica la salida por reemisión,
+comparación de ejecución con TS 7.0.2, API, CLI, Vite, LSP y paquetes.
+Quedan pendientes la fusión con otros tipos de declaración, exportaciones
+de patrones, enum entre cuerpos separados y la resolución semántica.
+ECMAScript estricto y perfil nativo permanecen intactos.
+
 ## 3. Estructura del Repositorio
 
 ```text

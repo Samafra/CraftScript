@@ -1,4 +1,4 @@
-import type { TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsInterfaceDeclaration, TsTypeReference, TsGenericDeclaration, TsGenericUse, TsInstantiationExpression, TsAssertionExpression, TsNonNullExpression, TsReturnTypeAnnotation, TsClassMemberSyntax, TsClassPropertySignature, TsClassMethodSignature, TsAmbientDeclaration, TsFunctionOverloadDeclaration, TsClassMethodOverload, TsEnumDeclaration } from './typescript-ast.js';
+import type { TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsInterfaceDeclaration, TsTypeReference, TsGenericDeclaration, TsGenericUse, TsInstantiationExpression, TsAssertionExpression, TsNonNullExpression, TsReturnTypeAnnotation, TsClassMemberSyntax, TsClassPropertySignature, TsClassMethodSignature, TsAmbientDeclaration, TsFunctionOverloadDeclaration, TsClassMethodOverload, TsEnumDeclaration, TsNamespaceDeclaration, TsAmbientModuleDeclaration } from './typescript-ast.js';
 import type { EcmaTemplateSegment, RegExpLexeme } from '../lexer/token.js';
 
 /**
@@ -452,7 +452,7 @@ export interface EcmaDebugger extends EcmaNode<'DebuggerStatement'> {}
 export type EcmaStatement =
   | TsTypeAliasDeclaration
   | TsInterfaceDeclaration
-  | TsAmbientDeclaration | TsFunctionOverloadDeclaration | TsEnumDeclaration
+  | TsAmbientDeclaration | TsFunctionOverloadDeclaration | TsEnumDeclaration | TsNamespaceDeclaration | TsAmbientModuleDeclaration
   | EcmaVariableDeclaration | EcmaFunctionDeclaration | EcmaClassDeclaration | EcmaExportDeclaration
   | EcmaImportDeclaration | EcmaExportDefaultDeclaration | EcmaExportAllDeclaration
   | EcmaBlock | EcmaEmpty | EcmaExpressionStatement | EcmaIf | EcmaWhile

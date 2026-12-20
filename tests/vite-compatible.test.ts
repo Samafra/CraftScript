@@ -410,3 +410,20 @@ it('I.3.K: Vite empaqueta enum ESM fusionado con valores y mapas originales', as
   file(dep,'export enum Status{Start="x",Done}');
   await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*dep\.csc/s);
 }));
+
+it('I.3.L: Vite empaqueta namespaces fusionados y omite módulos ambientales', async () => fixture(async dir => {
+  const {main,dep}=project(dir);
+  const source='import {N} from "./con espacio/dep.csc"; export const result=N.inc(); export const value=N.value;';
+  file(main,source);
+  file(dep,'declare module "vendor"{import type {X} from "./missing.csc";export const value:X;} export namespace N{export let value=41;} export namespace N{export function inc(){return ++value;}}');
+  const built=await build(buildConfig(dir,main));
+  const output=Array.isArray(built)?built[0]:built;
+  assert.ok(output&&'output' in output);
+  const chunk=output.output.find(f=>f.type==='chunk');
+  assert.ok(chunk?.type==='chunk'&&chunk.map);
+  assert.ok(chunk.map.sourcesContent?.includes(source));
+  const result=await import('data:text/javascript,'+encodeURIComponent(chunk.code));
+  assert.equal(result.result,42);assert.equal(result.value,42);
+  file(dep,'export namespace N{export const {value}={value:42};}');
+  await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*dep\.csc/s);
+}));

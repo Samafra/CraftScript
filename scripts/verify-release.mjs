@@ -1209,7 +1209,20 @@ main();\n`);
   assert.equal(successful(node([join(enumOut, 'main.mjs')], workspace), 'JS de enum instalado').trim(), expectedEnum);
   assert.deepEqual(JSON.parse(readFileSync(join(enumOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(enumMain, 'utf8')]);
   assert.ok(!readFileSync(join(enumOut, 'modelo.mjs'), 'utf8').includes('Externo'));
-  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
+  const namespaceDir = join(workspace, 'compatible-namespaces');
+  mkdirSync(namespaceDir);
+  for (const name of ['craftscript.json', 'main.csc', 'modelo.csc']) {
+    writeFileSync(join(namespaceDir, name), readFileSync(join(root, 'examples', 'namespaces-typescript', name)));
+  }
+  const namespaceMain = join(namespaceDir,'main.csc');
+  const expectedNamespace = 'Namespaces TypeScript: 42, ok';
+  assert.equal(successful(run('run', namespaceMain), 'ejemplo namespace instalado').trim(), expectedNamespace);
+  const namespaceOut = join(workspace,'namespace-output');
+  successful(run('build',namespaceMain,'-o',namespaceOut),'build namespace instalado');
+  assert.equal(successful(node([join(namespaceOut,'main.mjs')],workspace),'JS namespace instalado').trim(),expectedNamespace);
+  assert.deepEqual(JSON.parse(readFileSync(join(namespaceOut,'main.mjs.map'),'utf8')).sourcesContent,[readFileSync(namespaceMain,'utf8')]);
+  assert.ok(!readFileSync(join(namespaceOut,'modelo.mjs'),'utf8').includes('servicio-externo'));
+  return { namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 
 function smokeVsix(extensionRoot, workspace, fixture) {
@@ -1231,6 +1244,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const typeModuleUri = pathToFileURL(fixture.typeModuleMain).href;
   const declarationsUri = pathToFileURL(fixture.declarationsMain).href;
   const overloadUri = pathToFileURL(fixture.overloadMain).href;
+  const namespaceUri = pathToFileURL(fixture.namespaceMain).href;
   const enumUri = pathToFileURL(fixture.enumMain).href;
   const badUri = pathToFileURL(fixture.bad).href;
   const badDefaultUri = pathToFileURL(fixture.badDefault).href;
@@ -1278,6 +1292,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
       open(declarationsUri, readFileSync(fixture.declarationsMain, 'utf8')),
       open(overloadUri, readFileSync(fixture.overloadMain, 'utf8')),
       open(enumUri, readFileSync(fixture.enumMain, 'utf8')),
+      open(namespaceUri,readFileSync(fixture.namespaceMain,'utf8')),
       open(dependencyUri, 'export const other=1;'),
       { jsonrpc: '2.0', method: 'textDocument/didChange', params: {
         textDocument: { uri: dependencyUri }, contentChanges: [{ text: 'export const factor=2;' }],
@@ -1343,6 +1358,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   assert.deepEqual(diagnostics(declarationsUri), []);
   assert.deepEqual(diagnostics(overloadUri), []);
   assert.deepEqual(diagnostics(enumUri), []);
+  assert.deepEqual(diagnostics(namespaceUri), []);
   assert.deepEqual(responses.find(r => r.id === 11)?.error?.data, fixture.blockedDiagnostic);
   const compatibleHistory = responses.filter(r =>
     r.method === 'textDocument/publishDiagnostics' && r.params.uri === compatibleUri).map(r => r.params.diagnostics);

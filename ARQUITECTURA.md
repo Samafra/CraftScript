@@ -1659,6 +1659,10 @@ desarrollo fijada en el lockfile); comprueba el manifiesto, los archivos,
 la igualdad byte a byte del JS entre CLI, VSIX y compilación, y ejecuta el
 LSP y el formateador extraídos. No necesita instalar VS Code para este smoke
 test, que no sustituye la validación del editor real.
+En macOS, el inventario de build local y su copia al VSIX omiten únicamente
+archivos regulares `.DS_Store` de Finder, también en subdirectorios.
+La inspección de los paquetes permanece estricta y no ignora esos archivos
+ni otros contenidos inesperados.
 
 Los artefactos se mueven a dist solo después de la validación y se escribe
 la lista de SHA-256 al final de la pareja. `release:verify` exige la pareja

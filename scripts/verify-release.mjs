@@ -3,11 +3,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import yauzl from 'yauzl';
+import { filesIn } from './release-files.mjs';
 
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
@@ -70,21 +71,6 @@ export function checksumText(paths) {
 export function verifyChecksums(paths) {
   assert.equal(readFileSync(paths.checksums, 'utf8'), checksumText(paths),
     'Los SHA-256 no coinciden con la pareja de paquetes de esta versión');
-}
-
-// Leer solo archivos regulares; tampoco aceptar enlaces dentro del paquete.
-function filesIn(directory, base = directory) {
-  const result = new Map();
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) {
-      for (const [name, bytes] of filesIn(path, base)) result.set(name, bytes);
-    } else {
-      assert.ok(entry.isFile(), `Entrada no regular en el paquete: ${path}`);
-      result.set(relative(base, path).split(sep).join('/'), readFileSync(path));
-    }
-  }
-  return result;
 }
 
 // El VSIX es un ZIP: leerlo realmente, no comprobar el directorio de
@@ -1573,7 +1559,7 @@ export async function verifyArtifactPair(paths, { compareBuild = false } = {}) {
     }
     exactNames(cliFiles.keys(), ['package.json', 'README.md', 'LICENSE', 'CHANGELOG.md', 'ARQUITECTURA.md', ...compiled], 'Contenido inesperado del tarball');
     if (compareBuild) {
-      const current = filesIn(join(root, 'build'));
+      const current = filesIn(join(root, 'build'), { localBuild: true });
       exactNames(compiled, [...current.keys()].map(name => `build/${name}`), 'Archivos compilados incompletos');
       for (const [name, bytes] of current) assert.ok(cliFiles.get(`build/${name}`)?.equals(bytes), `CLI distinto de build/${name}`);
       for (const name of ['README.md', 'LICENSE', 'CHANGELOG.md', 'ARQUITECTURA.md']) {

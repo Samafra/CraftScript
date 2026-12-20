@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -56,4 +56,38 @@ it('H: versión y changelog comunes, extracción como dependencia exclusiva de d
   assert.equal(root.devDependencies.yauzl, lock.packages['node_modules/yauzl'].version);
   assert.equal(lock.packages['node_modules/yauzl'].dev, true);
   assert.equal(Object.keys(root.dependencies ?? {}).length, 0);
+});
+
+it('H: metadatos de Finder solo se excluyen del build local y de su copia al VSIX', () => {
+  const temp = mkdtempSync(join(tmpdir(), 'craft-release-finder-'));
+  try {
+    const source = join(temp, 'build');
+    const destination = join(temp, 'extension', 'build');
+    mkdirSync(join(source, 'binder'), { recursive: true });
+    writeFileSync(join(source, 'index.js'), 'export {};');
+    writeFileSync(join(source, 'index.d.ts'), 'export {};');
+    writeFileSync(join(source, 'binder', 'model.js'), 'export {};');
+    writeFileSync(join(source, 'binder', 'model.d.ts'), 'export {};');
+    writeFileSync(join(source, '.DS_Store'), 'Finder');
+    writeFileSync(join(source, 'binder', '.DS_Store'), 'Finder anidado');
+    writeFileSync(join(source, 'inesperado.txt'), 'no se debe ocultar');
+    const helper = pathToFileURL(resolve('scripts/release-files.mjs')).href;
+    const code = `import assert from 'node:assert/strict';
+      import {filesIn,copyLocalBuild} from ${JSON.stringify(helper)};
+      const [source,destination] = process.argv.slice(1);
+      const local = filesIn(source,{localBuild:true});
+      const strict = filesIn(source);
+      assert.deepEqual([...local.keys()].sort(), [
+        'binder/model.d.ts','binder/model.js','index.d.ts','index.js','inesperado.txt'
+      ]);
+      assert.deepEqual([...strict.keys()].filter(name=>name.endsWith('.DS_Store')).sort(),
+        ['.DS_Store','binder/.DS_Store']);
+      copyLocalBuild(source,destination);
+      assert.deepEqual(filesIn(destination),local);
+      assert.equal(strict.get('.DS_Store').toString(),'Finder');
+      assert.equal(strict.get('binder/.DS_Store').toString(),'Finder anidado');
+    `;
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', code, source, destination], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+  } finally { rmSync(temp, { recursive: true, force: true }); }
 });

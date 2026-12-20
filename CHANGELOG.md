@@ -92,6 +92,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Corregido y consolidado
 
+- Preparación de release en macOS: se excluyen exclusivamente los archivos regulares .DS_Store de Finder del inventario de build local y del copiado al VSIX. La lista estricta del contenido de los paquetes y la comparación byte a byte se conservan.
+
 - I.1.C: el servidor Vite normaliza la raíz física del proyecto y las rutas autorizadas si la raíz es un enlace simbólico (por ejemplo, `/var` en macOS). Regresiones HTTP de transformación y recarga tras editar dependencias, sin desactivar las restricciones del servidor.
 
 - Auditoría I.0: detección de diagnósticos TypeScript independiente de los colores ANSI del terminal (macOS y demás plataformas).

@@ -1222,7 +1222,19 @@ main();\n`);
   assert.equal(successful(node([join(namespaceOut,'main.mjs')],workspace),'JS namespace instalado').trim(),expectedNamespace);
   assert.deepEqual(JSON.parse(readFileSync(join(namespaceOut,'main.mjs.map'),'utf8')).sourcesContent,[readFileSync(namespaceMain,'utf8')]);
   assert.ok(!readFileSync(join(namespaceOut,'modelo.mjs'),'utf8').includes('servicio-externo'));
-  return { namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
+  const legacyDir = join(workspace,'compatible-legacy');
+  mkdirSync(legacyDir);
+  for(const name of ['craftscript.json','main.csc','modelo.csc']) {
+    writeFileSync(join(legacyDir,name),readFileSync(join(root,'examples','modulos-legacy-typescript',name)));
+  }
+  const legacyMain=join(legacyDir,'main.csc'), expectedLegacy='Módulos legacy TypeScript: 42, 40';
+  assert.equal(successful(run('run',legacyMain),'ejemplo alias instalado').trim(),expectedLegacy);
+  const legacyOut=join(workspace,'legacy-output');
+  successful(run('build',legacyMain,'-o',legacyOut),'build alias instalado');
+  assert.equal(successful(node([join(legacyOut,'main.mjs')],workspace),'JS alias instalado').trim(),expectedLegacy);
+  assert.deepEqual(JSON.parse(readFileSync(join(legacyOut,'main.mjs.map'),'utf8')).sourcesContent,[readFileSync(legacyMain,'utf8')]);
+  assert.doesNotMatch(readFileSync(join(legacyOut,'modelo.mjs'),'utf8'),/require|servicio-legacy|servicio-externo/);
+  return { legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 
 function smokeVsix(extensionRoot, workspace, fixture) {
@@ -1244,6 +1256,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const typeModuleUri = pathToFileURL(fixture.typeModuleMain).href;
   const declarationsUri = pathToFileURL(fixture.declarationsMain).href;
   const overloadUri = pathToFileURL(fixture.overloadMain).href;
+  const legacyUri = pathToFileURL(fixture.legacyMain).href;
   const namespaceUri = pathToFileURL(fixture.namespaceMain).href;
   const enumUri = pathToFileURL(fixture.enumMain).href;
   const badUri = pathToFileURL(fixture.bad).href;
@@ -1293,6 +1306,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
       open(overloadUri, readFileSync(fixture.overloadMain, 'utf8')),
       open(enumUri, readFileSync(fixture.enumMain, 'utf8')),
       open(namespaceUri,readFileSync(fixture.namespaceMain,'utf8')),
+      open(legacyUri,readFileSync(fixture.legacyMain,'utf8')),
       open(dependencyUri, 'export const other=1;'),
       { jsonrpc: '2.0', method: 'textDocument/didChange', params: {
         textDocument: { uri: dependencyUri }, contentChanges: [{ text: 'export const factor=2;' }],
@@ -1359,6 +1373,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   assert.deepEqual(diagnostics(overloadUri), []);
   assert.deepEqual(diagnostics(enumUri), []);
   assert.deepEqual(diagnostics(namespaceUri), []);
+  assert.deepEqual(diagnostics(legacyUri), []);
   assert.deepEqual(responses.find(r => r.id === 11)?.error?.data, fixture.blockedDiagnostic);
   const compatibleHistory = responses.filter(r =>
     r.method === 'textDocument/publishDiagnostics' && r.params.uri === compatibleUri).map(r => r.params.diagnostics);

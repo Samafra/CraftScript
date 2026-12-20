@@ -484,3 +484,19 @@ it('I.3.L: LSP diferencia namespace de valor/tipo y recupera consumidores', asyn
   assert.deepEqual(diagnostics(recovered,dep),[]);
   assert.deepEqual(diagnostics(recovered,main),[]);
 }));
+
+it('I.3.M: LSP diagnostica alias no demostrable y recupera consumidores', async () => fixture(async (dir,c) => {
+  const main=join(dir,'main.csc'), dep=join(dir,'dep.csc');
+  file(join(dir,'craftscript.json'),compatible);
+  const source='import {Alias} from "./dep.csc"; const result=Alias.value;';
+  const valid='namespace N{export const value=42;} export import Alias=N;';
+  file(main,source);file(dep,valid);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(main,source)),main),[]);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(dep,valid)),dep),[]);
+  const messages=await c.batch(()=>c.change(dep,'namespace N{export type T=number;} export import Alias=N;'));
+  assert.equal(diagnostics(messages,dep)[0].code,'PARSER_ERROR');
+  assert.ok(diagnostics(messages,main).length>0);
+  const recovered=await c.batch(()=>c.change(dep,valid));
+  assert.deepEqual(diagnostics(recovered,dep),[]);
+  assert.deepEqual(diagnostics(recovered,main),[]);
+}));

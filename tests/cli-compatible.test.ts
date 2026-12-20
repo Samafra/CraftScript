@@ -553,3 +553,25 @@ it('I.3.L: CLI conserva AST namespace y ejecuta fusiones ESM', () => fixture((di
   assert.match(bad.stdout,/N/);
   clean(temp);
 }));
+
+it('I.3.M: CLI enlaza alias de valor y elimina las referencias ambientales legacy', () => fixture((dir,project,temp) => {
+  const main=join(project,'main.csc'), dep=join(project,'dep.csc');
+  const source='import {Alias} from "./dep.csc"; console.log(Alias.value);';
+  const dependency='namespace N{export const value=42;} export import Alias=N; import type Missing=require("./missing.csc"); declare module "vendor"{function f():void;export = f;}';
+  file(main,source);file(dep,dependency);
+  const ast=craft(dir,temp,'check',dep,'--ast');
+  assert.equal(ast.status,0,ast.stderr);assert.match(ast.stdout,/TsImportEqualsDeclaration/);
+  assert.match(ast.stdout,/TsExportAssignment/);
+  const run=craft(dir,temp,'run',main);
+  assert.equal(run.status,0,run.stderr);assert.equal(run.stdout.trim(),'42');
+  const out=join(dir,'out'), built=craft(dir,temp,'build',main,'-o',out);
+  assert.equal(built.status,0,built.stderr);
+  assert.equal(execute(dir,temp,join(out,'main.mjs')).stdout.trim(),'42');
+  assert.deepEqual(JSON.parse(readFileSync(join(out,'dep.mjs.map'),'utf8')).sourcesContent,[dependency]);
+  assert.doesNotMatch(readFileSync(join(out,'dep.mjs'),'utf8'),/require|vendor|missing/);
+  file(dep,'export import Alias=require("missing");');
+  const bad=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(bad.status,1,bad.stderr);
+  assert.match(bad.stdout,/PARSER_ERROR.*CommonJS/s);
+  clean(temp);
+}));

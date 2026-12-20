@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.3.M: import = interno local/exportado con valor demostrable, alias dentro de namespaces, import type = require y export = ambiental en módulo literal. AST, diagnósticos CommonJS explícitos, emisión y grafo ESM; comparación TS 7.0.2, API/CLI/Vite/LSP y paquetes. Auditoría y cierre del alcance I.3, sin binder/checker ni backend CJS.
+
 - I.3.L: namespaces locales, exportados, punteados, anidados y fusionados; propiedades vivas, ámbitos privados, AST, emisión ESM y separación valor/tipo. Módulos ambientales y declare global sin solicitudes de ejecución. Comparación TS 7.0.2, API/CLI/Vite/LSP y paquetes; sin binder/checker, fusión con otros tipos de declaración ni patrones exportados.
 
 - I.3.K: enum numérico, de cadena, mixto, fusionado y ambient; AST propio, plegado constante acotado y cálculos numéricos, asignación inversa y grafo ESM. Comparación TS 7.0.2, API/CLI/Vite/LSP y paquetes. Sin checker ni resolución entre módulos; const enum se diagnostica hasta disponer de inlining.

@@ -110,6 +110,11 @@ function collect(filePath: string, source: string): Record {
   }
   for (const statement of ast.body) {
     switch (statement.kind) {
+      case 'TsImportEqualsDeclaration':
+        // El alias interno es una asignación local, no una petición ESM.
+        if(statement.exported && !statement.ambient && !statement.typeOnly) direct(statement.id.name);
+        break;
+      case 'TsExportAssignment': break;
       case 'TsNamespaceDeclaration':
         if (statement.exported && namespaceHasValue(statement)) direct(statement.id.name);
         break;

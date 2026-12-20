@@ -323,8 +323,34 @@ se subdividen en entregas pequeñas y revisables.
   ambientales literales y declare global, sin solicitudes ESM. Comparación
   TS 7.0.2, API/CLI/Vite/LSP y paquetes. Sin binder/checker ni fusión con
   clase/función/enum o patrones exportados.
-- **I.3.M (siguiente propuesta) — Sintaxis de módulos legacy y cierre
-  sintáctico:** estudiar import = / export =, sus límites ESM y auditar
-  sintaxis restante antes del binder; no asumir compatibilidad CJS.
-- **Siguientes entregas:** continuar I.3 y la hoja de ruta agrupada.
-  La API experimental no implica soporte de JSX ni React.
+- **I.3.M — Sintaxis de módulos legacy y cierre sintáctico:** alias interno
+  local/exportado con valor demostrable, cadenas de alias y miembros de
+  namespace; import type = require y alias/export = ambientales.
+  AST, borrado, grafo ESM y diagnósticos CJS explícitos; comparación
+  TS 7.0.2 con verbatimModuleSyntax, API/CLI/Vite/LSP y paquetes.
+  No se convierte require a import ni export = a default. Se mantiene la
+  propiedad viva del namespace en un caso en que TS 7.0.2 emite un
+  identificador libre en el RHS de un alias entre cuerpos fusionados.
+
+### Auditoría de cierre del alcance I.3
+
+I.3 entrega el AST, parser y borrado/transformación localizada de las
+familias anteriores. No certifica toda la gramática de TS 7.0.2 ni
+asignabilidad; la línea base I.0 no cambia ni mide un porcentaje de
+compatibilidad. Las pruebas nuevas de I.3.M comprueban las fronteras
+de alias, JSX, const enum, decoradores, using y sobrecargas.
+
+| Pendiente o frontera explícita | Dependencia / hito de destino |
+| --- | --- |
+| Resolución de espacios valor/tipo, ámbitos, referencias cruzadas, alias de tipo implícitos y módulos importados, validación de referencias ambientales | I.4 (binder y checker base); I.6 para resolución externa |
+| Fusión namespace con clase/función/enum, enum entre cuerpos separados y const enum | I.4 para símbolos; I.5 para checker/transformaciones |
+| Desestructuración exportada de namespace, formas de inicializador enum y super no soportadas, parámetro this runtime, decoradores y using | I.5, ampliar gramática y transformaciones con pruebas según target |
+| require/export = de ejecución, export as namespace, declaración default ambiental anónima y sintaxis restante de .d.ts | I.6, resolver y contratos de interoperabilidad/declaraciones; backend CJS solo con decisión explícita |
+| JSX/TSX, ambigüedad con genéricos, runtime JSX | I.7 |
+| React/Vite con tipado y dependencias reales | I.8 |
+| Cobertura de casos no inventariados, conformidad, rendimiento | I.10 |
+
+**Próxima entrega propuesta: I.4.A — Infraestructura del binder:** contrato
+de símbolos, espacios de tipo/valor, ámbitos y diagnósticos, sin mutar el
+AST ni sustituir el checker nativo. Preparar la resolución local antes
+de enlazar nombres y checker base en las siguientes subfases.

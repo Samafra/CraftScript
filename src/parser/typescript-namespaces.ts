@@ -12,7 +12,8 @@ export function namespaceHasValue(node: TsNamespaceDeclaration): boolean {
   return !node.ambient && namespaceStatements(node).some(s =>
     s.kind === 'TsNamespaceDeclaration' ? s.ambient || namespaceHasValue(s) :
       s.kind !== 'TsInterfaceDeclaration' && s.kind !== 'TsTypeAliasDeclaration' &&
-      s.kind !== 'TsFunctionOverloadDeclaration');
+      s.kind !== 'TsFunctionOverloadDeclaration' &&
+      !(s.kind==='TsImportEqualsDeclaration' && (s.typeOnly || s.ambient)));
 }
 
 interface Group {
@@ -109,7 +110,8 @@ export function planNamespaces(program: EcmaProgram, fail: Fail): NamespaceAnaly
             member(group, v.id, 'variable', n);
           }
           else member(group, d.id, d.kind, n);
-        } else if (s.kind === 'TsEnumDeclaration' && s.exported && !s.ambient) member(group,s.id,'enum',n);
+        } else if (s.kind==='TsImportEqualsDeclaration' && s.exported && !s.typeOnly && !s.ambient) member(group,s.id,'importAlias',n);
+        else if (s.kind === 'TsEnumDeclaration' && s.exported && !s.ambient) member(group,s.id,'enum',n);
         else if (s.kind === 'TsNamespaceDeclaration' && s.exported && namespaceHasValue(s)) member(group,s.id,'namespace',n);
       }
       collect(body, plan);
@@ -127,6 +129,7 @@ export function planNamespaces(program: EcmaProgram, fail: Fail): NamespaceAnaly
         if (ns && st.kind === 'ExportNamedDeclaration') continue;
         for (const v of d.declarations) bindings(v.id, name => shadow(s,name));
       } else if (d.kind === 'FunctionDeclaration' || d.kind === 'ClassDeclaration' ||
+        (d.kind==='TsImportEqualsDeclaration' && !d.exported && !d.ambient && !d.typeOnly) ||
         (d.kind === 'TsEnumDeclaration' && !d.ambient) ||
         (d.kind === 'TsNamespaceDeclaration' && plans.has(d as TsNamespaceDeclaration))) {
         if (d.id) shadow(s,d.id.name);
@@ -188,6 +191,11 @@ export function planNamespaces(program: EcmaProgram, fail: Fail): NamespaceAnaly
         }
         return;
       case 'TsNamespaceDeclaration': namespace(n as TsNamespaceDeclaration,s); return;
+      case 'TsImportEqualsDeclaration':
+        // Solo la raíz del nombre cualificado es una referencia. Los
+        // restantes segmentos son propiedades, no bindings léxicos.
+        if(!n.ambient && !n.typeOnly && n.target.kind==='TsEntityNameReference') walk(n.target.name[0],s);
+        return;
       case 'TsEnumDeclaration': {
         if (n.ambient) return;
         const inner=scope(s);

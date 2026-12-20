@@ -7,7 +7,7 @@ import type {
 } from './ecmascript-ast.js';
 
 import { namespaceHasValue, namespaceStatements } from './typescript-namespaces.js';
-import type { TsAmbientModuleDeclaration, TsNamespaceDeclaration, TsEnumDeclaration } from './typescript-ast.js';
+import type { TsAmbientModuleDeclaration, TsNamespaceDeclaration, TsEnumDeclaration, TsImportEqualsDeclaration } from './typescript-ast.js';
 import { constantForEnum, numericBinding, planEnum, type EnumConstant, type EnumPlan, type EnumState } from './typescript-enums.js';
 
 type Fail = (at: EcmaRange, message: string) => never;
@@ -133,7 +133,7 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail, planTy
         }
       } else if (decl.kind==='VariableDeclaration'||decl.kind==='FunctionDeclaration'||decl.kind==='ClassDeclaration') {
         for (const id of declarationNames(decl)) here.declaredNames.add(id.name);
-      } else if ((decl.kind==='TsEnumDeclaration'&&!decl.ambient)||(decl.kind==='TsNamespaceDeclaration'&&namespaceHasValue(decl))) here.declaredNames.add(decl.id.name);
+      } else if ((decl.kind==='TsEnumDeclaration'&&!decl.ambient)||(decl.kind==='TsNamespaceDeclaration'&&namespaceHasValue(decl))||(decl.kind==='TsImportEqualsDeclaration'&&!decl.ambient&&!decl.typeOnly)) here.declaredNames.add(decl.id.name);
     }
     for (let i = 0; i < statements.length; i++) {
       const statement = statements[i];
@@ -195,6 +195,15 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail, planTy
       case 'TsTypeAssertion':
         visit((value as import('./typescript-ast.js').TsAssertionExpression).expression, here);
         return;
+      case 'TsExportAssignment': return;
+      case 'TsImportEqualsDeclaration': {
+        const node=value as TsImportEqualsDeclaration;
+        if(!node.ambient && !node.typeOnly) {
+          lexical(node.id,here);
+          if(node.exported && here.kind==='module') declaredExport(node.id.name,node.id);
+        }
+        return;
+      }
       case 'TsAmbientModuleDeclaration': {
         const node=value as TsAmbientModuleDeclaration;
         if(node.body) visitAmbient(node.body.body,here);

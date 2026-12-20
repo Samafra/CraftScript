@@ -427,3 +427,20 @@ it('I.3.L: Vite empaqueta namespaces fusionados y omite módulos ambientales', a
   file(dep,'export namespace N{export const {value}={value:42};}');
   await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*dep\.csc/s);
 }));
+
+it('I.3.M: Vite empaqueta alias interno sin introducir dependencias require', async () => fixture(async dir => {
+  const {main,dep}=project(dir);
+  const source='import {Alias} from "./con espacio/dep.csc"; export const result=Alias.value;';
+  file(main,source);
+  file(dep,'namespace N{export const value=42;} export import Alias=N; import type Model=require("missing"); declare module "vendor"{function f():void;export = f;}');
+  const built=await build(buildConfig(dir,main));
+  const output=Array.isArray(built)?built[0]:built;
+  assert.ok(output&&'output' in output);
+  const chunk=output.output.find(f=>f.type==='chunk');
+  assert.ok(chunk?.type==='chunk'&&chunk.map);
+  assert.ok(chunk.map.sourcesContent?.includes(source));
+  const result=await import('data:text/javascript,'+encodeURIComponent(chunk.code));
+  assert.equal(result.result,42);
+  file(dep,'export import Alias=require("pkg");');
+  await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*CommonJS/s);
+}));

@@ -8,7 +8,7 @@ import type {
   EcmaStatement, EcmaStringLiteral, EcmaTemplate, EcmaVariableDeclaration,
 } from '../parser/ecmascript-ast.js';
 import { namespaceHasValue, namespaceStatements, planNamespaces, type NamespaceAnalysis } from '../parser/typescript-namespaces.js';
-import type { TsNamespaceDeclaration, TsEnumDeclaration } from '../parser/typescript-ast.js';
+import type { TsNamespaceDeclaration, TsEnumDeclaration, TsImportEqualsDeclaration } from '../parser/typescript-ast.js';
 import { validateEcmaEarlyErrors } from '../parser/ecmascript-early-errors.js';
 import { enumMemberName, type EnumPlan } from '../parser/typescript-enums.js';
 import { constructorInitialization } from '../parser/typescript-runtime.js';
@@ -52,7 +52,8 @@ export interface EcmaSourceEmission extends EcmaEmitResult {
 function erasedStatement(node: EcmaStatement): boolean {
   return node.kind === 'TsTypeAliasDeclaration' || node.kind === 'TsInterfaceDeclaration' ||
     (node.kind === 'TsEnumDeclaration' && node.ambient) ||
-    node.kind === 'TsAmbientModuleDeclaration' || (node.kind === 'TsNamespaceDeclaration' && !namespaceHasValue(node)) ||
+    node.kind === 'TsAmbientModuleDeclaration' || node.kind==='TsExportAssignment' ||
+    (node.kind==='TsImportEqualsDeclaration' && (node.ambient||node.typeOnly)) || (node.kind === 'TsNamespaceDeclaration' && !namespaceHasValue(node)) ||
     node.kind === 'TsFunctionOverloadDeclaration' || node.kind === 'TsAmbientVariableDeclaration' || node.kind === 'TsAmbientFunctionDeclaration' || node.kind === 'TsAmbientClassDeclaration' ||
     ((node.kind === 'ImportDeclaration' || node.kind === 'ExportNamedDeclaration' || node.kind === 'ExportAllDeclaration') && !!node.typeOnly);
 }
@@ -490,6 +491,23 @@ class EcmaEmitter {
     }
   }
 
+  /** TS conserva la evaluación en ese punto: un import = interno
+   * es un snapshot (var), no un import/export ESM vivo del objetivo. */
+  private importEquals(node:TsImportEqualsDeclaration):void {
+    if(node.target.kind!=='TsEntityNameReference' || node.ambient || node.typeOnly) this.fail(node,'Alias sin valor de ejecución ESM');
+    if(node.exported && this.namespaceAlias) {
+      this.mark(node.id);
+      this.write(this.namespaceAlias+'['+JSON.stringify(node.id.name)+']');
+    } else {
+      if(node.exported) this.write('export ');
+      this.write('var ');this.name(node.id);
+    }
+    this.write(' = ');
+    this.expression(node.target.name[0]);
+    for(const segment of node.target.name.slice(1)) {this.write('.');this.name(segment);}
+    this.write(';');
+  }
+
   private namespaceShorthand(node: EcmaPatternElement): boolean {
     const id=node.kind==='AssignmentPattern'?node.left:node;
     return id.kind==='Identifier' && !!this.namespaceAnalysis?.references.has(id);
@@ -498,7 +516,9 @@ class EcmaEmitter {
   private statement(node: EcmaStatement, preventDirective = false): void {
     this.mark(node);
     switch (node.kind) {
+      case 'TsImportEqualsDeclaration': this.importEquals(node); return;
       case 'TsNamespaceDeclaration': this.namespaceDeclaration(node); return;
+      case 'TsExportAssignment': return this.fail(node,'Exportación ambiental fuera de lista');
       case 'TsEnumDeclaration': this.enumDeclaration(node); return;
       case 'TsAmbientModuleDeclaration':
       case 'TsFunctionOverloadDeclaration':

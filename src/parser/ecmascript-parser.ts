@@ -3,9 +3,10 @@ import { createContextualScanner, type ContextualScanner, type EcmaLexicalGoal }
 import type { ScannedToken } from '../compiler/scan.js';
 import { KEYWORDS, TokenType as T } from '../lexer/token.js';
 import type { TsKeyword, TsType, TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsObjectMember, TsObjectType, TsTupleElement, TsTupleType,
-  TsSignature, TsSignatureParameter, TsFunctionType, TsConstructorType, TsInterfaceDeclaration, TsTypeReference, TsTypeArgumentList, TsTypeParameterList, TsTypeParameter, TsTypeParameterModifier, TsTypeQuery, TsImportType, TsImportTypeAttributes, TsInferType, TsMappedType, TsMappedModifier, TsTemplateLiteralType, TsPropertyKey, TsReturnType, TsReturnTypeAnnotation, TsConstType, TsNonNullExpression, TsClassModifier, TsAmbientDeclaration, TsAmbientVariable, TsFunctionOverloadDeclaration, TsParameterProperty, TsParameterPropertyModifier, TsEnumDeclaration, TsEnumMember, TsNamespaceDeclaration, TsAmbientModuleDeclaration } from './typescript-ast.js';
+  TsSignature, TsSignatureParameter, TsFunctionType, TsConstructorType, TsInterfaceDeclaration, TsTypeReference, TsTypeArgumentList, TsTypeParameterList, TsTypeParameter, TsTypeParameterModifier, TsTypeQuery, TsImportType, TsImportTypeAttributes, TsInferType, TsMappedType, TsMappedModifier, TsTemplateLiteralType, TsPropertyKey, TsReturnType, TsReturnTypeAnnotation, TsConstType, TsNonNullExpression, TsClassModifier, TsAmbientDeclaration, TsAmbientVariable, TsFunctionOverloadDeclaration, TsParameterProperty, TsParameterPropertyModifier, TsEnumDeclaration, TsEnumMember, TsNamespaceDeclaration, TsAmbientModuleDeclaration, TsEntityNameReference, TsImportEqualsDeclaration } from './typescript-ast.js';
 import { CraftError } from '../utils/errors.js';
 import { constructorInitialization, overloadKey } from './typescript-runtime.js';
+import { validateLegacyAliases } from './typescript-legacy-modules.js';
 import { planNamespaces } from './typescript-namespaces.js';
 import { bindingNames, validateEcmaEarlyErrors } from './ecmascript-early-errors.js';
 import { validateRegExpPattern } from './ecmascript-regexp.js';
@@ -124,6 +125,7 @@ export class EcmaParser {
   private typeDepth = 0;
   private hasEnums = false;
   private hasNamespaces = false;
+  private hasLegacyAliases = false;
   private inNamespaceBody = false;
   private trailingTypeParameterComma = new WeakSet<TsTypeParameterList>();
   private untypedReturnInConditional = false;
@@ -144,7 +146,8 @@ export class EcmaParser {
     const program = this.node('Program', { start: 0, end: 0, line: 1, column: 1, endLine: 1, endColumn: 1 },
       { sourceType: 'module' as const, body }, eof);
     validateEcmaEarlyErrors(program, (at, message) => this.error(at, message), this.hasEnums);
-    if (this.hasNamespaces) planNamespaces(program, (at,message)=>this.error(at,message));
+    const namespacePlan = this.hasNamespaces ? planNamespaces(program, (at,message)=>this.error(at,message)) : undefined;
+    if (this.hasLegacyAliases) validateLegacyAliases(program, namespacePlan, (at,message)=>this.error(at,message));
     return program;
   }
 
@@ -327,6 +330,7 @@ export class EcmaParser {
     if (this.isWord('import')) {
       const next = this.following();
       if (next.type !== T.LPAREN && next.type !== T.DOT) {
+        if (topLevel && this.startsImportEquals()) return this.importEquals(first,false,false,false);
         if (!topLevel || this.inNamespaceBody) this.error(first, 'import estático solo se admite en el nivel superior del módulo');
         return this.importDeclaration();
       }
@@ -593,6 +597,46 @@ export class EcmaParser {
     return after.raw === 'as' && !end(this.following(3));
   }
 
+  /** El lookahead distingue import type = N (binding llamado type)
+   * de import type X = require("m") y de las cláusulas ESM existentes. */
+  private startsImportEquals(): boolean {
+    if(!this.typescript || !this.isWord('import')) return false;
+    const one=this.following(),two=this.following(2);
+    return one.type===T.IDENTIFIER && (two.type===T.ASSIGN ||
+      (one.raw==='type' && two.type===T.IDENTIFIER && this.following(3).type===T.ASSIGN));
+  }
+
+  private legacyEntityName(): TsEntityNameReference {
+    const first=this.expect(T.IDENTIFIER,'Se esperaba un identificador de alias');
+    const name=[this.identifier(first)];
+    while(this.match(T.DOT)) name.push(this.identifierName());
+    return this.node('TsEntityNameReference',first,{name});
+  }
+
+  private importEquals(first:EcmaRange, exported:boolean, ambient:boolean, externalAmbient:boolean):TsImportEqualsDeclaration {
+    this.word('import');
+    const typeOnly=this.isWord('type') && this.following().type!==T.ASSIGN;
+    if(typeOnly) this.word('type');
+    const id=this.bindingIdentifier();
+    this.expect(T.ASSIGN,"Se esperaba '=' en alias");
+    let target:TsImportEqualsDeclaration['target'];
+    if(this.isWord('require') && this.following().type===T.LPAREN) {
+      const start=this.word('require');
+      this.expect(T.LPAREN,"Se esperaba '(' en require");
+      const source=this.stringLiteral();
+      this.expect(T.RPAREN,"Se esperaba ')' después del literal de módulo");
+      target=this.node('TsExternalModuleReference',start,{source});
+      if(this.inNamespaceBody && !externalAmbient) this.error(start,'require en un alias solo se admite a nivel de módulo o módulo ambiental literal');
+      if(!ambient && !typeOnly) this.error(start,'import = require de ejecución requiere interoperabilidad CommonJS; no se convierte implícitamente a ESM');
+    } else {
+      target=this.legacyEntityName();
+      if(typeOnly) this.error(target,'import type = requiere un módulo externo; para alias de tipo interno usa type');
+    }
+    this.semicolon();
+    if(!ambient && !typeOnly) this.hasLegacyAliases=true;
+    return this.node('TsImportEqualsDeclaration',first,{id,target,typeOnly,exported,ambient});
+  }
+
   private importDeclaration(): EcmaImportDeclaration {
     const first = this.word('import');
     const typeOnly = this.startsTypeImport();
@@ -644,6 +688,11 @@ export class EcmaParser {
   private exportDeclaration(): EcmaStatement {
     const first = this.word('export');
     if (this.startsNamespace()) return this.namespaceDeclaration(first,true,false);
+    if (this.typescript && this.startsImportEquals()) return this.importEquals(first,true,false,false);
+    if (this.typescript && this.at(T.ASSIGN)) this.error(this.peek(),'export = de ejecución requiere CommonJS; el perfil compatible emite ESM');
+    if (this.typescript && this.isWord('as') && this.following().raw==='namespace') {
+      this.error(this.peek(),'export as namespace requiere un archivo de declaraciones .d.ts');
+    }
     if (this.inNamespaceBody && (this.at(T.LBRACE)||this.at(T.STAR)||this.isWord('default')||
         (this.isWord('type')&&[T.LBRACE,T.STAR].includes(this.following().type)))) {
       this.error(this.peek(),'Dentro de namespace solo se admiten exportaciones de declaraciones');
@@ -780,12 +829,12 @@ export class EcmaParser {
       this.semicolon();
       return this.node('TsAmbientModuleDeclaration',first,{name,global,body:null});
     }
-    return this.node('TsAmbientModuleDeclaration',first,{name,global,body:this.ambientBlock()});
+    return this.node('TsAmbientModuleDeclaration',first,{name,global,body:this.ambientBlock(!global)});
   }
 
   /** Solo declaraciones dentro de un cuerpo ambiental. Las importaciones
    * y cláusulas de exportación se conservan como sintaxis, nunca se ejecutan. */
-  private ambientBlock():EcmaBlock {
+  private ambientBlock(externalModule = false):EcmaBlock {
     const first=this.expect(T.LBRACE,"Se esperaba '{' en cuerpo ambiental");
     const body:EcmaStatement[]=[];
     const outer=this.inNamespaceBody;
@@ -794,7 +843,16 @@ export class EcmaParser {
       while (!this.at(T.RBRACE)) {
         const start=this.peek();
         if (this.match(T.SEMICOLON)) {body.push(this.node('EmptyStatement',start,{}));continue;}
+        if (this.startsImportEquals()) {body.push(this.importEquals(start,false,true,externalModule));continue;}
         if (this.isWord('import')) {body.push(this.importDeclaration());continue;}
+        if (this.isWord('export') && this.following().type===T.ASSIGN) {
+          if (!externalModule) this.error(start,'export = ambiental solo se admite en un módulo de nombre literal');
+          this.take();this.take();
+          const target=this.legacyEntityName();
+          this.semicolon();
+          body.push(this.node('TsExportAssignment',start,{target,ambient:true as const}));
+          continue;
+        }
         // Reusar la gramática ESM para las cláusulas ambientales. No
         // introducir declaraciones de ejecución ni sus bindings.
         if (this.isWord('export') && ([T.LBRACE,T.STAR].includes(this.following().type) ||
@@ -804,6 +862,7 @@ export class EcmaParser {
           continue;
         }
         const exported=this.optionalWord('export');
+        if(exported && this.startsImportEquals()) {body.push(this.importEquals(start,true,true,externalModule));continue;}
         const defaultExport=exported&&this.optionalWord('default');
         this.optionalWord('declare');
         if (this.isWord('type')&&!defaultExport) {body.push(this.typeAlias(start,exported));continue;}
@@ -815,6 +874,11 @@ export class EcmaParser {
         }
         body.push(this.ambientDeclaration(start,exported,true,defaultExport));
       }
+      const assignments=body.filter(s=>s.kind==='TsExportAssignment');
+      if(assignments.length>1) this.error(assignments[1],'Un módulo ambiental admite un único export =');
+      if(assignments.length && body.some(s=>s.kind!=='TsExportAssignment' &&
+        (s.kind==='ExportNamedDeclaration'||s.kind==='ExportAllDeclaration'||s.kind==='ExportDefaultDeclaration'||
+          ('exported' in s && s.exported)))) this.error(assignments[0],'export = no puede combinarse con otras exportaciones explícitas');
       this.take();
       return this.node('BlockStatement',first,{body});
     } finally {this.inNamespaceBody=outer;}

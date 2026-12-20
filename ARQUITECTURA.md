@@ -941,6 +941,38 @@ Quedan pendientes la fusión con otros tipos de declaración, exportaciones
 de patrones, enum entre cuerpos separados y la resolución semántica.
 ECMAScript estricto y perfil nativo permanecen intactos.
 
+### 2.30 Alias legacy y frontera ESM (I.3.M)
+
+`TsImportEqualsDeclaration` conserva identificador, objetivo,
+indicadores export/typeOnly/ambient y rangos. El objetivo es
+`TsEntityNameReference` (segmentos de identificador) o
+`TsExternalModuleReference` (literal require). `TsExportAssignment`
+solo representa una asignación de exportación ambiental literal
+a nombre simple o cualificado. No son llamadas ni exports ESM genéricos.
+
+La comprobación localizada en `typescript-legacy-modules.ts` reutiliza
+los grupos de namespace de I.3.L; indexa declaraciones directas,
+miembros de valor, enum, aliases, fronteras y sombreado de var.
+Solo comprueba que la forma de valor del objetivo es demostrable en
+este AST, sin buscar módulos/ambientales ni hacer inferencia, comprobar
+inicialización temporal o resolver tipos. Las cadenas de alias tienen
+detección de ciclos y límite; los objetivos indeterminados fallan sin
+inventar una emisión. Los aliases exportados dentro de namespace son
+propiedades compartidas y se reconocen por identidad del nodo raíz;
+los otros segmentos son propiedades, no referencias léxicas.
+
+El emisor evalúa la entidad en posición original mediante var/export var
+o asignación a propiedad del namespace. Los alias de tipo/ambientales y
+export = ambiental no crean solicitudes ni bindings runtime; el linker
+registra export import de valor como binding local. No se convierte
+require a import ESM ni export = a export default: el contrato sigue
+siendo JS ES2022 ESM portable. La comprobación de sintaxis restante y
+las dependencias de binder/checker/targets/resolver/JSX se registran en
+la hoja de ruta. Referencia diferencial TS 7.0.2 con verbatimModuleSyntax,
+además de API, CLI, Vite, LSP y paquetes. El caso de referencia no
+cualificada a un export de namespace fusionado preserva la propiedad
+viva de CraftScript incluso donde TS 7.0.2 emite un identificador libre.
+
 ## 3. Estructura del Repositorio
 
 ```text

@@ -328,3 +328,25 @@ export interface TsAmbientModuleDeclaration extends EcmaNode<'TsAmbientModuleDec
   global: boolean;
   body: import('./ecmascript-ast.js').EcmaBlock | null;
 }
+
+/** Alias legacy: el objetivo solo puede ser un nombre cualificado o
+ * require con literal. No representa una llamada JS arbitraria. */
+export interface TsEntityNameReference extends EcmaNode<'TsEntityNameReference'> {
+  name: EcmaIdentifier[];
+}
+export interface TsExternalModuleReference extends EcmaNode<'TsExternalModuleReference'> {
+  source: EcmaStringLiteral;
+}
+export interface TsImportEqualsDeclaration extends EcmaNode<'TsImportEqualsDeclaration'> {
+  id: EcmaIdentifier;
+  target: TsEntityNameReference | TsExternalModuleReference;
+  typeOnly: boolean;
+  exported: boolean;
+  ambient: boolean;
+}
+/** Solo se admite como descripción dentro de declare module "…".
+ * Un export = ejecutable requeriría un backend CommonJS. */
+export interface TsExportAssignment extends EcmaNode<'TsExportAssignment'> {
+  target: TsEntityNameReference;
+  ambient: true;
+}

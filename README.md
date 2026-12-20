@@ -16,7 +16,7 @@ I.3.B añade alias, tipos de objeto y tuplas; I.3.C añade tipos de función,
 constructores y firmas de llamada/método; I.3.D añade interfaces, herencia e
 implementación de contratos en clases; I.3.E incorpora genéricos en
 declaraciones, firmas y expresiones; I.3.F incorpora tipos avanzados y
-operadores de tipo; I.3.G añade aserciones y predicados e I.3.H las cláusulas explícitas de tipos; I.3.I añade declaraciones ambientales y modificadores de clase; I.3.J añade sobrecargas y propiedades de constructor; I.3.K añade enumeraciones ordinarias y ambientales; I.3.L añade namespaces y módulos ambientales. El checker y la sintaxis completa
+operadores de tipo; I.3.G añade aserciones y predicados e I.3.H las cláusulas explícitas de tipos; I.3.I añade declaraciones ambientales y modificadores de clase; I.3.J añade sobrecargas y propiedades de constructor; I.3.K añade enumeraciones ordinarias y ambientales; I.3.L añade namespaces y módulos ambientales; I.3.M añade alias legacy internos y ambientales y cierra el alcance de I.3. El checker y la sintaxis completa
 siguen pendientes.
 
 En el clon del repositorio, `npm run audit:ecmascript` ejecuta la auditoría
@@ -696,7 +696,7 @@ Salida: `Sintaxis TypeScript: 42`.
 de tipos; `const n: number = "texto";` pasa el análisis sintáctico aunque
 TypeScript lo rechace semánticamente. Desde I.3.B se admiten alias, objetos
 y tuplas de tipo; I.3.C añade tipos de función y firmas, I.3.D interfaces
-e I.3.E genéricos; I.3.F añade operadores y tipos avanzados e I.3.G aserciones y predicados; I.3.H añade cláusulas explícitas de tipos e I.3.I modificadores de clase y anotaciones catch; I.3.J sobrecargas y propiedades de constructor; I.3.K enumeraciones ordinarias y ambientales; I.3.L namespaces y módulos ambientales. Aún no se admiten
+e I.3.E genéricos; I.3.F añade operadores y tipos avanzados e I.3.G aserciones y predicados; I.3.H añade cláusulas explícitas de tipos e I.3.I modificadores de clase y anotaciones catch; I.3.J sobrecargas y propiedades de constructor; I.3.K enumeraciones ordinarias y ambientales; I.3.L namespaces y módulos ambientales; I.3.M alias legacy internos y ambientales. Aún no se admiten
 JSX/TSX ni la compilación de archivos
 TS/TSX como fuentes propias. En el brazo verdadero de un ternario, una
 flecha con retorno anotado pero parámetros no anotados requiere rodearse
@@ -1010,8 +1010,9 @@ Salida: `Módulos TypeScript: 42`.
 conflictos de nombres de tipo, atributos o restricciones semánticas.
 No se infiere que un import/export sin marca sea exclusivamente de
 tipo. Los errores de bindings/exportaciones de valor se conservan.
-La sintaxis legacy import = / export = queda pendiente. Las declaraciones
-ambientales, de enum y namespace se incorporan en I.3.I–I.3.L. El modo ECMAScript estricto, perfil nativo y
+Los alias legacy internos y ambientales se incorporan en I.3.M; los
+require/export = de ejecución requieren interoperabilidad CommonJS. Las
+declaraciones ambientales, de enum y namespace se incorporan en I.3.I–I.3.L. El modo ECMAScript estricto, perfil nativo y
 corpus I.0 no cambian.
 
 ### Declaraciones y modificadores TypeScript (I.3.I)
@@ -1189,7 +1190,7 @@ y cláusulas ambientales admitidas en el AST.
 **Límites:** no se resuelven símbolos ambientales ni miembros de tipo, no
 se comprueban augmentations o declaraciones semánticamente. La fusión con
 clase/función/enum, los enum fusionados entre cuerpos distintos de namespace,
-desestructuración exportada, import = / export =, const enum y exportaciones
+desestructuración exportada, const enum y exportaciones
 default ambientales anónimas quedan pendientes. El subconjunto runtime
 solo admite exportaciones de declaraciones en namespaces de nivel de módulo
 o anidados. No hay binder/checker, JSX ni cambio de perfil nativo/ECMAScript.
@@ -1200,6 +1201,63 @@ node build/cli.js run examples/namespaces-typescript/main.csc
 ```
 
 Salida: `Namespaces TypeScript: 42, ok`.
+
+### Módulos legacy TypeScript (I.3.M)
+
+El perfil compatible admite alias internos de entidades locales de valor,
+incluidos alias exportados en el módulo o dentro de namespaces:
+
+```ts
+namespace Datos {
+  export namespace Estado {
+    export let valor = 40;
+    export function incrementar(paso: number) {
+      valor += paso;
+      return valor;
+    }
+  }
+}
+export import Estado = Datos.Estado;
+export import Instantanea = Datos.Estado.valor;
+```
+
+El alias evalúa su objetivo una vez al ejecutarse (var en el módulo o
+cuerpo local, propiedad para un alias exportado dentro de namespace).
+Un alias de objeto conserva su identidad; un alias a un número guarda
+la instantánea. No es un import ESM vivo del objetivo ni genera un
+specifier. Se admiten nombres de namespace/enum locales y miembros
+exportados de valor conocidos de manera sintáctica, incluidas cadenas
+de alias a objetos namespace/enum. No se resuelven módulos, alias de
+tipo implícitos, propiedades ordinarias no demostrables ni ciclos.
+
+También se conservan en el AST y se borran:
+
+- `import type X = require("paquete")` (también exportado).
+- Los alias internos en cuerpos ambientales y `import X = require("paquete")`
+  dentro de un módulo ambiental literal.
+- `export = Identificador` o nombre cualificado en un módulo ambiental
+  literal, sin combinarlo con otras exportaciones explícitas.
+
+**Límites ESM:** `import = require` de ejecución y `export =` de ejecución
+se diagnostican, no se traducen a import/export default ni se introduce
+un puente Node-only createRequire. La forma interna `import type X = N.T`
+no es válida en TS 7; puede usarse un alias `type X = N.T`. La compatibilidad
+CJS, .d.ts y resolución entre módulos es posterior. En un alias interno
+no cualificado hacia un miembro exportado de un namespace fusionado se
+conserva la propiedad del objeto; en el caso de regresión documentado,
+TS 7.0.2 deja un identificador libre y su salida falla en ejecución.
+
+```sh
+npm run build
+node build/cli.js run examples/modulos-legacy-typescript/main.csc
+```
+
+Salida: `Módulos legacy TypeScript: 42, 40`.
+
+I.3 concluye el alcance sintáctico planificado, **no** la conformidad
+completa con TypeScript. Las funcionalidades pendientes y su fase de
+destino se mantienen en `compatibility/README.md`. El siguiente hito
+es I.4 (binder y checker base).
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

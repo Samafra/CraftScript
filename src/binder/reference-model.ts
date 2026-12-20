@@ -16,18 +16,61 @@ export interface BinderReference {
   readonly scopeId: BinderScopeId;
   readonly space: ReferenceSpace;
   readonly role: ReferenceRole;
-  /** Solo se liga la raíz; los segmentos restantes se conservan para I.4.C. */
+  /** Ruta sintáctica: la raíz conserva el enlace léxico I.4.B. */
   readonly path: readonly string[];
+  /** Una cola existe pero no se ha podido ligar completamente. */
   readonly qualifiedTailDeferred: boolean;
   readonly status: ReferenceStatus;
   /** En wrong-space identifica el candidato incompatible, no un enlace válido. */
   readonly symbolId: BinderSymbolId | null;
   readonly matchedSpace: BinderSpace | null;
   readonly declarationIndices: readonly number[];
+  /** Destino I.4.C, independiente del candidato léxico de la raíz. */
+  readonly target: ReferenceTarget;
+}
+
+/** No se inventan propiedades de instancias ni símbolos de módulos externos. */
+export type TargetStatus = 'resolved' | 'unresolved' | 'wrong-space' |
+  'deferred-external' | 'deferred-implicit' | 'deferred-member' | 'deferred-ambiguous' |
+  'missing-member' | 'private-member' | 'alias-cycle';
+
+export interface ReferenceSegment {
+  readonly name: string;
+  readonly range: Readonly<EcmaRange>;
+  /** Miembro/candidato directo, antes de seguir posibles alias. */
+  readonly symbolId: BinderSymbolId | null;
+  readonly targetSymbolId: BinderSymbolId | null;
+  readonly status: TargetStatus;
+}
+
+export interface ReferenceTarget {
+  readonly status: TargetStatus;
+  readonly role: ReferenceRole;
+  /** Espacio del último segmento, que puede diferir del de la raíz. */
+  readonly space: ReferenceSpace;
+  /** Solo se rellena cuando se liga un destino final concreto. */
+  readonly symbolId: BinderSymbolId | null;
+  readonly matchedSpace: BinderSpace | null;
+  readonly declarationIndices: readonly number[];
+  /** Restricción explícita type-only encontrada al seguir alias. */
+  readonly typeOnly: boolean;
+  /** Segmentos visitados, incluido el primero que no se pudo resolver. */
+  readonly segments: readonly ReferenceSegment[];
+  readonly failureIndex: number | null;
+  /** El fallo se originó en el destino de un alias, no en esta ruta. */
+  readonly failureViaAlias: boolean;
+}
+
+export interface AliasResolution {
+  readonly symbolId: BinderSymbolId;
+  readonly declarationIndex: number;
+  /** Conserva el alias declarado incluso cuando el destino es externo. */
+  readonly target: ReferenceTarget;
 }
 
 export interface ReferenceDiagnostic extends CompilerDiagnostic {
-  readonly code: 'BINDER_UNRESOLVED_REFERENCE' | 'BINDER_REFERENCE_WRONG_SPACE' | 'BINDER_INVALID_PREDICATE_PARAMETER';
+  readonly code: 'BINDER_UNRESOLVED_REFERENCE' | 'BINDER_REFERENCE_WRONG_SPACE' | 'BINDER_INVALID_PREDICATE_PARAMETER' |
+    'BINDER_MISSING_MEMBER' | 'BINDER_PRIVATE_MEMBER' | 'BINDER_TARGET_WRONG_SPACE' | 'BINDER_ALIAS_CYCLE';
   readonly phase: 'Binder';
   readonly filePath: string;
   readonly line: number;
@@ -44,7 +87,12 @@ export interface ReferenceOptions {
 
 export interface CompatibleResolution extends Omit<CompatibleBinding, 'diagnostics'> {
   readonly references: readonly BinderReference[];
+  readonly aliases: readonly AliasResolution[];
   readonly diagnostics: readonly (BinderDiagnostic | ReferenceDiagnostic)[];
   /** Solo identifica el nodo original de la raíz; no nombres de propiedad. */
   referenceOf(node: EcmaNode): BinderReference | undefined;
+  /** Consulta por identidad de un segmento visitado (incluye la raíz). */
+  segmentOf(node: EcmaNode): ReferenceSegment | undefined;
+  /** Un símbolo ambiguo puede contener varias declaraciones de alias. */
+  aliasOf(symbolId: BinderSymbolId, declarationIndex: number): AliasResolution | undefined;
 }

@@ -76,7 +76,7 @@ it('I.4.B: funciones, hoisting, parámetros no simples y arguments implícito',(
   assert.deepEqual(uses(r,'arguments').map(x=>x.status),['deferred-implicit','unresolved']);
 });
 
-it('I.4.B: namespaces fusionados y enum; la cola cualificada sigue pendiente',()=>{
+it('I.4.B: namespaces fusionados y enum; la raíz conserva su identidad en I.4.C',()=>{
   const r=analyze(`
     namespace N {const hidden=1;export const shared=42;export interface T{}}
     namespace N {export function f(){return shared+hidden;}}
@@ -89,7 +89,8 @@ it('I.4.B: namespaces fusionados y enum; la cola cualificada sigue pendiente',()
   assert.deepEqual(uses(r,'hidden').map(x=>x.status),['unresolved','resolved']);
   assert.deepEqual(kinds(r,uses(r,'A')[0]),['enum-member']);
   const q=uses(r,'N','namespace-qualifier')[0];
-  assert.deepEqual(q.path,['N','T']);assert.equal(q.qualifiedTailDeferred,true);
+  assert.deepEqual(q.path,['N','T']);assert.equal(q.qualifiedTailDeferred,false);
+  assert.equal(q.target.status,'resolved');
   assert.equal(q.matchedSpace,'namespace');assert.equal(q.status,'resolved');
   assert.deepEqual(uses(r,'T'),[]);assert.deepEqual(uses(r,'f'),[]);
 });

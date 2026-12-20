@@ -1,11 +1,12 @@
+import { aliasKey, resolveQualifiedReferences, type ReferenceSeed, type ReferenceWork } from './compatible-qualified.js';
 import { bindCompatibleProgram } from './compatible-binder.js';
 import { parseCompatibleSource } from '../parser/ecmascript-parser.js';
 import type { EcmaIdentifier, EcmaNode, EcmaProgram, EcmaRange, EcmaExportDeclaration } from '../parser/ecmascript-ast.js';
 import type { TsTypeReference, TsTypeQuery, TsComputedTypeKey, TsEntityNameReference,
-  TsTypePredicate, TsAmbientClassDeclaration } from '../parser/typescript-ast.js';
+  TsTypePredicate, TsAmbientClassDeclaration, TsImportEqualsDeclaration } from '../parser/typescript-ast.js';
 import type { BinderScope, BinderSpace, BinderSymbol } from './model.js';
 import type { BinderReference, CompatibleResolution, ReferenceDiagnostic, ReferenceOptions,
-  ReferenceRole, ReferenceSpace, ReferenceStatus } from './reference-model.js';
+  ReferenceRole, ReferenceSegment, ReferenceSpace, ReferenceStatus } from './reference-model.js';
 
 const spaces: readonly BinderSpace[] = ['value', 'type', 'namespace'];
 type NodeFields = EcmaNode & Record<string, unknown>;
@@ -23,10 +24,10 @@ function isNode(value: unknown): value is NodeFields {
 export function resolveCompatibleProgram(program: EcmaProgram, filePath: string,
   options: ReferenceOptions = {}): CompatibleResolution {
   const binding=bindCompatibleProgram(program,filePath);
-  const references: BinderReference[]=[];
-  const roots: EcmaIdentifier[]=[];
+  const works: ReferenceWork[]=[];
+  const aliasRoots=new Map<string,EcmaIdentifier>();
   const diagnostics: (typeof binding.diagnostics[number] | ReferenceDiagnostic)[]=[...binding.diagnostics];
-  const byNode=new WeakMap<EcmaNode,BinderReference>();
+  const seedsByNode=new WeakMap<EcmaNode,ReferenceSeed>();
   // Cada función no flecha introduce arguments implícito, sin crear
   // un símbolo ficticio; las flechas conservan el entorno exterior.
   const argumentsScopes=new Set<number>();
@@ -54,9 +55,10 @@ export function resolveCompatibleProgram(program: EcmaProgram, filePath: string,
     }
   }
 
-  function record(ids: readonly EcmaIdentifier[], requested: ReferenceSpace, role: ReferenceRole): void {
+  function record(ids: readonly EcmaIdentifier[], requested: ReferenceSpace, role: ReferenceRole,
+    targetRole: ReferenceRole=role): void {
     const root=ids[0];
-    if(!root||byNode.has(root)) return;
+    if(!root||seedsByNode.has(root)) return;
     const scopeId=binding.scopeOf(root);
     if(scopeId===undefined) throw new Error('Referencia sin ámbito del binder: '+root.name);
     let found: Match|undefined, wrong: BinderSymbol|undefined;
@@ -86,13 +88,13 @@ export function resolveCompatibleProgram(program: EcmaProgram, filePath: string,
     const status: ReferenceStatus=found?
       (found.indices.some(i=>found!.symbol.declarations[i].alias)?'deferred-alias':'resolved'):
       implicit?'deferred-implicit':wrong?'wrong-space':'unresolved';
-    const reference: BinderReference=Object.freeze({
-      id:references.length,name:root.name,range:range(root),scopeId,space:requested,role,
+    const reference: ReferenceSeed=Object.freeze({
+      id:works.length,name:root.name,range:range(root),scopeId,space:requested,role,
       path:Object.freeze(ids.map(n=>n.name)),qualifiedTailDeferred:ids.length>1,status,
       symbolId:found?.symbol.id??(implicit?null:wrong?.id??null),matchedSpace:found?.space??null,
       declarationIndices:Object.freeze(found?.indices??[]),
     });
-    references.push(reference);roots.push(root);byNode.set(root,reference);
+    works.push({reference,nodes:ids,targetRole});seedsByNode.set(root,reference);
     let code: ReferenceDiagnostic['code']|undefined;
     if(role==='predicate'&&!found) code='BINDER_INVALID_PREDICATE_PARAMETER';
     else if(definiteWrong||(options.strictLocal&&status==='wrong-space')) code='BINDER_REFERENCE_WRONG_SPACE';
@@ -108,6 +110,26 @@ export function resolveCompatibleProgram(program: EcmaProgram, filePath: string,
   function children(n: NodeFields, skip: readonly string[]=[]): void {
     for(const [key,value] of Object.entries(n)) if(!skip.includes(key)) walk(value);
   }
+  /** Ruta de puntos sin evaluaciones intermedias. Las claves calculadas,
+   * privadas o receptores arbitrarios siguen el recorrido ordinario. */
+  function memberPath(value:unknown): EcmaIdentifier[]|undefined {
+    const tail:EcmaIdentifier[]=[];
+    let current=value;
+    while(isNode(current)&&current.kind==='MemberExpression'&&!current.computed&&
+      isNode(current.property)&&current.property.kind==='Identifier') {
+      tail.push(current.property as unknown as EcmaIdentifier);current=current.object;
+    }
+    if(!isNode(current)||current.kind!=='Identifier') return;
+    tail.push(current as unknown as EcmaIdentifier);return tail.reverse();
+  }
+  function member(value:NodeFields, role:'read'|'write'|'read-write'):void {
+    const ids=memberPath(value);
+    if(ids) {
+      const lexicalRole=typeKeyDepth?'computed-type-key':'read';
+      record(ids,'value',lexicalRole,typeKeyDepth?'computed-type-key':role);return;
+    }
+    walk(value.object);if(value.computed) walk(value.property);
+  }
   // Un destino de asignación no convierte en escritura su receptor ni
   // su índice (obj[key]); los defaults son también lecturas.
   function target(value: unknown, role: 'write'|'read-write'): void {
@@ -115,6 +137,7 @@ export function resolveCompatibleProgram(program: EcmaProgram, filePath: string,
     if(!isNode(value)) return;
     switch(value.kind) {
       case 'Identifier': record([value as unknown as EcmaIdentifier],'value',role);return;
+      case 'MemberExpression':member(value,role);return;
       case 'ArrayPattern': target(value.elements,role);return;
       case 'ObjectPattern': target(value.properties,role);return;
       case 'Property': if(value.computed) walk(value.key);target(value.value,role);return;
@@ -147,7 +170,7 @@ export function resolveCompatibleProgram(program: EcmaProgram, filePath: string,
       case 'PrivateIdentifier':case 'MetaProperty':case 'BreakStatement':case 'ContinueStatement':
       case 'ImportDeclaration':case 'ExportAllDeclaration':case 'TsExternalModuleReference':return;
       case 'LabeledStatement':walk(n.body);return;
-      case 'MemberExpression':walk(n.object);if(n.computed) walk(n.property);return;
+      case 'MemberExpression':member(n,'read');return;
       case 'Property':case 'ObjectMethod':case 'MethodDefinition':case 'PropertyDefinition':
         if(n.computed) walk(n.key);children(n,['key']);return;
       case 'TsClassPropertySignature':case 'TsClassMethodSignature':case 'TsClassMethodOverload':
@@ -193,6 +216,14 @@ export function resolveCompatibleProgram(program: EcmaProgram, filePath: string,
           const entity=n.target as unknown as TsEntityNameReference;
           record(entity.name,n.kind==='TsExportAssignment'?'any':entity.name.length>1?'namespace':'any',
             n.kind==='TsExportAssignment'?'export-assignment':'alias-target');
+          if(n.kind==='TsImportEqualsDeclaration') {
+            const node=n as unknown as TsImportEqualsDeclaration;
+            const symbolId=binding.symbolOfDeclaration(node.id);
+            if(symbolId!==undefined) {
+              const index=binding.symbols[symbolId].declarations.findIndex(d=>d.alias&&d.range.start===node.id.start);
+              if(index>=0) aliasRoots.set(aliasKey(symbolId,index),entity.name[0]);
+            }
+          }
         }
         return;
       }
@@ -222,18 +253,30 @@ export function resolveCompatibleProgram(program: EcmaProgram, filePath: string,
   // no garantiza el orden de origen. Numerar finalmente por rango hace
   // estable la presentación CLI y la navegación de referencias.
   const finalIds: number[]=[];
-  references.sort((a,b)=>a.range.start-b.range.start||a.range.end-b.range.end||a.id-b.id);
-  const ordered=references.map((reference,id)=>{
-    finalIds[reference.id]=id;
-    const final=Object.freeze({...reference,id});
-    byNode.set(roots[reference.id],final);
-    return final;
+  works.sort((a,b)=>a.reference.range.start-b.reference.range.start||
+    a.reference.range.end-b.reference.range.end||a.reference.id-b.reference.id);
+  const orderedWorks=works.map((work,id)=>{
+    finalIds[work.reference.id]=id;
+    return {...work,reference:Object.freeze({...work.reference,id})};
+  });
+  const qualified=resolveQualifiedReferences(binding,orderedWorks,aliasRoots,options);
+  const byNode=new WeakMap<EcmaNode,BinderReference>();
+  const bySegment=new WeakMap<EcmaNode,ReferenceSegment>();
+  const ordered=orderedWorks.map((work,i)=>{
+    const target=qualified.targets[i];
+    const reference:BinderReference=Object.freeze({...work.reference,target,
+      qualifiedTailDeferred:work.nodes.length>1&&target.status!=='resolved'});
+    byNode.set(work.nodes[0],reference);
+    target.segments.forEach((s,index)=>bySegment.set(work.nodes[index],s));
+    return reference;
   });
   const orderedDiagnostics=diagnostics.map(d=>'referenceId' in d?
     Object.freeze({...d,referenceId:finalIds[d.referenceId]}):d);
+  orderedDiagnostics.push(...qualified.diagnostics);
   orderedDiagnostics.sort((a,b)=>a.range.start-b.range.start||a.range.end-b.range.end);
-  return Object.freeze({...binding,references:Object.freeze(ordered),
-    diagnostics:Object.freeze(orderedDiagnostics),referenceOf:(node: EcmaNode)=>byNode.get(node)});
+  return Object.freeze({...binding,references:Object.freeze(ordered),aliases:qualified.aliases,
+    diagnostics:Object.freeze(orderedDiagnostics),referenceOf:(node: EcmaNode)=>byNode.get(node),
+    segmentOf:(node:EcmaNode)=>bySegment.get(node),aliasOf:qualified.aliasOf});
 }
 
 /** Entrada unitaria sin acceso al host, idéntica gramática a bindSource. */

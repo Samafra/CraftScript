@@ -92,9 +92,11 @@ function containsParameterExpression(n:EcmaPatternElement|EcmaRestElement|null):
 }
 
 /** Namespace ambiental: no genera JS pero puede describir un valor.
- * No presume un valor para un namespace compuesto solo de tipos/aliases. */
+ * Un import = exportado no type-only aporta el lado de valor del
+ * namespace, aunque el miembro alias termine nombrando solo un tipo. */
 function ambientNamespaceValue(n:TsNamespaceDeclaration):boolean {
   return namespaceStatements(n).some(s=>s.kind==='TsNamespaceDeclaration'?ambientNamespaceValue(s):
+    s.kind==='TsImportEqualsDeclaration'?s.exported&&!s.typeOnly:
     ['TsAmbientVariableDeclaration','TsAmbientFunctionDeclaration','TsAmbientClassDeclaration','TsEnumDeclaration'].includes(s.kind));
 }
 

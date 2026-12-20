@@ -393,6 +393,19 @@ assert.deepEqual(resolved.references.map(r=>[r.matchedSpace,r.status]),[['type',
 assert.deepEqual(resolved.diagnostics,[]);
 assert.equal(JSON.stringify(resolved),JSON.stringify(resolveCompatibleSource(referenceSource,'virtual.csc',{strictLocal:true})));
 assert.equal(JSON.stringify(resolved),JSON.stringify(compatible.resolveSource(referenceSource,'virtual.csc',{strictLocal:true})));
+const qualifiedSource='namespace N{export class C{} export const x=42;} import A=N;type T=A.C;const result=A.x;';
+const qualified=compatible.resolveSource(qualifiedSource,'virtual.csc',{strictLocal:true});
+assert.deepEqual(qualified.diagnostics,[]);
+assert.equal(qualified.aliases.length,1);
+assert.equal(qualified.aliasOf(qualified.aliases[0].symbolId,qualified.aliases[0].declarationIndex),qualified.aliases[0]);
+for(const [p,space,name] of [['A.C','type','C'],['A.x','value','x']]) {
+  const ref=qualified.references.find(r=>r.path.join('.')===p);
+  assert.equal(ref.target.status,'resolved');
+  assert.equal(ref.target.matchedSpace,space);
+  assert.equal(qualified.symbols[ref.target.symbolId].name,name);
+}
+const cyclic=compatible.resolveSource('declare module "vendor" { import A=B;import B=A;export = A; }','virtual.csc');
+assert.deepEqual(cyclic.diagnostics.map(d=>d.code),['BINDER_ALIAS_CYCLE','BINDER_ALIAS_CYCLE']);
 assert.equal(compatible.profile, 'compatible');
 const entryJs = resolve('i2j-main.mjs');
 const depJs = resolve('i2j-dep.mjs');
@@ -456,7 +469,7 @@ process.stdout.write('API OK');
   writeFileSync(typed, `
 import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram,
   scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType, type ScannedToken,
-  type CompatibleResolution, type BinderReference, type ReferenceOptions,
+  type CompatibleResolution, type BinderReference, type ReferenceOptions, type ReferenceTarget, type ReferenceSegment, type AliasResolution, type TargetStatus,
   type EcmaEmitOptions, type EcmaEmitResult, type EcmaSourceEmission, type TsType, type TsTypeAnnotation, type TsParameterSyntax,
   type TsTypeParameterList, type TsTypeParameter, type TsTypeArgumentList, type TsInstantiationExpression, type TsTypeParameterModifier,
   type TsAsExpression, type TsSatisfiesExpression, type TsTypeAssertion, type TsNonNullExpression, type TsConstType,
@@ -639,6 +652,10 @@ const resolvedModel: CompatibleResolution = compatible.resolveSource('const x=42
 const resolvedDirect: CompatibleResolution = resolveCompatibleSource('const x=42;x;', 'virtual.csc');
 const resolvedAst: CompatibleResolution = resolveCompatibleProgram(parseTypeScriptSource('const x=42;x;', 'virtual.csc'), 'virtual.csc');
 const resolvedReference: BinderReference = resolvedModel.references[0];
+const resolvedTarget: ReferenceTarget = resolvedReference.target;
+const resolvedSegment: ReferenceSegment = resolvedTarget.segments[0];
+const resolvedStatus: TargetStatus = resolvedTarget.status;
+const resolvedAlias: AliasResolution | undefined = resolvedModel.aliasOf(0,0);
 const boundScope: BinderScope = bound.scopes[bound.rootScopeId];
 const boundSymbol: BinderSymbol | undefined = bound.ownSymbol(boundScope.id,'X',binderSpace);
 const boundDiagnostics: readonly BinderDiagnostic[] = bound2.diagnostics;
@@ -1286,6 +1303,23 @@ main();\n`);
   assert.equal(strictRefs.status,1);
   assert.equal(JSON.parse(strictRefs.stdout).diagnostics[0].code,'BINDER_UNRESOLVED_REFERENCE');
   assert.equal(successful(run('run',refsMain),'ejemplo referencias instalado').trim(),'42');
+  const qualifiedDir=join(workspace,'compatible-qualified');
+  mkdirSync(qualifiedDir);
+  for(const name of ['craftscript.json','main.csc']) {
+    writeFileSync(join(qualifiedDir,name),readFileSync(join(root,'examples','miembros-compatible',name)));
+  }
+  const qualifiedMain=join(qualifiedDir,'main.csc');
+  const qualified=JSON.parse(successful(run('check',qualifiedMain,'--references'),'miembros CLI instalado'));
+  assert.deepEqual(qualified.diagnostics,[]);
+  assert.equal(qualified.aliases.length,2);
+  assert.ok(qualified.aliases.every(a=>a.target.status==='resolved'));
+  assert.equal(qualified.aliases[0].target.symbolId,qualified.aliases[1].target.symbolId);
+  for(const p of ['Publico.Tipo','Publico.doble']) {
+    const member=qualified.references.find(r=>r.path.join('.')===p);
+    assert.equal(member.target.status,'resolved');
+    assert.equal(member.qualifiedTailDeferred,false);
+  }
+  assert.equal(successful(run('run',qualifiedMain),'ejemplo miembros instalado').trim(),'42');
   return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 

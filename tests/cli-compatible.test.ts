@@ -626,3 +626,26 @@ it('I.4.B: CLI --references opt-in, mundo cerrado y flags incompatibles',()=>fix
   assert.equal(native.status,1);assert.match(native.stderr,/perfil compatible/);
   clean(temp);
 }));
+
+it('I.4.C: CLI --references muestra miembros, alias y origen del diagnóstico; check habitual intacto',()=>fixture((dir,project,temp)=>{
+  const main=join(project,'main.csc');
+  file(main,'namespace N{export const x=42;const secret=1;} import A=N;const n=A.x;const bad=N.secret;');
+  const inspected=craft(dir,temp,'check',main,'--references');
+  assert.equal(inspected.status,0,inspected.stderr);
+  const model=JSON.parse(inspected.stdout);
+  assert.equal(model.aliases.length,1);
+  assert.equal(model.aliases[0].target.status,'resolved');
+  const target=model.references.find((r:{path:string[]})=>r.path.join('.')==='A.x').target;
+  assert.equal(model.symbols[target.symbolId].name,'x');
+  assert.equal(model.references.find((r:{path:string[]})=>r.path.join('.')==='N.secret').target.status,'private-member');
+  const strict=craft(dir,temp,'check',main,'--references','--strict-local');
+  assert.equal(strict.status,1,strict.stderr);
+  assert.equal(JSON.parse(strict.stdout).diagnostics[0].code,'BINDER_PRIVATE_MEMBER');
+  assert.equal(craft(dir,temp,'check',main,'--diagnostics-json').status,0);
+  file(main,'declare module "vendor" {import A=B;import B=A;export = A;}');
+  const cycle=craft(dir,temp,'check',main,'--references');
+  assert.equal(cycle.status,1,cycle.stderr);
+  assert.deepEqual(JSON.parse(cycle.stdout).diagnostics.map((d:{code:string})=>d.code),Array(2).fill('BINDER_ALIAS_CYCLE'));
+  assert.equal(craft(dir,temp,'check',main,'--diagnostics-json').status,0);
+  clean(temp);
+}));

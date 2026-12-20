@@ -1052,6 +1052,45 @@ emisor, linker ni checker nativo. API y CLI --references son opt-in;
 check --symbols sigue devolviendo solamente declaraciones.
 
 
+### 2.33 Miembros cualificados y alias locales compatibles (I.4.C)
+
+`compatible-qualified.ts` ejecuta la segunda pasada después de ordenar
+las referencias léxicas por origen. Conserva los IDs de raíz y añade
+`ReferenceTarget`, `ReferenceSegment` y `AliasResolution`, inmutables
+y consultables por identidad. Las rutas estáticas de puntos (incluidas
+lecturas/escrituras y claves estáticas de firmas) no convierten sus
+nombres de propiedad en usos léxicos separados. Las claves calculadas,
+receptores no nominales y propiedades privadas JS mantienen el recorrido
+ordinario.
+
+La búsqueda de miembros utiliza un índice por símbolo propietario de
+las tablas namespace-exports/enum-members y de los nombres privados
+de cuerpos namespace. No asciende por padres, no selecciona
+arbitrariamente entre tablas/contribuciones ambiguas y verifica el
+espacio de cada segmento. El destino terminal conserva únicamente
+las contribuciones compatibles. Los namespaces ambientales con import =
+exportado no type-only presentan un lado de valor; se verifica por
+separado el espacio real de ese miembro alias. Las clases/funciones
+fusionadas no ofrecen información completa de propiedades ordinarias.
+
+Los alias internos reutilizan sus referencias léxicas registradas en
+la primera pasada. Un DFS iterativo con pila explícita, memoización
+por declaración y detección de dependencias activas resuelve cadenas
+sin recursión proporcional a su longitud. Solo los participantes de
+un ciclo reciben diagnóstico de ciclo; los dependientes conservan el
+estado sin inventar destinos. Se distinguen alias de tipo, miembros
+privados, ausentes, ambiguos, ordinarios y módulos externos diferidos.
+Los diagnósticos de mundo cerrado apuntan al rango del segmento que
+falla, sin duplicar errores que se originan en otro alias.
+
+La API no consulta el host ni el linker, no modifica AST, emisión,
+Vite, LSP ni la comprobación histórica. El modelo no representa
+propiedades de tipos/instancias, evaluación de índices, ampliaciones
+globales/externas ni destinos interarchivo; I.4.D preparará el enlace
+semántico ESM local utilizando IDs por unidad, no IDs globales
+inventados.
+
+
 ## 3. Estructura del Repositorio
 
 ```text

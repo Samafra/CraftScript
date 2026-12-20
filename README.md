@@ -1359,6 +1359,50 @@ LSP no activan esta fase. Miembros, objetivos de alias, librerías,
 TDZ, legalidad de tipos y asignabilidad siguen pendientes.
 
 
+### Miembros cualificados y alias locales compatibles (I.4.C)
+
+La misma API de I.4.B y `check --references` añaden a cada referencia
+`target`: destino final, espacio y contribuciones seleccionadas,
+rol de acceso, segmentos con rangos, estado y primer segmento que falla.
+`symbolId`, `matchedSpace`, `declarationIndices` y `status` en la raíz
+siguen describiendo **el candidato léxico** de I.4.B, no el destino;
+un alias con raíz `deferred-alias` puede tener `target.status === 'resolved'`.
+`qualifiedTailDeferred` indica ahora si la cola no quedó completamente
+ligada. Las rutas de puntos en expresiones de valor conservan el rol de
+lectura de su raíz y el rol de lectura/escritura del miembro en target.
+
+- Se buscan únicamente miembros en tablas compartidas de exports de
+  namespaces y miembros de enums; nunca los privados ni los padres de
+  la tabla. El espacio terminal de N.T como tipo es type, no namespace.
+- `aliases` registra cada declaración de alias con su destino final;
+  `aliasOf(symbolId, declarationIndex)` consulta por ID local.
+  `segmentOf(node)` consulta el segmento visitado por identidad del AST;
+  `referenceOf(node)` sigue siendo exclusivo de la raíz.
+- Un destino no ligado conserva un estado explícito: externo, implícito,
+  propiedad ordinaria pendiente, ambiguo, ausente, privado, incompatible
+  o ciclo. Los ciclos de alias se diagnostican en sus participantes; los
+  errores propagados se identifican con `failureViaAlias`.
+- `--strict-local` añade diagnósticos de miembros no declarados,
+  privados y espacios terminales incompatibles. Es una inspección de
+  mundo cerrado: no afirma que no existan miembros por ampliaciones
+  externas o propiedades de prototipo. Se conservan las restricciones
+  inequívocas de alias type-only sin activar el checker.
+
+```bash
+node build/cli.js check examples/miembros-compatible/main.csc --references
+node examples/miembros-compatible/inspect.mjs
+node build/cli.js run examples/miembros-compatible/main.csc
+```
+
+Salida del inspector: `Resolución I.4.C: miembros y alias locales correctos.`
+La ejecución imprime 42. Las propiedades de instancias/estáticos de
+clases, claves calculadas de ECMAScript, imports externos y enlace
+entre archivos siguen pendientes. No se resuelven tipos estructurales,
+inferencia ni asignabilidad; tampoco se amplía la gramática legacy
+de I.3.M. El check/run/build habituales, Vite y LSP mantienen el
+comportamiento anterior.
+
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

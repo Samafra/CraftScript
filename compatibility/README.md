@@ -366,7 +366,14 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
   API y CLI --references con --strict-local opcional; comparación TS
   7.0.2, pruebas de identidad y paquetes. Raíces cualificadas, alias e
   implícitos conservados; no se resuelven miembros ni globales externos.
-- **I.4.C (siguiente propuesta) — Miembros cualificados y alias locales:**
-  utilizar tablas compartidas, distinguir exportaciones y miembros privados,
-  seguir alias internos con detección de ciclos; preparar enlace de símbolos
-  entre módulos sin activar todavía el checker ni resolver paquetes externos.
+- **I.4.C — Miembros cualificados y alias locales:** tablas compartidas
+  namespace/enum, exportaciones privadas vs públicas y espacios finales;
+  rutas estáticas de puntos, referencias y destinos inmutables por
+  identidad; alias internos memoizados y ciclos con pila iterativa,
+  externos/ambigüedades/propiedades ordinarias diferidos. API/CLI
+  --references, pruebas TS 7.0.2 y paquetes; sin checker ni enlace interarchivo.
+- **I.4.D (siguiente propuesta) — Enlace semántico de módulos locales:**
+  conectar símbolos exportados e importados de archivos ESM locales
+  usando identidades por unidad; distinguir import/export type,
+  reexports y ciclos de módulos, sin resolver todavía paquetes y
+  librerías externas ni activar el checker.

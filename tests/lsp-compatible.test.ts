@@ -453,3 +453,19 @@ it('I.3.J: LSP diagnostica sobrecargas sin implementación y recupera consumidor
   assert.deepEqual(diagnostics(recovered,dep),[]);
   assert.deepEqual(diagnostics(recovered,main),[]);
 }));
+
+it('I.3.K: LSP valida enum fusionado en buffers y recupera consumidores', async () => fixture(async (dir,c) => {
+  const main=join(dir,'main.csc'), dep=join(dir,'dep.csc');
+  file(join(dir,'craftscript.json'),compatible);
+  const source='import {Status} from "./dep.csc"; const result=Status.Done;';
+  const valid='export enum Status{Start=21} export enum Status{Done=Start*2}';
+  file(main,source);file(dep,valid);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(main,source)),main),[]);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(dep,valid)),dep),[]);
+  const messages=await c.batch(()=>c.change(dep,'export enum Status{Start="x",Done}'));
+  assert.equal(diagnostics(messages,dep)[0].code,'PARSER_ERROR');
+  assert.equal(diagnostics(messages,main)[0].code,'PARSER_ERROR');
+  const recovered=await c.batch(()=>c.change(dep,valid));
+  assert.deepEqual(diagnostics(recovered,dep),[]);
+  assert.deepEqual(diagnostics(recovered,main),[]);
+}));

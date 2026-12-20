@@ -295,6 +295,19 @@ assert.deepEqual([...overloadModule.exports.keys()], ['f','C','result']);
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(overloadModule.code))).result, 42);
 assert.deepEqual(overloadModule.map.sourcesContent, [overloadSource]);
 assert.throws(() => parseEcmaSource(overloadSource, 'virtual.csc'), CraftError);
+const enumSource = 'export enum Status{Start=21} export enum Status{Done=Start*2} export declare enum Invisible{A=1} export const result=Status.Done;';
+const enumAst = parseTypeScriptSource(enumSource, 'virtual.csc');
+assert.equal(enumAst.body[0].kind, 'TsEnumDeclaration');
+assert.equal(enumAst.body[0].members[0].kind, 'TsEnumMember');
+const enumModule = createCompatibleCompiler().compileSource(enumSource, 'virtual.csc');
+assert.deepEqual([...enumModule.exports.keys()], ['Status','result']);
+const enumInstance = await import('data:text/javascript,' + encodeURIComponent(enumModule.code));
+assert.equal(enumInstance.result, 42);
+assert.equal(enumInstance.Status[42], 'Done');
+assert.deepEqual(enumModule.map.sourcesContent, [enumSource]);
+assert.throws(() => parseEcmaSource(enumSource, 'virtual.csc'), CraftError);
+assert.throws(() => parseTypeScriptSource('const enum E{A}', 'virtual.csc'), CraftError);
+
 
 
 const genericScanner = createContextualScanner('<<T>>=x', 'virtual.csc');
@@ -434,6 +447,7 @@ import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadPr
   type TsAsExpression, type TsSatisfiesExpression, type TsTypeAssertion, type TsNonNullExpression, type TsConstType,
   type TsAssertionExpression, type TsReturnType, type TsReturnTypeAnnotation, type TsTypePredicate,
   type TsClassModifier, type TsClassMemberSyntax, type TsClassPropertySignature, type TsClassMethodSignature,
+  type TsEnumDeclaration, type TsEnumMember,
   type TsFunctionOverloadDeclaration, type TsClassMethodOverload, type TsParameterProperty, type TsParameterPropertyModifier,
   type TsAmbientVariableDeclaration, type TsAmbientFunctionDeclaration, type TsAmbientClassDeclaration, type TsAmbientVariable, type TsAmbientDeclaration,
   type TsIndexedAccessType, type TsTypeOperator, type TsTypeQuery, type TsImportType, type TsImportTypeAttributes,
@@ -584,6 +598,12 @@ if (constructorSignature.kind !== 'TsClassMethodOverload' || constructorImpl.kin
 const typedConstructorSignature: TsClassMethodOverload = constructorSignature;
 const parameterProperty: TsParameterProperty | undefined = constructorImpl.value.params[0].parameterProperty;
 const propertyModifiers: TsParameterPropertyModifier[] | undefined = parameterProperty?.modifiers;
+const enumTree = parseTypeScriptSource('export enum Status{Start=21,Done=Start*2}', 'virtual.csc');
+const enumDecl = enumTree.body[0];
+if (enumDecl.kind !== 'TsEnumDeclaration') throw Error('enum');
+const typedEnum: TsEnumDeclaration = enumDecl;
+const typedEnumMember: TsEnumMember = typedEnum.members[1];
+
 
 
 const ast: EcmaProgram = parseEcmaSource('const n=2 ** 3;', 'virtual.ts');
@@ -865,6 +885,17 @@ const overloadOutput = Array.isArray(overloadOutputs) ? overloadOutputs[0] : ove
 const overloadChunk = overloadOutput.output.find(file => file.type === 'chunk');
 assert.ok(overloadChunk.map.sourcesContent.includes(overloadSource));
 assert.equal((await import('data:text/javascript,' + encodeURIComponent(overloadChunk.code))).result, 42);
+const enumSource = 'import {Status} from "./dep.csc"; export const result=Status.Done; export const reverse=Status[42];';
+writeFileSync(join(root, 'main.csc'), enumSource);
+writeFileSync(join(root, 'dep.csc'), 'export enum Status{Start=21} export enum Status{Done=Start*2}');
+const enumOutputs = await build(config);
+const enumOutput = Array.isArray(enumOutputs) ? enumOutputs[0] : enumOutputs;
+const enumChunk = enumOutput.output.find(file => file.type === 'chunk');
+assert.ok(enumChunk.map.sourcesContent.includes(enumSource));
+const enumInstance = await import('data:text/javascript,' + encodeURIComponent(enumChunk.code));
+assert.equal(enumInstance.result, 42);
+assert.equal(enumInstance.reverse, 'Done');
+
 
 
 
@@ -1165,7 +1196,20 @@ main();\n`);
   assert.equal(successful(node([join(overloadOut, 'main.mjs')], workspace), 'JS de sobrecargas instalado').trim(), expectedOverload);
   assert.deepEqual(JSON.parse(readFileSync(join(overloadOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(overloadMain, 'utf8')]);
   assert.match(readFileSync(join(overloadOut, 'main.mjs'), 'utf8'), /this[.]valor = valor;/);
-  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain };
+  const enumDir = join(workspace, 'compatible-enums');
+  mkdirSync(enumDir);
+  for (const name of ['craftscript.json', 'main.csc', 'modelo.csc']) {
+    writeFileSync(join(enumDir, name), readFileSync(join(root, 'examples', 'enumeraciones-typescript', name)));
+  }
+  const enumMain = join(enumDir, 'main.csc');
+  const expectedEnum = 'Enumeraciones TypeScript: 42, Procesado, ok';
+  assert.equal(successful(run('run', enumMain), 'ejemplo enum instalado').trim(), expectedEnum);
+  const enumOut = join(workspace, 'enum-output');
+  successful(run('build', enumMain, '-o', enumOut), 'build enum instalado');
+  assert.equal(successful(node([join(enumOut, 'main.mjs')], workspace), 'JS de enum instalado').trim(), expectedEnum);
+  assert.deepEqual(JSON.parse(readFileSync(join(enumOut, 'main.mjs.map'), 'utf8')).sourcesContent, [readFileSync(enumMain, 'utf8')]);
+  assert.ok(!readFileSync(join(enumOut, 'modelo.mjs'), 'utf8').includes('Externo'));
+  return { main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 
 function smokeVsix(extensionRoot, workspace, fixture) {
@@ -1187,6 +1231,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const typeModuleUri = pathToFileURL(fixture.typeModuleMain).href;
   const declarationsUri = pathToFileURL(fixture.declarationsMain).href;
   const overloadUri = pathToFileURL(fixture.overloadMain).href;
+  const enumUri = pathToFileURL(fixture.enumMain).href;
   const badUri = pathToFileURL(fixture.bad).href;
   const badDefaultUri = pathToFileURL(fixture.badDefault).href;
   const badCallbackUri = pathToFileURL(fixture.badCallback).href;
@@ -1232,6 +1277,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
       open(typeModuleUri, readFileSync(fixture.typeModuleMain, 'utf8')),
       open(declarationsUri, readFileSync(fixture.declarationsMain, 'utf8')),
       open(overloadUri, readFileSync(fixture.overloadMain, 'utf8')),
+      open(enumUri, readFileSync(fixture.enumMain, 'utf8')),
       open(dependencyUri, 'export const other=1;'),
       { jsonrpc: '2.0', method: 'textDocument/didChange', params: {
         textDocument: { uri: dependencyUri }, contentChanges: [{ text: 'export const factor=2;' }],
@@ -1296,6 +1342,7 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   assert.deepEqual(diagnostics(typeModuleUri), []);
   assert.deepEqual(diagnostics(declarationsUri), []);
   assert.deepEqual(diagnostics(overloadUri), []);
+  assert.deepEqual(diagnostics(enumUri), []);
   assert.deepEqual(responses.find(r => r.id === 11)?.error?.data, fixture.blockedDiagnostic);
   const compatibleHistory = responses.filter(r =>
     r.method === 'textDocument/publishDiagnostics' && r.params.uri === compatibleUri).map(r => r.params.diagnostics);

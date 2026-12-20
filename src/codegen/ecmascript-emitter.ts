@@ -7,6 +7,9 @@ import type {
   EcmaPatternElement, EcmaProgram, EcmaRange, EcmaRestElement, EcmaSpread,
   EcmaStatement, EcmaStringLiteral, EcmaTemplate, EcmaVariableDeclaration,
 } from '../parser/ecmascript-ast.js';
+import type { TsEnumDeclaration } from '../parser/typescript-ast.js';
+import { validateEcmaEarlyErrors } from '../parser/ecmascript-early-errors.js';
+import { enumMemberName, type EnumPlan } from '../parser/typescript-enums.js';
 import { constructorInitialization } from '../parser/typescript-runtime.js';
 import { parseEcmaSource, parseTypeScriptSource } from '../parser/ecmascript-parser.js';
 import { CraftError } from '../utils/errors.js';
@@ -47,6 +50,7 @@ export interface EcmaSourceEmission extends EcmaEmitResult {
  * solicitudes ESM. Mantener la barrera de directivas al borrarlas. */
 function erasedStatement(node: EcmaStatement): boolean {
   return node.kind === 'TsTypeAliasDeclaration' || node.kind === 'TsInterfaceDeclaration' ||
+    (node.kind === 'TsEnumDeclaration' && node.ambient) ||
     node.kind === 'TsFunctionOverloadDeclaration' || node.kind === 'TsAmbientVariableDeclaration' || node.kind === 'TsAmbientFunctionDeclaration' || node.kind === 'TsAmbientClassDeclaration' ||
     ((node.kind === 'ImportDeclaration' || node.kind === 'ExportNamedDeclaration' || node.kind === 'ExportAllDeclaration') && !!node.typeOnly);
 }
@@ -61,6 +65,9 @@ class EcmaEmitter {
   private generatedLine = 0;
   private generatedColumn = 0;
   private indent = 0;
+  private program!: EcmaProgram;
+  private enumPlans?: ReadonlyMap<TsEnumDeclaration,EnumPlan>;
+  private enumReferenceContext?: { name: string; references: ReadonlySet<EcmaIdentifier> };
   // La inserción pertenece a una lista concreta del AST; las clases y
   // funciones anidadas no heredan las asignaciones del constructor.
   private readonly constructorAssignments = new Map<readonly EcmaStatement[], { index: number; names: EcmaIdentifier[] }>();
@@ -71,6 +78,7 @@ class EcmaEmitter {
     if (program.kind !== 'Program' || program.sourceType !== 'module') {
       this.fail(program, 'Se esperaba un AST de módulo ECMAScript');
     }
+    this.program = program;
     this.statements(program.body);
     const output = options.outputFile ?? basename(this.filePath, extname(this.filePath)) + '.mjs';
     return {
@@ -372,9 +380,64 @@ class EcmaEmitter {
     this.write('}');
   }
 
+  /** TypeScript usa un objeto ordinario y un IIFE por declaración.
+   * Las fusiones reutilizan el binding sin repetirlo. La asignación
+   * inversa se crea solo para números/valores calculados numéricos. */
+  private enumDeclaration(node: TsEnumDeclaration): void {
+    // Solo los programas con enum ordinarios necesitan recalcular el plan
+    // al emitir. El AST es portable e inmutable; no hay caché oculta.
+    this.enumPlans ??= validateEcmaEarlyErrors(this.program,(at,message)=>this.fail(at,message),true);
+    const plan=this.enumPlans.get(node);
+    if (!plan || node.ambient) this.fail(node,'No se encontró el plan de una enumeración con valor');
+    if (plan.emitBinding) {
+      if (node.exported) this.write('export ');
+      this.write(plan.topLevel?'var ':'let ');
+      this.name(node.id);
+      this.write(';\n');
+      this.lineIndent();
+    }
+    const raw=node.id.raw;
+    this.write('(function(');
+    this.name(node.id);
+    this.write(') {');
+    if (plan.members.length) {
+      this.write('\n');
+      this.indent++;
+      for (const {member,constant,references} of plan.members) {
+        this.lineIndent();
+        this.mark(member);
+        const key=JSON.stringify(enumMemberName(member));
+        const reverse=typeof constant!=='string';
+        if (reverse) this.write(raw+'[');
+        this.write(raw+'[');
+        this.mark(member.key);
+        this.write(key+'] = ');
+        if (constant!==undefined) {
+          this.mark(member.initializer??member.key);
+          // Usar el mismo espaciado unario que el emisor ECMAScript
+          // para que la salida pueda reemitirse sin cambios.
+          const encoded=typeof constant==='number'?String(constant):JSON.stringify(constant);
+          this.write(typeof constant==='number'&&encoded.startsWith('-')?'- '+encoded.slice(1):encoded);
+        } else {
+          if (!member.initializer) this.fail(member,'Falta inicializador enum calculado');
+          const outer=this.enumReferenceContext;
+          this.enumReferenceContext={name:raw,references};
+          try { this.expression(member.initializer); }
+          finally { this.enumReferenceContext=outer; }
+        }
+        if (reverse) this.write('] = '+key);
+        this.write(';\n');
+      }
+      this.indent--;
+      this.lineIndent();
+    }
+    this.write('})('+raw+' || ('+raw+' = {}));');
+  }
+
   private statement(node: EcmaStatement, preventDirective = false): void {
     this.mark(node);
     switch (node.kind) {
+      case 'TsEnumDeclaration': this.enumDeclaration(node); return;
       case 'TsFunctionOverloadDeclaration':
       case 'TsAmbientVariableDeclaration':
       case 'TsAmbientFunctionDeclaration':
@@ -645,6 +708,12 @@ class EcmaEmitter {
     this.mark(node);
     switch (node.kind) {
       case 'Identifier':
+        if (this.enumReferenceContext?.references.has(node)) {
+          this.write(this.enumReferenceContext.name+'['+JSON.stringify(node.name)+']');
+          return;
+        }
+        this.write(node.raw);
+        return;
       case 'PrivateIdentifier':
       case 'Literal':
         // Preservar escapes, bases numéricas, bigint, regexp y

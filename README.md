@@ -16,7 +16,7 @@ I.3.B añade alias, tipos de objeto y tuplas; I.3.C añade tipos de función,
 constructores y firmas de llamada/método; I.3.D añade interfaces, herencia e
 implementación de contratos en clases; I.3.E incorpora genéricos en
 declaraciones, firmas y expresiones; I.3.F incorpora tipos avanzados y
-operadores de tipo; I.3.G añade aserciones y predicados e I.3.H las cláusulas explícitas de tipos; I.3.I añade declaraciones ambientales y modificadores de clase; I.3.J añade sobrecargas y propiedades de constructor. El checker y la sintaxis completa
+operadores de tipo; I.3.G añade aserciones y predicados e I.3.H las cláusulas explícitas de tipos; I.3.I añade declaraciones ambientales y modificadores de clase; I.3.J añade sobrecargas y propiedades de constructor; I.3.K añade enumeraciones ordinarias y ambientales. El checker y la sintaxis completa
 siguen pendientes.
 
 En el clon del repositorio, `npm run audit:ecmascript` ejecuta la auditoría
@@ -696,7 +696,7 @@ Salida: `Sintaxis TypeScript: 42`.
 de tipos; `const n: number = "texto";` pasa el análisis sintáctico aunque
 TypeScript lo rechace semánticamente. Desde I.3.B se admiten alias, objetos
 y tuplas de tipo; I.3.C añade tipos de función y firmas, I.3.D interfaces
-e I.3.E genéricos; I.3.F añade operadores y tipos avanzados e I.3.G aserciones y predicados; I.3.H añade cláusulas explícitas de tipos e I.3.I modificadores de clase y anotaciones catch; I.3.J sobrecargas y propiedades de constructor. Aún no se admiten
+e I.3.E genéricos; I.3.F añade operadores y tipos avanzados e I.3.G aserciones y predicados; I.3.H añade cláusulas explícitas de tipos e I.3.I modificadores de clase y anotaciones catch; I.3.J sobrecargas y propiedades de constructor; I.3.K enumeraciones ordinarias y ambientales. Aún no se admiten
 JSX/TSX ni la compilación de archivos
 TS/TSX como fuentes propias. En el brazo verdadero de un ternario, una
 flecha con retorno anotado pero parámetros no anotados requiere rodearse
@@ -1048,8 +1048,9 @@ Salida: `Declaraciones TypeScript: 42`.
 
 **Límites:** sin checker ni verificación semántica de visibilidad,
 override, readonly o implementaciones abstractas. Las sobrecargas y
-propiedades de parámetros se incorporan en I.3.J. Enum, namespaces,
-módulos ambientales y declaraciones globales quedan pendientes.
+propiedades de parámetros se incorporan en I.3.J y enum ordinario y
+ambiental en I.3.K. Namespaces, módulos ambientales y declaraciones
+globales quedan pendientes.
 Se mantiene el perfil nativo y el modo ECMAScript estricto.
 
 ### Sobrecargas y propiedades de constructor (I.3.J)
@@ -1099,6 +1100,55 @@ node build/cli.js run examples/sobrecargas-typescript/main.csc
 ```
 
 Salida: `Sobrecargas TypeScript: 42, okok`.
+
+### Enumeraciones TypeScript (I.3.K)
+
+El perfil compatible acepta enum numérico, de cadena y mixto, local
+o exportado, con nombres de identificador o cadena (también literal
+entre corchetes), inicializadores explícitos y autonumeración.
+Los miembros se conservan en el AST propio, incluida su expresión
+original y sus rangos. El mismo nombre puede fusionarse en un ámbito,
+con miembros distintos y el mismo carácter export.
+
+```ts
+export enum Estado {
+  Inicio = 21,
+  Procesado = Inicio * 2,
+}
+export enum Estado { Terminado = 43 }
+export enum Etiqueta { Correcto = "ok", Error = "error" }
+console.log(Estado.Procesado, Estado[42], Etiqueta.Correcto);
+```
+
+La emisión ESM genera un binding por enumeración y un IIFE por
+declaración, usando un objeto ordinario como TypeScript. Los números
+tienen asignación inversa, las cadenas no; se preservan el orden y
+los efectos de los cálculos numéricos. Se admiten referencias a miembros
+anteriores, constantes sin anotación y otras enumeraciones anteriores
+en el mismo ámbito sintáctico; las expresiones constantes numéricas,
+de cadena, plantillas y operaciones bit a bit se pliegan sin ejecutar
+código de usuario. Una referencia numérica calculada (p. ej. llamada,
+operación numérica explícita, binding local numérico, Math.PI sin
+sombreado) se emite en ejecución y no permite autonumerar el siguiente
+miembro. Los enum ambientales se borran, sin crear exports de valor.
+
+**Límites:** sin binder/checker no se resuelven constantes importadas
+ni referencias de otros ámbitos, ni todos los tipos de inicializador.
+Las referencias no resueltas que podrían ser constantes de cadena
+requieren resolución posterior o una expresión explícitamente numérica;
+las formas con ámbitos/efectos de control no soportadas (p. ej. await,
+yield, this, funciones anidadas) se diagnostican. No se admite
+`const enum`: requiere resolver e insertar referencias e impedir que
+se materialice un objeto incorrecto. Tampoco se fusiona con namespaces
+ni se comprueba asignabilidad o uso como tipo. Los perfiles nativo y
+ECMAScript estricto no cambian.
+
+```sh
+npm run build
+node build/cli.js run examples/enumeraciones-typescript/main.csc
+```
+
+Salida: `Enumeraciones TypeScript: 42, Procesado, ok`.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

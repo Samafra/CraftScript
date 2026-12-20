@@ -881,6 +881,35 @@ soportada; el chequeo de tipos, selección de sobrecargas, visibilidad
 y compatibilidad de firmas se difiere. API/CLI/Vite/LSP y paquetes
 instalados comparten parser y emisor. Referencia diferencial TS 7.0.2.
 
+### 2.28 Enumeraciones (I.3.K)
+
+El AST añade `TsEnumDeclaration` (nombre, miembros, export y ambient)
+y `TsEnumMember` (clave, indicador calculado e inicializador original).
+No hay mutación ni anotaciones de resolución en el AST. El parser
+activa la planificación localizada desde la comprobación de ámbitos de
+valores; `typescript-enums.ts` evalúa un subconjunto puro de constantes y
+registra miembros anteriores, autonumeración, fusiones y referencias
+sintácticas. Las referencias a nombres de miembros en cálculos se
+identifican por nodo, no por sustitución de texto. Se distinguen const
+sin anotación de bindings numéricos calculados, según TS 7.0.2.
+
+El emisor vuelve a calcular el plan solo si debe emitir un enum, sin
+caché ni dependencias de ejecución de TypeScript. Emite var en módulo,
+let en ámbitos interiores, IIFE por declaración y asignación inversa
+numérica; la primera declaración crea el binding/export y las fusiones
+lo reutilizan. Cada miembro tiene mappings de origen y los cálculos se
+evalúan una vez. Los enum ambient quedan fuera del grafo de valores y
+del prólogo de directivas. API/CLI/Vite/LSP y paquetes comparten AST,
+planificador y emisor. Referencia diferencial TS 7.0.2.
+
+No es resolución de nombres general: la evaluación constante queda
+limitada a la declaración y los bindings anteriores del mismo ámbito;
+se diagnostican referencias ambiguas y cálculos con cambios de ámbito
+no soportados. No se emite const enum sin resolución e inlining; su
+tratamiento se aplaza al binder/checker. La fusión enum/namespace y la
+asignabilidad semántica se difieren. ECMAScript estricto y perfil nativo
+permanecen intactos.
+
 ## 3. Estructura del Repositorio
 
 ```text

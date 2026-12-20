@@ -109,6 +109,9 @@ function collect(filePath: string, source: string): Record {
   }
   for (const statement of ast.body) {
     switch (statement.kind) {
+      case 'TsEnumDeclaration':
+        if (statement.exported && !statement.ambient) direct(statement.id.name);
+        break;
       case 'TsFunctionOverloadDeclaration':
       case 'TsAmbientVariableDeclaration':
       case 'TsAmbientFunctionDeclaration':

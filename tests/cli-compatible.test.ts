@@ -511,3 +511,23 @@ it('I.3.J: CLI exporta solo las implementaciones y ejecuta propiedades de constr
   assert.equal(bad.status,1,bad.stderr); assert.equal(JSON.parse(bad.stdout)[0].code,'PARSER_ERROR');
   clean(temp);
 }));
+
+it('I.3.K: CLI conserva AST enum y emite valor y asignación inversa ESM', () => fixture((dir,project,temp) => {
+  const main=join(project,'main.csc'), dep=join(project,'dep.csc');
+  const source='import {Status} from "./dep.csc"; console.log(Status.Done,Status[42]);';
+  const dependency='export enum Status{Start=21} export enum Status{Done=Start*2} export declare enum Gone{A}';
+  file(main,source);file(dep,dependency);
+  const ast=craft(dir,temp,'check',dep,'--ast');
+  assert.equal(ast.status,0,ast.stderr);assert.match(ast.stdout,/TsEnumDeclaration/);
+  const run=craft(dir,temp,'run',main);
+  assert.equal(run.status,0,run.stderr);assert.equal(run.stdout.trim(),'42 Done');
+  const out=join(dir,'out'), built=craft(dir,temp,'build',main,'-o',out);
+  assert.equal(built.status,0,built.stderr);
+  assert.equal(execute(dir,temp,join(out,'main.mjs')).stdout.trim(),'42 Done');
+  assert.deepEqual(JSON.parse(readFileSync(join(out,'dep.mjs.map'),'utf8')).sourcesContent,[dependency]);
+  assert.doesNotMatch(readFileSync(join(out,'dep.mjs'),'utf8'),/Gone/);
+  file(dep,'export const enum Status{Done=42}');
+  const bad=craft(dir,temp,'check',main,'--diagnostics-json');
+  assert.equal(bad.status,1,bad.stderr);assert.equal(JSON.parse(bad.stdout)[0].code,'PARSER_ERROR');
+  clean(temp);
+}));

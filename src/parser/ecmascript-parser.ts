@@ -3,7 +3,7 @@ import { createContextualScanner, type ContextualScanner, type EcmaLexicalGoal }
 import type { ScannedToken } from '../compiler/scan.js';
 import { KEYWORDS, TokenType as T } from '../lexer/token.js';
 import type { TsKeyword, TsType, TsTypeAnnotation, TsParameterSyntax, TsTypeAliasDeclaration, TsObjectMember, TsObjectType, TsTupleElement, TsTupleType,
-  TsSignature, TsSignatureParameter, TsFunctionType, TsConstructorType, TsInterfaceDeclaration, TsTypeReference, TsTypeArgumentList, TsTypeParameterList, TsTypeParameter, TsTypeParameterModifier, TsTypeQuery, TsImportType, TsImportTypeAttributes, TsInferType, TsMappedType, TsMappedModifier, TsTemplateLiteralType, TsPropertyKey, TsReturnType, TsReturnTypeAnnotation, TsConstType, TsNonNullExpression, TsClassModifier, TsAmbientDeclaration, TsAmbientVariable, TsFunctionOverloadDeclaration, TsParameterProperty, TsParameterPropertyModifier } from './typescript-ast.js';
+  TsSignature, TsSignatureParameter, TsFunctionType, TsConstructorType, TsInterfaceDeclaration, TsTypeReference, TsTypeArgumentList, TsTypeParameterList, TsTypeParameter, TsTypeParameterModifier, TsTypeQuery, TsImportType, TsImportTypeAttributes, TsInferType, TsMappedType, TsMappedModifier, TsTemplateLiteralType, TsPropertyKey, TsReturnType, TsReturnTypeAnnotation, TsConstType, TsNonNullExpression, TsClassModifier, TsAmbientDeclaration, TsAmbientVariable, TsFunctionOverloadDeclaration, TsParameterProperty, TsParameterPropertyModifier, TsEnumDeclaration, TsEnumMember } from './typescript-ast.js';
 import { CraftError } from '../utils/errors.js';
 import { constructorInitialization, overloadKey } from './typescript-runtime.js';
 import { bindingNames, validateEcmaEarlyErrors } from './ecmascript-early-errors.js';
@@ -121,6 +121,7 @@ export class EcmaParser {
   private privateUses: { id: EcmaPrivateIdentifier; scope: PrivateScope | null }[] = [];
 
   private typeDepth = 0;
+  private hasEnums = false;
   private trailingTypeParameterComma = new WeakSet<TsTypeParameterList>();
   private untypedReturnInConditional = false;
 
@@ -139,7 +140,7 @@ export class EcmaParser {
     this.validatePrivateUses();
     const program = this.node('Program', { start: 0, end: 0, line: 1, column: 1, endLine: 1, endColumn: 1 },
       { sourceType: 'module' as const, body }, eof);
-    validateEcmaEarlyErrors(program, (at, message) => this.error(at, message));
+    validateEcmaEarlyErrors(program, (at, message) => this.error(at, message), this.hasEnums);
     return program;
   }
 
@@ -284,7 +285,7 @@ export class EcmaParser {
       }
     }
     if (this.typescript && first.raw === 'declare' && !this.following().lineBreakBefore &&
-        ['let','const','var','function','class','abstract'].includes(this.following().raw)) {
+        ['let','const','var','function','class','abstract','enum'].includes(this.following().raw)) {
       if (!declarationsAllowed) this.error(first, 'Una declaración ambient necesita una lista de sentencias');
       return this.ambientDeclaration(first, false);
     }
@@ -295,6 +296,10 @@ export class EcmaParser {
     if (this.typescript && this.isWord('interface')) {
       if (!declarationsAllowed) this.error(first, 'Una interfaz necesita una lista de sentencias');
       return this.interfaceDeclaration(first, false, false);
+    }
+    if (this.typescript && (this.isWord('enum') || (this.isWord('const') && this.following().raw === 'enum'))) {
+      if (!declarationsAllowed) this.error(first, 'Una enumeración necesita una lista de sentencias');
+      return this.enumDeclaration(first, false, false);
     }
     if (this.isWord('let') || this.isWord('const') || this.isWord('var')) {
       if (!declarationsAllowed && !this.isWord('var')) {
@@ -635,6 +640,9 @@ export class EcmaParser {
     else if (this.typescript && this.peek().raw === 'type') return this.typeAlias(first, true);
     if (this.typescript && this.isWord('interface')) return this.interfaceDeclaration(first, true, false);
     if (this.typescript && this.peek().raw === 'declare') return this.ambientDeclaration(first, true);
+    if (this.typescript && (this.isWord('enum') || (this.isWord('const') && this.following().raw === 'enum'))) {
+      return this.enumDeclaration(first, true, false);
+    }
     if (this.optionalWord('default')) {
       if (this.typescript && this.isWord('interface')) return this.interfaceDeclaration(first, true, true);
       if (this.isWord('class') || this.startsAbstractClass()) {
@@ -705,10 +713,41 @@ export class EcmaParser {
     return this.node('BlockStatement', first, { body });
   }
 
+  /** Una enumeración no es un alias de tipo: las ordinarias introducen
+   * valor y tipo. El plan de valores se calcula en la lista de sentencias. */
+  private enumDeclaration(first: EcmaRange, exported: boolean, ambient: boolean): TsEnumDeclaration {
+    if (this.isWord('const')) this.error(this.peek(), 'const enum requiere resolución e inlining de miembros; aún no se admite');
+    this.word('enum');
+    this.hasEnums = true;
+    const id = this.bindingIdentifier();
+    this.expect(T.LBRACE, "Se esperaba '{' en enum");
+    const members: TsEnumMember[] = [];
+    while (!this.at(T.RBRACE)) {
+      const start = this.peek();
+      const computed = this.match(T.LBRACKET);
+      let key: TsEnumMember['key'];
+      if (this.at(T.STRING)) key = this.stringLiteral();
+      else if (computed || this.at(T.NUMBER) || this.at(T.BIGINT)) {
+        this.error(this.peek(), 'Un miembro enum requiere un nombre de identificador o cadena literal');
+      } else key = this.identifierName();
+      if (computed) this.expect(T.RBRACKET, "Se esperaba ']' en el nombre literal de enum");
+      const name = key.kind === 'Identifier' ? key.name : key.value;
+      if (Number.isFinite(Number(name)) && String(Number(name)) === name) this.error(key, 'Un miembro enum no admite un nombre numérico');
+      const initializer = this.match(T.ASSIGN) ? this.withIn(true, () => this.assignment()) : null;
+      members.push(this.node('TsEnumMember', start, { key, computed, initializer }));
+      if (!this.match(T.COMMA)) break;
+    }
+    this.expect(T.RBRACE, "Se esperaba '}' en enum");
+    return this.node('TsEnumDeclaration', first, { id, members, exported, ambient });
+  }
+
   /** Declaraciones ambientales: describen valores externos, sin
    * introducir bindings o inicializadores en el módulo emitido. */
-  private ambientDeclaration(first: EcmaRange, exported: boolean): TsAmbientDeclaration {
+  private ambientDeclaration(first: EcmaRange, exported: boolean): TsAmbientDeclaration | TsEnumDeclaration {
     this.word('declare');
+    if (this.isWord('enum') || (this.isWord('const') && this.following().raw === 'enum')) {
+      return this.enumDeclaration(first, exported, true);
+    }
     if (this.isWord('let') || this.isWord('const') || this.isWord('var')) {
       const declarationKind = this.take().raw as 'let' | 'const' | 'var';
       const declarations: TsAmbientVariable[] = [];

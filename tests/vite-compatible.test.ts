@@ -393,3 +393,20 @@ it('I.3.J: Vite empaqueta sobrecargas y propiedades de constructor derivado', as
   file(main,'import {Base} from "./con espacio/dep.csc"; class C extends Base{constructor(public x:number){}}');
   await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*main\.csc/s);
 }));
+
+it('I.3.K: Vite empaqueta enum ESM fusionado con valores y mapas originales', async () => fixture(async dir => {
+  const {main,dep}=project(dir);
+  const source='import {Status} from "./con espacio/dep.csc"; export const result=Status.Done; export const reverse=Status[42];';
+  file(main,source);
+  file(dep,'export enum Status{Start=21} export enum Status{Done=Start*2}');
+  const built=await build(buildConfig(dir,main));
+  const output=Array.isArray(built)?built[0]:built;
+  assert.ok(output&&'output' in output);
+  const chunk=output.output.find(f=>f.type==='chunk');
+  assert.ok(chunk?.type==='chunk'&&chunk.map);
+  assert.ok(chunk.map.sourcesContent?.includes(source));
+  const result=await import('data:text/javascript,'+encodeURIComponent(chunk.code));
+  assert.equal(result.result,42);assert.equal(result.reverse,'Done');
+  file(dep,'export enum Status{Start="x",Done}');
+  await assert.rejects(()=>build(buildConfig(dir,main)),/PARSER_ERROR.*dep\.csc/s);
+}));

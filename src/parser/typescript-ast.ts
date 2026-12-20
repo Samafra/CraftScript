@@ -295,3 +295,17 @@ export interface TsAmbientClassDeclaration extends EcmaNode<'TsAmbientClassDecla
   body: import('./ecmascript-ast.js').EcmaClassBody;
 }
 export type TsAmbientDeclaration = TsAmbientVariableDeclaration | TsAmbientFunctionDeclaration | TsAmbientClassDeclaration;
+
+/** Enumeración con valor ESM (salvo declare). El AST conserva
+ * inicializadores sin evaluarlos ni sustituir sus referencias. */
+export interface TsEnumMember extends EcmaNode<'TsEnumMember'> {
+  key: EcmaIdentifier | EcmaStringLiteral;
+  computed: boolean;
+  initializer: import('./ecmascript-ast.js').EcmaExpression | null;
+}
+export interface TsEnumDeclaration extends EcmaNode<'TsEnumDeclaration'> {
+  id: EcmaIdentifier;
+  members: TsEnumMember[];
+  exported: boolean;
+  ambient: boolean;
+}

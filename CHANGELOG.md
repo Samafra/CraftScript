@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.3.K: enum numérico, de cadena, mixto, fusionado y ambient; AST propio, plegado constante acotado y cálculos numéricos, asignación inversa y grafo ESM. Comparación TS 7.0.2, API/CLI/Vite/LSP y paquetes. Sin checker ni resolución entre módulos; const enum se diagnostica hasta disponer de inlining.
+
 - I.3.J: sobrecargas de funciones, métodos y constructores; propiedades de parámetro con modificadores, defaults y opcionalidad. AST propio y borrado de firmas, grafo ESM y campos/asignaciones ES2022; comparación TS 7.0.2, API/CLI/Vite/LSP y paquetes. Super directo (incluido try); sin checker ni selección de sobrecargas.
 
 - I.3.I: clases abstractas, modificadores y miembros opcionales, firmas abstractas, campos declare, declaraciones ambientales de variable/función/clase y anotaciones catch. AST propio, borrado, grafo ESM y pruebas diferenciales/paquetes; sin checker.

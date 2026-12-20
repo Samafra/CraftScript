@@ -6,6 +6,9 @@ import type {
   EcmaSwitch, EcmaVariableDeclaration,
 } from './ecmascript-ast.js';
 
+import type { TsEnumDeclaration } from './typescript-ast.js';
+import { constantForEnum, numericBinding, planEnum, type EnumConstant, type EnumPlan, type EnumState } from './typescript-enums.js';
+
 type Fail = (at: EcmaRange, message: string) => never;
 
 /** BoundNames: solo los destinos del binding; nunca las claves, expresiones
@@ -32,6 +35,13 @@ interface Scope {
   parent: Scope | null;
   lexical: Set<string>;
   vars: Set<string>;
+  // Constantes/enum anteriores en la misma lista léxica, sin resolver
+  // referencias externas ni asumir ausencia de shadowing en otros ámbitos.
+  constants: Map<string, EnumConstant>;
+  enums: Map<string, EnumState>;
+  numericNames: Set<string>;
+  declaredNames: Set<string>;
+  isGlobalName(name: string): boolean;
   // Los parámetros no son declaraciones léxicas de la lista de
   // sentencias, pero pueden impedir determinadas declaraciones allí.
   forbidLexical: Set<string>;
@@ -39,7 +49,18 @@ interface Scope {
 }
 
 function scope(kind: ScopeKind, parent: Scope | null): Scope {
-  return { kind, parent, lexical: new Set(), vars: new Set(), forbidLexical: new Set(), forbidVar: new Set() };
+  const result: Scope = { kind, parent, lexical: new Set(), vars: new Set(), constants: new Map(),
+    enums: new Map(), numericNames: new Set(), declaredNames: new Set(), forbidLexical: new Set(), forbidVar: new Set(),
+    isGlobalName(name) {
+      // Un import posterior también se alza; no reconocer constantes
+      // estándar si el nombre está declarado en un ámbito visible.
+      for (let here: Scope | null = result; here; here=here.parent) {
+        if (here.lexical.has(name)||here.vars.has(name)||here.forbidLexical.has(name)||here.declaredNames.has(name)) return false;
+      }
+      return true;
+    },
+  };
+  return result;
 }
 
 function moduleName(node: EcmaModuleName): string {
@@ -51,8 +72,9 @@ function moduleName(node: EcmaModuleName): string {
  * Se ejecuta después de concretar los patrones de cobertura. No es el
  * binder: no resuelve referencias ordinarias, módulos, tipos ni evalúa AST.
  */
-export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail): void {
+export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail, planTypeScriptEnums = false): ReadonlyMap<TsEnumDeclaration, EnumPlan> {
   const root = scope('module', null);
+  const enumPlans = new Map<TsEnumDeclaration, EnumPlan>();
   const exports = new Set<string>();
   const localExports: EcmaIdentifier[] = [];
 
@@ -99,6 +121,18 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail): void 
   }
 
   function visitStatements(statements: EcmaStatement[], here: Scope): void {
+    if (planTypeScriptEnums) for (const statement of statements) {
+      const decl=statement.kind==='ExportNamedDeclaration'||statement.kind==='ExportDefaultDeclaration'
+        ? statement.declaration : statement;
+      if (!decl) continue;
+      if (decl.kind==='ImportDeclaration') {
+        if (!decl.typeOnly) for (const specifier of decl.specifiers) {
+          if (!specifier.typeOnly) here.declaredNames.add(specifier.local.name);
+        }
+      } else if (decl.kind==='VariableDeclaration'||decl.kind==='FunctionDeclaration'||decl.kind==='ClassDeclaration') {
+        for (const id of declarationNames(decl)) here.declaredNames.add(id.name);
+      } else if (decl.kind==='TsEnumDeclaration'&&!decl.ambient) here.declaredNames.add(decl.id.name);
+    }
     for (let i = 0; i < statements.length; i++) {
       const statement = statements[i];
       if (statement.kind === 'TsFunctionOverloadDeclaration') {
@@ -149,6 +183,27 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail): void 
       case 'TsTypeAssertion':
         visit((value as import('./typescript-ast.js').TsAssertionExpression).expression, here);
         return;
+      case 'TsEnumDeclaration': {
+        const node = value as TsEnumDeclaration;
+        let state = here.enums.get(node.id.name);
+        const first = !state;
+        if (state) {
+          if (state.exported !== node.exported || state.ambient !== node.ambient) {
+            fail(node, 'Las declaraciones enum fusionadas requieren el mismo carácter export/declare');
+          }
+        } else {
+          state = {ambient:node.ambient,exported:node.exported,implicitFirst:false,members:new Map()};
+          here.enums.set(node.id.name,state);
+          if (!node.ambient) {
+            lexical(node.id,here);
+            if (node.exported) declaredExport(node.id.name,node.id);
+          }
+        }
+        enumPlans.set(node,planEnum(node,here,state,first&&!node.ambient,here.kind==='module',fail));
+        // Los inicializadores reales conservan las comprobaciones ECMAScript.
+        if (!node.ambient) for (const member of node.members) visit(member.initializer,here);
+        return;
+      }
       case 'VariableDeclaration': {
         const node = value as EcmaVariableDeclaration;
         for (const id of declarationNames(node)) {
@@ -156,6 +211,19 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail): void 
           else lexical(id, here);
         }
         visitChildren(node, here);
+        if (planTypeScriptEnums) for (const decl of node.declarations) {
+          if (decl.id.kind !== 'Identifier') continue;
+          const type=decl.typeAnnotation?.type;
+          // TS 7 no pliega const con una anotación de tipo, incluso
+          // literal; sus referencias se conservan como cálculos.
+          if (node.declarationKind==='const'&&!type&&decl.init) {
+            const value=constantForEnum(decl.init,here);
+            if (value!==undefined) here.constants.set(decl.id.name,value);
+          }
+          if (type ? (type.kind==='TsKeywordType'&&type.name==='number') ||
+              (type.kind==='TsLiteralType'&&type.literal.literalKind==='number') :
+              decl.init&&numericBinding(decl.init,here)) here.numericNames.add(decl.id.name);
+        }
         return;
       }
       case 'FunctionDeclaration': {
@@ -264,4 +332,5 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail): void 
       fail(id, 'Exportación local sin declaración: ' + id.name);
     }
   }
+  return enumPlans;
 }

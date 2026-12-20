@@ -10,7 +10,8 @@ const phaseCodes = {
 
 export type DiagnosticCode =
   typeof phaseCodes[keyof typeof phaseCodes] | CompilerProfileError['code'] |
-  ProjectConfigError['code'] | 'BINDER_DUPLICATE_DECLARATION' | 'INFRASTRUCTURE_ERROR';
+  ProjectConfigError['code'] | 'BINDER_DUPLICATE_DECLARATION' | 'BINDER_UNRESOLVED_REFERENCE' |
+  'BINDER_REFERENCE_WRONG_SPACE' | 'BINDER_INVALID_PREDICATE_PARAMETER' | 'INFRASTRUCTURE_ERROR';
 
 /** Contrato serializable compartido; posiciones de origen en base 1. */
 export interface CompilerDiagnostic {

@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.4.B: resolución local opt-in de referencias en los espacios valor/tipo/namespace; roles de uso, raíz cualificada, selección de contribuciones y diagnósticos de mundo cerrado opcionales. Alias, globales e implícitos pendientes sin símbolos inventados. API y CLI check --references [--strict-local], pruebas de identidad, comparación TS 7.0.2 y paquetes instalados; sin checker ni cambio en ejecución histórica.
+
 - I.4.A: infraestructura opt-in del binder compatible: símbolos y contribuciones valor/tipo/namespace, ámbitos léxicos/var, genéricos y firmas, tablas compartidas de namespaces/enum, alias pendientes, diagnóstico acumulado y consultas por identidad sin mutación AST. API y check --symbols JSON unitario; compilación nativa/compatible, Vite/LSP históricos intactos. Sin resolución de usos, inferencia ni checker.
 
 - I.3.M: import = interno local/exportado con valor demostrable, alias dentro de namespaces, import type = require y export = ambiental en módulo literal. AST, diagnósticos CommonJS explícitos, emisión y grafo ESM; comparación TS 7.0.2, API/CLI/Vite/LSP y paquetes. Auditoría y cierre del alcance I.3, sin binder/checker ni backend CJS.

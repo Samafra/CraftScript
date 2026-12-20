@@ -166,7 +166,7 @@ function smokeApi(install) {
   const script = join(install, 'api-check.mjs');
   writeFileSync(script, `
 import assert from 'node:assert/strict';
-import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram,
+import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram,
   CompilerProfileError, CraftError, formatCraftScript, scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType } from 'craftscript';
 import { resolve } from 'node:path';
 import { craftscriptVite } from 'craftscript/vite';
@@ -386,6 +386,13 @@ assert.deepEqual(binder.ownSymbol(binder.rootScopeId,'Score','type').spaces,['va
 assert.equal(binder.symbolOfDeclaration(binderAst.body[0].id),binder.ownSymbol(binder.rootScopeId,'Score','value').id);
 assert.equal(binder.diagnostics[0].code,'BINDER_DUPLICATE_DECLARATION');
 assert.equal(JSON.stringify(compatible.bindSource(binderSource,'virtual.csc')),JSON.stringify(bindCompatibleSource(binderSource,'virtual.csc')));
+const referenceSource='type X=number;const X=42;const y:X=X;';
+const referenceAst=parseTypeScriptSource(referenceSource,'virtual.csc');
+const resolved=resolveCompatibleProgram(referenceAst,'virtual.csc',{strictLocal:true});
+assert.deepEqual(resolved.references.map(r=>[r.matchedSpace,r.status]),[['type','resolved'],['value','resolved']]);
+assert.deepEqual(resolved.diagnostics,[]);
+assert.equal(JSON.stringify(resolved),JSON.stringify(resolveCompatibleSource(referenceSource,'virtual.csc',{strictLocal:true})));
+assert.equal(JSON.stringify(resolved),JSON.stringify(compatible.resolveSource(referenceSource,'virtual.csc',{strictLocal:true})));
 assert.equal(compatible.profile, 'compatible');
 const entryJs = resolve('i2j-main.mjs');
 const depJs = resolve('i2j-dep.mjs');
@@ -447,8 +454,9 @@ process.stdout.write('API OK');
   // y verificación del paquete; no está instalado en el prefijo aislado.
   const typed = join(install, 'api-check.mts');
   writeFileSync(typed, `
-import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram,
+import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram,
   scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType, type ScannedToken,
+  type CompatibleResolution, type BinderReference, type ReferenceOptions,
   type EcmaEmitOptions, type EcmaEmitResult, type EcmaSourceEmission, type TsType, type TsTypeAnnotation, type TsParameterSyntax,
   type TsTypeParameterList, type TsTypeParameter, type TsTypeArgumentList, type TsInstantiationExpression, type TsTypeParameterModifier,
   type TsAsExpression, type TsSatisfiesExpression, type TsTypeAssertion, type TsNonNullExpression, type TsConstType,
@@ -626,6 +634,11 @@ const binderSpace: BinderSpace = 'type';
 const bound: CompatibleBinding = bindCompatibleSource('type X=number;const X=42;', 'virtual.csc');
 const bound2: CompatibleBinding = bindCompatibleProgram(parseTypeScriptSource('type X=number;const X=42;', 'virtual.csc'), 'virtual.csc');
 const bound3: CompatibleBinding = compatible.bindSource('type X=number;', 'virtual.csc');
+const referenceOptions: ReferenceOptions = {strictLocal:true};
+const resolvedModel: CompatibleResolution = compatible.resolveSource('const x=42;x;', 'virtual.csc', referenceOptions);
+const resolvedDirect: CompatibleResolution = resolveCompatibleSource('const x=42;x;', 'virtual.csc');
+const resolvedAst: CompatibleResolution = resolveCompatibleProgram(parseTypeScriptSource('const x=42;x;', 'virtual.csc'), 'virtual.csc');
+const resolvedReference: BinderReference = resolvedModel.references[0];
 const boundScope: BinderScope = bound.scopes[bound.rootScopeId];
 const boundSymbol: BinderSymbol | undefined = bound.ownSymbol(boundScope.id,'X',binderSpace);
 const boundDiagnostics: readonly BinderDiagnostic[] = bound2.diagnostics;
@@ -1260,6 +1273,19 @@ main();\n`);
   assert.deepEqual(bound.symbols.find(s=>s.name==='Datos').spaces,['value','type']);
   assert.ok(bound.scopes.some(s=>s.kind==='namespace-exports'));
   assert.equal(successful(run('run',binderMain),'ejemplo binder instalado').trim(),'Binder I.4.A: 42, ok');
+  const refsDir=join(workspace,'compatible-references');
+  mkdirSync(refsDir);
+  for(const name of ['craftscript.json','main.csc']) {
+    writeFileSync(join(refsDir,name),readFileSync(join(root,'examples','referencias-compatible',name)));
+  }
+  const refsMain=join(refsDir,'main.csc');
+  const refs=JSON.parse(successful(run('check',refsMain,'--references'),'referencias CLI instalado'));
+  assert.deepEqual(refs.diagnostics,[]);
+  assert.deepEqual(refs.references.filter(r=>r.name==='Datos').map(r=>r.matchedSpace),['type','value','type']);
+  const strictRefs=run('check',refsMain,'--references','--strict-local');
+  assert.equal(strictRefs.status,1);
+  assert.equal(JSON.parse(strictRefs.stdout).diagnostics[0].code,'BINDER_UNRESOLVED_REFERENCE');
+  assert.equal(successful(run('run',refsMain),'ejemplo referencias instalado').trim(),'42');
   return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 

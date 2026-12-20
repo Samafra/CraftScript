@@ -1,5 +1,7 @@
 import { resolve } from 'node:path';
 import { bindCompatibleSource } from '../binder/compatible-binder.js';
+import { resolveCompatibleSource } from '../binder/compatible-resolver.js';
+import type { CompatibleResolution, ReferenceOptions } from '../binder/reference-model.js';
 import type { CompatibleBinding } from '../binder/model.js';
 import { emitEcmaProgram, type EcmaEmitResult } from '../codegen/ecmascript-emitter.js';
 import { parseCompatibleSource } from '../parser/ecmascript-parser.js';
@@ -31,6 +33,8 @@ export interface CompatibleCompiler {
   parseSource(source: string, filePath: string): EcmaProgram;
   /** I.4.A: análisis de declaraciones de una fuente, sin leer el host. */
   bindSource(source: string, filePath: string): CompatibleBinding;
+  /** I.4.B: referencias locales; no activa el checker ni consulta el host. */
+  resolveSource(source: string, filePath: string, options?: ReferenceOptions): CompatibleResolution;
   checkProject(entryFile: string, overrides?: ReadonlyMap<string, string>): EcmaLinkedProject;
   compileProject(entryFile: string, overrides?: ReadonlyMap<string, string>): EcmaCompiledProject;
   compileSource(source: string, filePath: string): EcmaCompiledModule;
@@ -56,6 +60,7 @@ export function createCompatibleCompiler(options: CompatibleCompilerOptions = {}
     profile: 'compatible',
     parseSource: parseCompatibleSource,
     bindSource: bindCompatibleSource,
+    resolveSource: resolveCompatibleSource,
     checkProject: (entryFile, overrides) => linkEcmaProject(entryFile, host, overrides).project,
     compileProject,
     transformSource(source, filePath, overrides) {

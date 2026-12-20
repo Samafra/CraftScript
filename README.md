@@ -1322,6 +1322,43 @@ alias, miembros de clase/interfaz, augmentations, TDZ ni reglas completas
 de fusión/asignabilidad. Los conflictos que dependen de alias, firmas
 o tipos aún no se diagnostican; se conservan las contribuciones.
 
+### Resolución local de referencias compatible (I.4.B)
+
+`resolveCompatibleSource(source, filePath, options?)`, `resolveCompatibleProgram(ast, filePath, options?)`
+y `createCompatibleCompiler().resolveSource(...)` amplían el binder de una
+sola fuente con una tabla inmutable de usos. Cada referencia conserva
+rango, ámbito, espacio solicitado, rol (lectura, escritura, tipo, consulta
+de tipo, predicado, alias/export, etc.), ID del símbolo candidato y las
+contribuciones seleccionadas. `referenceOf(node)` consulta por identidad
+del identificador raíz del AST original.
+
+```bash
+node build/cli.js check examples/referencias-compatible/main.csc --references
+node examples/referencias-compatible/inspect.mjs
+node build/cli.js run examples/referencias-compatible/main.csc
+```
+
+Estados: `resolved` liga únicamente la raíz local; `deferred-alias`
+conserva un alias sin comprobar el destino; `deferred-implicit` marca
+casos como arguments/typeof this sin inventar símbolos; `unresolved`
+indica ausencia de nombre local; `wrong-space` identifica un candidato
+en otro espacio, no un enlace válido. Las rutas cualificadas de tipo se
+conservan sin resolver su cola; las propiedades ordinarias no son usos
+léxicos. El acceso calculado sí recorre sus expresiones.
+
+Por defecto los nombres externos o en otro espacio no son errores
+automáticos: podrían depender de librerías. Se diagnostican los usos
+runtime inequívocos de alias import type y predicados sin parámetro
+propio, además de las colisiones del binder. `--strict-local` (o
+`{strictLocal:true}` en API) convierte nombres sin enlace local y
+espacios incompatibles en errores, solo para modelos de mundo cerrado:
+por ejemplo, console no está declarado en el ejemplo. No combina con
+--symbols, --ast o --diagnostics-json (ambos modos de inspección son JSON).
+La inspección no lee dependencias. El check/run/build ordinario, Vite y
+LSP no activan esta fase. Miembros, objetivos de alias, librerías,
+TDZ, legalidad de tipos y asignabilidad siguen pendientes.
+
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

@@ -360,8 +360,13 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
   API opt-in y CLI check --symbols; contraste TS 7.0.2, pruebas de identidad,
   rangos, aislamiento, CLI, Vite, LSP y paquetes. Sin resolver usos
   ni activar checker, no se modifica AST ni semántica histórica.
-- **I.4.B (siguiente propuesta) — Resolución local de referencias:** clasificar
-  usos de valor, tipo y namespace, buscar por ámbito/espacio, referenciar
-  símbolos mediante tablas laterales; distinguir nombres de propiedad,
-  predicados, declaraciones y referencias. Diagnósticos opt-in antes de
-  resolver imports, miembros y checker base.
+- **I.4.B — Resolución local de referencias:** usos de valor, tipo y
+  namespace, búsqueda por ámbito/espacio, tablas laterales inmutables y
+  contribuciones, distinción propiedad/predicado/declaración/referencia.
+  API y CLI --references con --strict-local opcional; comparación TS
+  7.0.2, pruebas de identidad y paquetes. Raíces cualificadas, alias e
+  implícitos conservados; no se resuelven miembros ni globales externos.
+- **I.4.C (siguiente propuesta) — Miembros cualificados y alias locales:**
+  utilizar tablas compartidas, distinguir exportaciones y miembros privados,
+  seguir alias internos con detección de ciclos; preparar enlace de símbolos
+  entre módulos sin activar todavía el checker ni resolver paquetes externos.

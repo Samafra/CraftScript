@@ -37,3 +37,7 @@ export type { EcmaLinkedModule, EcmaLinkedProject, EcmaModuleRequest, EcmaBindin
 // I.4.A: tablas de declaraciones opt-in, independientes del checker nativo.
 export { bindCompatibleProgram, bindCompatibleSource } from './binder/compatible-binder.js';
 export type * from './binder/model.js';
+
+// I.4.B: resolución local de referencias, también opt-in.
+export { resolveCompatibleProgram, resolveCompatibleSource } from './binder/compatible-resolver.js';
+export type * from './binder/reference-model.js';

@@ -375,7 +375,9 @@ export function bindCompatibleProgram(program:EcmaProgram,filePath:string):Compa
       case 'TsConditionalType': {
         const node=n as TsConditionalType;visit(node.checkType,ctx);
         const inner=newScope('conditional-infer',ctx.scope,node);
-        visit(node.extendsType,{...child(ctx,inner),inferScope:inner});
+        // El patrón extends declara infer, pero sus referencias ordinarias
+        // solo ven el ámbito exterior. Los infer son visibles en trueType.
+        visit(node.extendsType,{...ctx,inferScope:inner});
         visit(node.trueType,child(ctx,inner));visit(node.falseType,ctx);return;
       }
       case 'TsInferType': {

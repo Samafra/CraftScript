@@ -1021,6 +1021,37 @@ No enlazan módulos, no buscan referencias, ni alteran check/run/build,
 Vite/LSP o el checker nativo. Próximo: resolución local de referencias
 por espacios y ámbito usando estas tablas, con diagnóstico gradual.
 
+### 2.32 Resolución local de referencias compatible (I.4.B)
+
+`src/binder/reference-model.ts` define `CompatibleResolution`, una
+extensión de las tablas I.4.A con referencias de usos y diagnósticos.
+`compatible-resolver.ts` liga primero el programa, recorre los nodos
+de uso mediante roles explícitos y registra los resultados en una tabla
+lateral por identidad. Las declaraciones, nombres ordinarios de
+propiedad, etiquetas y nombres remotos no generan referencias léxicas.
+Los destinos desestructurados distinguen escritura de lecturas de claves,
+receptores e inicializadores. Los usos de tipo cualificados registran
+solo su raíz y conservan la ruta para un futuro resolver de miembros.
+
+El lookup busca la tabla propia, después la tabla compartida de
+namespace/enum, y continúa por padres léxicos. Un nombre en otro espacio
+no oculta un nombre válido exterior; los índices de contribuciones
+conservan la separación valor/tipo/namespace. Los predicados seleccionan
+parámetros de su firma. El patrón extends de un condicional no expone
+las declaraciones infer de su rama verdadera. Los alias se conservan
+como candidatos, incluso consultas exclusivamente estáticas de aliases
+type-only; no se confunde una consulta con ejecución.
+
+El resultado y sus colecciones son inmutables, y los IDs son unitarios y
+deterministas. `strictLocal` es un modo de mundo cerrado; sin él se
+registran nombres no ligados (incluidos posibles globales) sin declarar
+que el programa es inválido. El resolver no busca módulos ni interpreta
+tipos; no comprueba inicialización, restricciones, accesibilidad,
+asignabilidad o legalidad completa de predicados. No modifica el AST,
+emisor, linker ni checker nativo. API y CLI --references son opt-in;
+check --symbols sigue devolviendo solamente declaraciones.
+
+
 ## 3. Estructura del Repositorio
 
 ```text

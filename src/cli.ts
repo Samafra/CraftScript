@@ -40,6 +40,8 @@ Opciones:
   --check            Comprueba formato sin escribir (solo 'fmt'; 0 correcto, 1 cambios/error)
   --ast              Muestra el AST del archivo de entrada en consola
   --symbols          Emite tablas del binder JSON (check compatible, solo entrada)
+  --references       Emite referencias locales JSON (check compatible, solo entrada)
+  --strict-local     Diagnostica nombres no ligados (requiere --references)
   -h, --help         Muestra esta ayuda
   -v, --version      Muestra la versión
 `);
@@ -159,6 +161,8 @@ function main(): void {
   let diagnosticsJson = false;
   let showAst = false;
   let showSymbols = false;
+  let showReferences = false;
+  let strictLocal = false;
   let includeMap = true;
   let checkFormat = false;
 
@@ -178,6 +182,10 @@ function main(): void {
       i++;
     } else if (arg === '--symbols' && command === 'check') {
       showSymbols = true;
+    } else if (arg === '--references' && command === 'check') {
+      showReferences = true;
+    } else if (arg === '--strict-local' && command === 'check') {
+      strictLocal = true;
     } else if (arg === '--ast') {
       showAst = true;
     } else if (arg === '--no-map' && command === 'build') {
@@ -216,15 +224,24 @@ function main(): void {
     process.exit(1);
   }
 
+  if (showReferences && (showSymbols || showAst || diagnosticsJson)) {
+    console.error("Error: '--references' es incompatible con '--symbols', '--ast' y '--diagnostics-json'.");
+    process.exit(1);
+  }
+  if (strictLocal && !showReferences) {
+    console.error("Error: '--strict-local' requiere '--references'.");
+    process.exit(1);
+  }
+
   try {
     const config = loadProjectConfig(filePath, { configFile });
     if (config.profile === 'compatible') {
       process.exitCode = runCompatibleCommand({ command, filePath, config, configFile, outOption,
-        diagnosticsJson, showAst, showSymbols, includeMap });
+        diagnosticsJson, showAst, showSymbols, showReferences, strictLocal, includeMap });
       return;
     }
-    if (showSymbols) {
-      console.error("Error: '--symbols' requiere el perfil compatible.");
+    if (showSymbols || showReferences) {
+      console.error("Error: '"+(showReferences?"--references":"--symbols")+"' requiere el perfil compatible.");
       process.exitCode = 1;
       return;
     }

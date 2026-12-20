@@ -601,3 +601,28 @@ it('I.4.A: CLI --symbols es unitario, serializable y opt-in',()=>fixture((dir,pr
   assert.equal(native.status,1);assert.match(native.stderr,/perfil compatible/);
   clean(temp);
 }));
+
+it('I.4.B: CLI --references opt-in, mundo cerrado y flags incompatibles',()=>fixture((dir,project,temp)=>{
+  const main=join(project,'main.csc');
+  file(main,'import {X} from "./absent.csc";const n=42;function f(){return n+X+globalName;}');
+  const bound=craft(dir,temp,'check',main,'--references');
+  assert.equal(bound.status,0,bound.stderr);
+  const model=JSON.parse(bound.stdout);
+  assert.deepEqual(model.diagnostics,[]);
+  assert.deepEqual(model.references.map((r:{status:string})=>r.status),['resolved','deferred-alias','unresolved']);
+  assert.equal(craft(dir,temp,'check',main,'--diagnostics-json').status,1);
+  const strict=craft(dir,temp,'check',main,'--references','--strict-local');
+  assert.equal(strict.status,1,strict.stderr);
+  assert.equal(JSON.parse(strict.stdout).diagnostics[0].code,'BINDER_UNRESOLVED_REFERENCE');
+  for(const flag of ['--symbols','--ast','--diagnostics-json']) {
+    assert.equal(craft(dir,temp,'check',main,'--references',flag).status,1);
+  }
+  assert.equal(craft(dir,temp,'check',main,'--strict-local').status,1);
+  assert.equal(craft(dir,temp,'run',main,'--references').status,1);
+  file(main,'const n=42;console.log(n);');
+  assert.equal(craft(dir,temp,'run',main).stdout.trim(),'42');
+  file(join(project,'craftscript.json'),'{"profile":"native"}');
+  const native=craft(dir,temp,'check',main,'--references');
+  assert.equal(native.status,1);assert.match(native.stderr,/perfil compatible/);
+  clean(temp);
+}));

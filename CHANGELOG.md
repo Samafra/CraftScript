@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.4.E: modelo de tipos compatible opt-in con identidad canónica, primitivos/especiales, literales exactos, ensanchamiento y diferimiento explícito. Hechos por nodo/símbolo, aliases y consultas sobre el grafo I.4.D, resolución iterativa, asignabilidad ternaria y diagnósticos iniciales; API checkTypesProject y CLI --types. Contraste TS 7.0.2 y paquetes instalados; sin activar checker histórico, tipos estructurales, genéricos ni flujo.
+
 - I.4.D: grafo semántico opt-in de módulos locales .csc/.mjs, incluidas dependencias solo tipo y consultas import()/typeof de tipo; símbolos por unidad, contribuciones y restricciones type-only, import/export nominal/default/namespace, stars, diamantes, ambigüedades y ciclos nominales iterativos. API resolveProject, CLI --semantic-project, contraste TS 7.0.2 y paquetes instalados; sin checker ni cambios del grafo de ejecución.
 
 - I.4.C: segunda pasada opt-in de miembros cualificados namespace/enum y alias internos; destino y segmentos inmutables, espacios finales, exportaciones/privados, DFS iterativo con ciclos, aliases externos/propiedades ordinarias diferidos y diagnóstico localizado opcional. API/CLI --references ampliadas, contraste TS 7.0.2 y paquetes instalados. Sin enlace semántico interarchivo ni checker.

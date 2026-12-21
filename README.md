@@ -1458,6 +1458,54 @@ canales de ejecución/comprobación anteriores; --semantic-project es
 incompatible con los otros modos de inspección JSON/AST.
 
 
+### Modelo semántico de tipos y checker base (I.4.E)
+
+`createCompatibleCompiler().checkTypesProject(entryFile, overrides?, options?)`
+y `checkCompatibleTypesProject(entryFile, host?, overrides?, options?)`
+analizan el grafo I.4.D sin emitir código. También se puede llamar
+`analyzeCompatibleTypes(semanticProject)` sobre un grafo existente.
+Los IDs de tipos son canónicos dentro del resultado, no persistentes.
+
+- Tipos keyword: number, string, boolean, bigint, symbol, object, null,
+  undefined, void, any, unknown y never. Literales numéricos, de cadena,
+  booleanos y bigint decimal exacto, con identidad compartida.
+- `modules[].nodes` y `symbols` contienen hechos tipados, rangos y
+  espacios. `typeOf(node)` consulta por identidad del AST original;
+  `symbolType(id, space)` consulta un símbolo de esa unidad.
+  `types[fact.typeId]` obtiene el tipo; `widening` y `flowSensitive`
+  distinguen un literal fresco y una lectura sin análisis de flujo.
+- Anotaciones, alias simples, referencias nominales/cualificadas ligadas,
+  imports/reexports y consultas typeof/import de valor estable; inferencia
+  de literales, paréntesis, signos literales, void y aserciones simples.
+  let/var ensanchan literales frescos; as const conserva el literal.
+- `isAssignable(sourceId, targetId)` devuelve yes, no o deferred con
+  reglas primitivas y null estricto. Los diagnósticos
+  COMPATIBLE_TYPE_NOT_ASSIGNABLE comprueban inicializadores simples
+  anotados, asignaciones simples a bindings locales mutables y satisfies
+  cuando ambos tipos son conocidos y la fuente no depende del flujo.
+
+```bash
+node build/cli.js check examples/tipos-semanticos-compatible/main.csc --types
+node examples/tipos-semanticos-compatible/inspect.mjs
+node build/cli.js run examples/tipos-semanticos-compatible/main.csc
+```
+
+El inspector verifica los tipos y el diagnóstico del ejemplo negativo;
+el programa imprime 42. `check --types` emite JSON con tipos, hechos y
+diagnósticos y sale con código 1 ante errores; `--strict-local` es
+opcional. Los modos JSON/AST anteriores son incompatibles con --types.
+El check normal sigue siendo exclusivamente sintáctico/de enlace local.
+
+**Alcance deliberadamente parcial:** tipos estructurales, uniones,
+intersecciones, genéricos, operaciones compuestas, llamadas, propiedades,
+contexto de satisfies, validación de aserciones, retornos y control de flujo
+se dejan diferidos. No se diagnostican ciclos de tipos como tales todavía:
+se representan como deferred/cycle. Los hechos dependientes del flujo,
+incluido typeof de valores no estables, no se usan para fabricar errores.
+`undefined` solo se reconoce como intrínseco cuando no hay binding léxico;
+en mundo cerrado el binder conserva sus propios diagnósticos. Un tipo
+diferido nunca equivale a any. No se habilita el checker habitual, Vite ni LSP.
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

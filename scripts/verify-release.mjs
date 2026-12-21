@@ -152,7 +152,7 @@ function smokeApi(install) {
   const script = join(install, 'api-check.mjs');
   writeFileSync(script, `
 import assert from 'node:assert/strict';
-import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram, resolveCompatibleProject,
+import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram, resolveCompatibleProject, analyzeCompatibleTypes, checkCompatibleTypesProject,
   CompilerProfileError, CraftError, formatCraftScript, scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType } from 'craftscript';
 import { resolve } from 'node:path';
 import { craftscriptVite } from 'craftscript/vite';
@@ -407,6 +407,16 @@ const semanticUnit=semantic.moduleOf(semanticMain);
 assert.equal(semanticUnit.references[0].resolution.target.filePath,semanticType);
 assert.equal(semanticUnit.references[1].resolution.target.filePath,semanticDep);
 assert.equal(JSON.stringify(semantic),JSON.stringify(resolveCompatibleProject(semanticMain,undefined,semanticSources,{strictLocal:true})));
+const typedGraph=compatible.checkTypesProject(semanticMain,semanticSources);
+assert.deepEqual(typedGraph.diagnostics,[]);
+const typedUnit=typedGraph.moduleOf(semanticMain);
+assert.equal(typedGraph.types[typedUnit.symbols.find(s=>s.name==='n'&&s.space==='value').typeId].name,'number');
+assert.equal(JSON.stringify(typedGraph),JSON.stringify(analyzeCompatibleTypes(typedGraph.semanticProject)));
+const typedBadSources=new Map(semanticSources);
+typedBadSources.set(semanticMain,'import {x} from "./semantic-dep.csc";const n:string=x;');
+const typedBad=checkCompatibleTypesProject(semanticMain,undefined,typedBadSources);
+assert.equal(typedBad.diagnostics[0].code,'COMPATIBLE_TYPE_NOT_ASSIGNABLE');
+assert.equal(compatible.checkProject(semanticMain,typedBadSources).modules.size,2);
 assert.equal(compatible.profile, 'compatible');
 const entryJs = resolve('i2j-main.mjs');
 const depJs = resolve('i2j-dep.mjs');
@@ -468,9 +478,10 @@ process.stdout.write('API OK');
   // y verificación del paquete; no está instalado en el prefijo aislado.
   const typed = join(install, 'api-check.mts');
   writeFileSync(typed, `
-import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram, resolveCompatibleProject,
+import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram, resolveCompatibleProject, analyzeCompatibleTypes, checkCompatibleTypesProject,
   scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType, type ScannedToken,
   type CompatibleResolution, type BinderReference, type ReferenceOptions, type ReferenceTarget, type ReferenceSegment, type AliasResolution, type TargetStatus,
+  type CompatibleTypeProject, type CompatibleType, type CompatibleTypedModule, type CompatibleNodeType, type CompatibleTypeOptions, type CompatibleAssignability,
   type SemanticProject, type SemanticModule, type SemanticResolution, type SemanticReference, type SemanticTarget, type SemanticProjectOptions,
   type EcmaEmitOptions, type EcmaEmitResult, type EcmaSourceEmission, type TsType, type TsTypeAnnotation, type TsParameterSyntax,
   type TsTypeParameterList, type TsTypeParameter, type TsTypeArgumentList, type TsInstantiationExpression, type TsTypeParameterModifier,
@@ -666,6 +677,14 @@ const semanticModule: SemanticModule | undefined = semanticGraph.moduleOf(semant
 const semanticReference: SemanticReference | undefined = semanticModule?.references[0];
 const semanticResolution: SemanticResolution = semanticGraph.resolveExport(semanticPath,'X');
 const semanticTarget: SemanticTarget | null = semanticResolution.target;
+const typeOptions: CompatibleTypeOptions = {};
+const typeModel: CompatibleTypeProject = compatible.checkTypesProject(semanticPath, new Map(), typeOptions);
+const typedModule: CompatibleTypedModule | undefined = typeModel.moduleOf(semanticPath);
+const indexedType: CompatibleType | undefined = typeModel.types[0];
+const typedNode: CompatibleNodeType | undefined = typedModule?.nodes[0];
+const relation: CompatibleAssignability = typeModel.isAssignable(0,0);
+const reanalyzed: CompatibleTypeProject = analyzeCompatibleTypes(typeModel.semanticProject);
+const directTypes: CompatibleTypeProject = checkCompatibleTypesProject(semanticPath,host,new Map());
 const boundScope: BinderScope = bound.scopes[bound.rootScopeId];
 const boundSymbol: BinderSymbol | undefined = bound.ownSymbol(boundScope.id,'X',binderSpace);
 const boundDiagnostics: readonly BinderDiagnostic[] = bound2.diagnostics;
@@ -1346,6 +1365,19 @@ main();\n`);
   assert.equal(strictSemantic.status,1);
   assert.equal(JSON.parse(strictSemantic.stdout).diagnostics[0].code,'BINDER_UNRESOLVED_REFERENCE');
   assert.equal(successful(run('run',semanticMain),'ejemplo semántico instalado').trim(),'42');
+  const typedDir=join(workspace,'compatible-type-checker');
+  mkdirSync(typedDir);
+  for(const name of ['craftscript.json','main.csc','modelo.csc','negativo.csc'])
+    writeFileSync(join(typedDir,name),readFileSync(join(root,'examples','tipos-semanticos-compatible',name)));
+  const typedMain=join(typedDir,'main.csc'),typedNegative=join(typedDir,'negativo.csc');
+  const typed=JSON.parse(successful(run('check',typedMain,'--types'),'checker opt-in instalado'));
+  assert.deepEqual(typed.diagnostics,[]);
+  assert.equal(typed.types[typed.modules[0].symbols.find(s=>s.name==='exacta').typeId].value,42);
+  const typedBad=run('check',typedNegative,'--types');
+  assert.equal(typedBad.status,1);
+  assert.equal(JSON.parse(typedBad.stdout).diagnostics[0].code,'COMPATIBLE_TYPE_NOT_ASSIGNABLE');
+  successful(run('check',typedNegative),'check histórico instalado sin checker');
+  assert.equal(successful(run('run',typedMain),'ejemplo tipos instalado').trim(),'42');
   return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 

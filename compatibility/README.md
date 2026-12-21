@@ -380,8 +380,14 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
   stars externos diferidos, diagnósticos localizados; API/CLI
   --semantic-project, contraste TS 7.0.2 y paquetes. Sin checker,
   sin resolución de paquetes ni interoperabilidad legacy ampliada.
-- **I.4.E (siguiente propuesta) — Modelo semántico de tipos y checker
-  base:** representar tipos primitivos, literales y tipos especiales
-  internamente, conectar anotaciones y expresiones con símbolos
-  resueltos, preparar asignabilidad y diagnósticos opt-in sin
-  activar el checker en la compilación habitual.
+- **I.4.E — Modelo semántico de tipos y checker base:** tipos keyword,
+  literales, ensanchamiento y estados diferidos explícitos; anotaciones,
+  símbolos y alias ligados sobre el grafo de I.4.D, resolución iterativa,
+  asignabilidad base null estricta y diagnósticos conservadores.
+  API checkTypesProject, CLI --types, pruebas TS 7.0.2 y paquetes.
+  No se activa el checker en compilación habitual.
+- **I.4.F (siguiente propuesta) — Uniones, intersecciones y tipos
+  estructurales base:** normalización de alternativas, arrays/tuplas,
+  propiedades e interfaces, relaciones estructurales iniciales y
+  diagnósticos opt-in; dividir en entregas si el alcance lo requiere.
+  Genéricos, contextualización y control de flujo siguen para I.5.

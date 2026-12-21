@@ -23,6 +23,7 @@ interface CommandOptions {
   showSymbols: boolean;
   showReferences: boolean;
   showSemanticProject: boolean;
+  showTypes: boolean;
   strictLocal: boolean;
   includeMap: boolean;
 }
@@ -269,6 +270,11 @@ export function runCompatibleCommand(options: CommandOptions): number {
   if (!/\.(?:csc|mjs)$/.test(options.filePath)) throw new Error('El perfil compatible requiere una entrada .csc o .mjs.');
   const compiler = createCompatibleCompiler({ host: createCompatibleProjectHost(options.filePath, { configFile: options.configFile }) });
   if (options.command === 'check') {
+    if(options.showTypes) {
+      const {entryPath,types,modules,diagnostics}=compiler.checkTypesProject(options.filePath,undefined,{strictLocal:options.strictLocal});
+      console.log(JSON.stringify({entryPath,types,modules,diagnostics},null,2));
+      return diagnostics.length?1:0;
+    }
     if(options.showSemanticProject) {
       const graph=compiler.resolveProject(options.filePath,undefined,{strictLocal:options.strictLocal});
       console.log(JSON.stringify(graph,null,2));

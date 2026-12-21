@@ -45,3 +45,7 @@ export type * from './binder/reference-model.js';
 // I.4.D: grafo semántico opt-in, separado del linker de ejecución.
 export { resolveCompatibleProject } from './binder/compatible-project.js';
 export type * from './binder/semantic-model.js';
+
+// I.4.E: tipos del perfil compatible, no activa el checker histórico.
+export { analyzeCompatibleTypes, checkCompatibleTypesProject } from './checker/compatible-type-checker.js';
+export type * from './checker/compatible-type-model.js';

@@ -677,3 +677,25 @@ it('I.4.D: CLI --semantic-project recorre tipos, comprueba perfil y mantiene che
   assert.equal(native.status,1);assert.match(native.stderr,/perfil compatible/);
   clean(temp);
 }));
+
+it('I.4.E: CLI --types opt-in, diagnósticos JSON, configuración y compatibilidad histórica',()=>fixture((dir,project,temp)=>{
+  const main=join(project,'main.csc'),dep=join(project,'dep.csc');
+  file(dep,'export type T=number;export const n=42;');
+  file(main,'import type {T} from "./dep.csc";import {n} from "./dep.csc";const a:T=n;const b:string=n;');
+  const typed=craft(dir,temp,'check',main,'--types');
+  assert.equal(typed.status,1,typed.stderr);
+  const model=JSON.parse(typed.stdout);
+  assert.equal(model.modules.length,2);
+  assert.equal(model.diagnostics.length,1);
+  assert.equal(model.diagnostics[0].code,'COMPATIBLE_TYPE_NOT_ASSIGNABLE');
+  assert.equal(model.types[model.diagnostics[0].sourceTypeId].value,42);
+  assert.equal(craft(dir,temp,'check',main).status,0);
+  file(main,'import type {T} from "./dep.csc";const a:T=42;');
+  assert.equal(craft(dir,temp,'check',main,'--types','--strict-local').status,0);
+  for(const flag of ['--symbols','--references','--semantic-project','--ast','--diagnostics-json'])
+    assert.equal(craft(dir,temp,'check',main,'--types',flag).status,1);
+  assert.equal(craft(dir,temp,'run',main,'--types').status,1);
+  file(join(project,'craftscript.json'),'{"profile":"native"}');
+  const native=craft(dir,temp,'check',main,'--types');
+  assert.equal(native.status,1);assert.match(native.stderr,/requiere el perfil compatible/);
+}));

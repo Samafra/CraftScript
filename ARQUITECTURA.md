@@ -1129,6 +1129,38 @@ identidad semántica con identidad de binding/runtime de un alias
 legacy ni se certifica su disponibilidad de ejecución.
 
 
+### 2.35 Modelo semántico de tipos (I.4.E)
+
+`checker/compatible-type-model.ts` define un contrato independiente del
+checker nativo. `compatible-types.ts` interna keywords, literales y
+razones de diferimiento, normaliza -0 y serializa bigint como decimal
+sin pérdida de precisión. La asignabilidad base es ternaria y estricta
+respecto de null/undefined; un diferido no es any. Los IDs solo son
+válidos dentro de la tabla del análisis.
+
+`compatible-type-checker.ts` consume el grafo I.4.D y registra todas las
+declaraciones por identidad de símbolo y contribución antes de evaluar.
+Cada dependencia de tipo/inicializador simple se memoiza, con pila
+explícita de tareas para ciclos y cadenas largas sin recursión de
+resolución. Los hechos de nodos se guardan por identidad, y los de
+símbolos por unidad/espacio. Una referencia de miembro solo utiliza el
+destino de la ruta completa, nunca atribuye el tipo del miembro a su raíz
+o prefijo. Los alias genéricos, múltiples contribuciones no conciliadas,
+operaciones/estructuras no implementadas y ciclos conservan razón
+deferred. No se modifican los AST ni se ejecutan expresiones.
+
+Los literales frescos tienen un flag de ensanchamiento; los tipos de
+anotaciones y aserciones literales son no frescos. Las lecturas de
+bindings cuyo tipo puede cambiar por narrowing conservan flowSensitive;
+la inferencia que depende de esos hechos y las consultas typeof no
+estables se difieren. Solo se diagnostican relaciones demostrables por
+la tabla en inicializadores anotados simples, asignaciones locales
+simples y satisfies; no se validan aún retorno, aserción, contexto,
+estructura, operadores ni flujo. Se conservan diagnósticos previos del
+grafo y rangos UTF-16. La API y CLI --types son opt-in; no se cambia
+el checker nativo ni el pipeline compatible de ejecución, Vite o LSP.
+
+
 ## 3. Estructura del Repositorio
 
 ```text

@@ -1,6 +1,6 @@
 import type { TsKeyword } from '../parser/typescript-ast.js';
 import type { CompatibleType, CompatibleTypeId, CompatibleTypeFact, CompatibleDeferredReason, CompatibleAssignability,
-  CompatibleProperty, CompatibleTupleElement } from './compatible-type-model.js';
+  CompatibleProperty, CompatibleTupleElement, CompatibleSignatureType, CompatibleSignatureParameter } from './compatible-type-model.js';
 
 const keywords: readonly TsKeyword[] = ['any','unknown','never','void','undefined','null','boolean','number','string','bigint','symbol','object'];
 const primitive=new Set<TsKeyword>(['number','string','boolean','bigint','symbol','null','undefined','void']);
@@ -116,12 +116,40 @@ export function createCompatibleTypeTable() {
     const frozen=Object.freeze(elements.map(e=>Object.freeze({typeId:e.typeId,optional:e.optional})));
     return intern('tuple:'+JSON.stringify(frozen)+':'+readonly,id=>({id,kind:'tuple',elements:frozen,readonly}));
   }
-  function object(properties:Shape):number {
-    const unknown=firstDeferred(properties.map(p=>p.typeId));if(unknown!==undefined)return unknown;
+  function signature(kind:CompatibleSignatureType['kind'],parameters:readonly CompatibleSignatureParameter[],
+    returnTypeId:number,method=false,abstract=false):number {
+    const unknown=firstDeferred([...parameters.map(p=>p.typeId),returnTypeId]);if(unknown!==undefined)return unknown;
+    if(parameters.some((p,i)=>p.rest&&(i!==parameters.length-1||types[p.typeId].kind!=='array')))
+      return deferred('unsupported-syntax');
+    const frozen=Object.freeze(parameters.map(p=>Object.freeze({typeId:p.typeId,optional:p.optional,rest:p.rest})));
+    return intern(kind+':'+JSON.stringify(frozen)+':'+returnTypeId+':'+method+':'+abstract,
+      id=>({id,kind,parameters:frozen,returnTypeId,method,abstract}));
+  }
+  /** undefined: no hay firma; null: intersección/sobrecarga no resuelta. */
+  function signatureOf(id:number,kind:CompatibleSignatureType['kind']):CompatibleSignatureType|undefined|null {
+    const t=types[id];
+    if(t.kind===kind)return t as CompatibleSignatureType;
+    if(t.kind==='object') {
+      const slot=kind==='function'?t.callSignatureId:t.constructSignatureId;
+      return slot===undefined?undefined:types[slot] as CompatibleSignatureType;
+    }
+    if(t.kind==='intersection'||t.kind==='union'||t.kind==='deferred')return null;
+  }
+  function arity(s:CompatibleSignatureType):{min:number;max:number|null} {
+    let min=0;
+    for(let i=0;i<s.parameters.length;i++) {
+      const p=s.parameters[i],t=types[p.typeId];
+      const allowsVoid=isKw(p.typeId,'void')||t.kind==='union'&&t.members.some(id=>isKw(id,'void'));
+      if(!p.optional&&!p.rest&&!allowsVoid)min=i+1;
+    }
+    return {min,max:s.parameters.some(p=>p.rest)?null:s.parameters.length};
+  }
+  function object(properties:Shape,callSignatureId?:number,constructSignatureId?:number):number {
+    const unknown=firstDeferred([...properties.map(p=>p.typeId),...[callSignatureId,constructSignatureId].filter((v):v is number=>v!==undefined)]);if(unknown!==undefined)return unknown;
     const sorted=[...properties].sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
     if(sorted.some((p,i)=>i>0&&p.name===sorted[i-1].name))return deferred('unsupported-syntax');
     const frozen=Object.freeze(sorted.map(p=>Object.freeze({name:p.name,typeId:p.typeId,optional:p.optional,readonly:p.readonly})));
-    return intern('object:'+JSON.stringify(frozen),id=>({id,kind:'object',properties:frozen}));
+    return intern('object:'+JSON.stringify([frozen,callSignatureId,constructSignatureId]),id=>({id,kind:'object',properties:frozen,...(callSignatureId===undefined?{}:{callSignatureId}),...(constructSignatureId===undefined?{}:{constructSignatureId})}));
   }
   /** Proyección de intersecciones de registros compatibles. No se
    * inventa una relación para miembros solapados de tipos distintos. */
@@ -182,7 +210,48 @@ export function createCompatibleTypeTable() {
         return match;
       }
       if(t.kind==='intersection')return all(t.members.map(m=>next(sid,m)));
+      // Una firma acepta los argumentos del destino (contravarianza) y
+      // devuelve un subtipo. Para métodos TS admite bivarianza; las firmas new son estrictas.
+      const signatures=(from:CompatibleSignatureType|undefined|null,to:CompatibleSignatureType):CompatibleAssignability=>{
+        if(from===null)return 'deferred';
+        if(!from)return 'no';
+        if(from.abstract&&!to.abstract)return 'no';
+        const a=arity(from),b=arity(to);
+        // TS admite ignorar argumentos y algunos contratos opcionales;
+        // los cruces de aridad opcional/rest se reservan al siguiente modelo.
+        if(a.min>(b.max??Infinity))return 'no';
+        if(a.max===null||b.max===null) {
+          if(from.parameters.length!==to.parameters.length||a.max!==b.max)return 'deferred';
+        }
+        const pairs:CompatibleAssignability[]=[];
+        for(let i=0;i<Math.min(from.parameters.length,to.parameters.length);i++) {
+          const f=from.parameters[i],t=to.parameters[i];
+          if(f.rest!==t.rest)return 'deferred';
+          const ft=types[f.typeId],tt=types[t.typeId];
+          const fi=f.rest&&ft.kind==='array'?ft.elementTypeId:f.typeId,ti=t.rest&&tt.kind==='array'?tt.elementTypeId:t.typeId;
+          const strict=optional(ti,fi,t.optional,f.optional);
+          pairs.push(to.method?some([strict,optional(fi,ti,f.optional,t.optional)]):strict);
+        }
+        return all([...pairs,isKw(to.returnTypeId,'void')&&to.kind==='function'?'yes':next(from.returnTypeId,to.returnTypeId)]);
+      };
+      if(t.kind==='function'||t.kind==='constructor') {
+        if(s.kind==='intersection')return some([...s.members.map(m=>next(m,tid)),'deferred']);
+        if(isKw(sid,'object'))return 'deferred';
+        return signatures(signatureOf(sid,t.kind),t);
+      }
       const sourceShape=objectShape(sid),targetShape=objectShape(tid);
+      if(t.kind==='object'&&(t.callSignatureId!==undefined||t.constructSignatureId!==undefined)) {
+        const slots:CompatibleAssignability[]=[];
+        for(const [kind,id] of [['function',t.callSignatureId],['constructor',t.constructSignatureId]] as const) {
+          if(id!==undefined)slots.push(signatures(signatureOf(sid,kind),types[id] as CompatibleSignatureType));
+        }
+        if(!sourceShape)return all([...slots,t.properties.length?'deferred':'yes']);
+        const map=new Map(sourceShape.map(p=>[p.name,p]));
+        return all([...slots,...t.properties.map(p=>{
+          const f=map.get(p.name);return !f?p.optional?'yes':'no':f.optional&&!p.optional?'no':optional(f.typeId,p.typeId,f.optional,p.optional);
+        })]);
+      }
+
       if(sourceShape&&targetShape) {
         const byName=new Map(sourceShape.map(p=>[p.name,p]));
         // Los tipos débiles sin ningún miembro común y los excess
@@ -202,7 +271,7 @@ export function createCompatibleTypeTable() {
         if(components==='yes')return 'yes';
         if(!sourceShape||!targetShape)return 'deferred';
       }
-      if(isKw(tid,'object'))return ['object','array','tuple'].includes(s.kind)?'yes':'no';
+      if(isKw(tid,'object'))return ['object','array','tuple','function','constructor'].includes(s.kind)?'yes':'no';
       if(isKw(sid,'undefined')&&isKw(tid,'void'))return 'yes';
       if(s.kind==='literal'&&t.kind==='keyword'&&s.literalKind===t.name)return 'yes';
       if(t.kind==='object') {
@@ -237,10 +306,11 @@ export function createCompatibleTypeTable() {
         case 'union':case 'intersection':return '('+t.members.slice(0,20).map(sub).join(t.kind==='union'?' | ':' & ')+(t.members.length>20?' | …':'')+')';
         case 'array':return (t.readonly?'readonly ':'')+sub(t.elementTypeId)+'[]';
         case 'tuple':return (t.readonly?'readonly ':'')+'['+t.elements.slice(0,20).map(e=>sub(e.typeId)+(e.optional?'?':'')).join(', ')+(t.elements.length>20?', …':'')+']';
-        case 'object':return '{ '+t.properties.slice(0,20).map(p=>(p.readonly?'readonly ':'')+JSON.stringify(p.name)+(p.optional?'?':'')+': '+sub(p.typeId)).join('; ')+(t.properties.length>20?'; …':'')+' }';
+        case 'function':case 'constructor':return (t.abstract?'abstract ':'')+(t.kind==='constructor'?'new ':'')+'('+t.parameters.slice(0,20).map((p,i)=>(p.rest?'...':'')+'p'+i+(p.optional?'?':'')+': '+sub(p.typeId)).join(', ')+(t.parameters.length>20?', …':'')+') => '+sub(t.returnTypeId);
+        case 'object':return '{ '+(t.callSignatureId===undefined?'':sub(t.callSignatureId)+'; ')+(t.constructSignatureId===undefined?'':sub(t.constructSignatureId)+'; ')+t.properties.slice(0,20).map(p=>(p.readonly?'readonly ':'')+JSON.stringify(p.name)+(p.optional?'?':'')+': '+sub(p.typeId)).join('; ')+(t.properties.length>20?'; …':'')+' }';
       }
     }
     return render(id,0);
   }
-  return {types,keyword,literal,deferred,fact,widen,union,intersection,array,tuple,object,objectShape,assignable,display};
+  return {types,keyword,literal,deferred,fact,widen,union,intersection,array,tuple,object,objectShape,signature,signatureOf,arity,assignable,display};
 }

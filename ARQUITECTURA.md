@@ -1196,6 +1196,39 @@ discriminantes no demostrable, control de flujo y excess properties.
 Continúa opt-in mediante checkTypesProject y --types.
 
 
+### 2.37 Firmas no genéricas y llamadas/retornos base (I.4.G)
+
+El interner añade `function` y `constructor`: lista inmutable de
+parámetros (tipo, opcionalidad y rest), resultado e indicadores
+method/abstract. Los nombres de parámetros no afectan a la identidad.
+Los registros pueden incluir una firma de llamada y otra de construcción;
+los métodos se representan por propiedades de tipo función con la
+excepción de bivarianza de los métodos. Las extensiones de interfaces
+conservan ambas firmas; conflictos de firmas se difieren.
+
+Las tareas del grafo resuelven funciones ordinarias, flechas, expresiones
+y declaraciones ambiente, con anotaciones o inferencia acotada del
+retorno (cuerpo vacío o retorno único conocido, incluido parámetro propio
+directo sin defaults). Los literales conservan su forma contextual
+durante la comparación. Contravarianza inicial de parámetros y
+covarianza del resultado; los métodos admiten bivarianza, las firmas new son estrictas,
+y un destino de función void puede ignorar el resultado. La relación
+no muta la tabla y los cruces complejos de opcionalidad/rest se difieren.
+
+Las llamadas/new sin spread ni tipo genérico reciben el retorno de su única
+firma conocida y comprueban aridad y argumentos, incluyendo rest de array.
+Los diagnósticos de tipo distinguen argument, return y parameter-default;
+los de llamada distinguen aridad, tipo de firma y construcción abstracta.
+Cada retorno se asocia a su función léxica, no a una función externa.
+No se comprueba que todos los caminos retornen; los usos dependientes de
+flujo, firmas múltiples/genéricas, this, predicados, async/generadores,
+rest de tupla, cadenas opcionales y constructores de clases se difieren.
+La aridad y el destino requieren tipos conocidos. No se diagnostican
+miembros ausentes ni firmas externas no resueltas. Check, build, run,
+Vite y LSP mantienen el comportamiento histórico; acceso opt-in
+mediante checkTypesProject y check --types.
+
+
 ## 3. Estructura del Repositorio
 
 ```text

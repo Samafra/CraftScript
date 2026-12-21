@@ -148,7 +148,7 @@ it('I.4.F: matriz positiva diferencial incluyendo opcionales y readonly',()=>{
 });
 
 it('I.4.F: estructuras no soportadas, ciclos y herencia incompatible se difieren',()=>{
-  const p=project('type A={next:A};type B=number|Missing;type C={run():number};type D=[number,...string[]];interface E<T>{value:T;}interface F{n:number;}interface G extends F{n:string;}interface M{x:number;}interface M{y:string;}const obj={...external};const arr=[,1];');
+  const p=project('type A={next:A};type B=number|Missing;type C={[key:string]:number};type D=[number,...string[]];interface E<T>{value:T;}interface F{n:number;}interface G extends F{n:string;}interface M{x:number;}interface M{y:string;}const obj={...external};const arr=[,1];');
   for(const [n,reason] of [['A','cycle'],['B','unresolved-symbol'],['C','unsupported-syntax'],['D','unsupported-syntax'],['E','generic'],['G','unsupported-syntax'],['M','multiple-declarations']] as const)assert.equal(label(type(p,n)),reason,n);
   assert.equal(label(type(p,'obj','value')),'unsupported-syntax');assert.equal(label(type(p,'arr','value')),'unsupported-syntax');
   assert.equal(relation(p,'B','F'),'deferred');

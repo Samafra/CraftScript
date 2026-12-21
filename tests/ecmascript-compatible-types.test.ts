@@ -59,7 +59,7 @@ it('I.4.E: inferencia literal, ensanchamiento let/var y as const',()=>{
 });
 
 it('I.4.E: tabla de asignabilidad estricta, sin confundir any, unknown, never, void o tipos diferidos',()=>{
-  const p=project('type A=any;type U=unknown;type N=never;type V=void;type D=undefined;type L=null;type M=number;type O=object;type K=1;type J=2;type X={x():number};');
+  const p=project('type A=any;type U=unknown;type N=never;type V=void;type D=undefined;type L=null;type M=number;type O=object;type K=1;type J=2;type X={[key:string]:number};');
   const id=(n:string)=>fact(p,n,'type').typeId;
   for(const [s,t,expected] of [
     ['K','M','yes'],['M','K','no'],['K','J','no'],['A','M','yes'],['A','N','no'],['U','M','no'],
@@ -115,7 +115,7 @@ it('I.4.E: nodos/identidades del AST, rangos, consulta símbolo y resultado inmu
 });
 
 it('I.4.E: firmas estructurales/genéricos, globales externos y operaciones diferidos sin falsos errores',()=>{
-  const p=project('type A={x():number};type B<T>=T;type C=B<number>;const a:A={x:1};const z:number=a.x;const q:number=external();const r:number=external;const s:string=1+2;');
+  const p=project('type A={[key:string]:number};type B<T>=T;type C=B<number>;const a:A={x:1};const z:number=a.x;const q:number=external();const r:number=external;const s:string=1+2;');
   deferred(p,'A','unsupported-syntax','type');deferred(p,'B','generic','type');deferred(p,'C','generic','type');
   assert.deepEqual(p.diagnostics,[]);
   assert.ok(p.moduleOf(file())!.nodes.some(n=>p.types[n.typeId].kind==='deferred'));

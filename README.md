@@ -1558,6 +1558,51 @@ Una relación que supere el presupuesto se devuelve como deferred,
 nunca como un diagnóstico. No se modifica la compilación, ejecución,
 Vite ni LSP históricos.
 
+### Firmas de función y constructor (I.4.G)
+
+El mismo checker optativo conoce firmas **no genéricas** de funciones,
+constructores, métodos y objetos invocables. Los parámetros conservan
+su tipo, opcionalidad, default o rest de array. El retorno se obtiene
+de una anotación o de una inferencia acotada (cuerpo vacío o retorno
+único conocido).
+
+```typescript
+type Operacion = (n: number, extra?: number) => number;
+interface Calculadora {
+  calcular(n: number, extra?: number): number;
+}
+type Constructor = new (id: number) => { id: number };
+declare const crear: Constructor;
+const objeto = new crear(42);
+function identidad(n: number): number { return n; }
+const resultado = identidad(42); // number
+identidad("incorrecto");          // diagnóstico de argumento
+identidad();                      // diagnóstico de aridad
+```
+
+Por API, `CompatibleSignatureType` contiene `parameters` y
+`returnTypeId`; un registro puede tener `callSignatureId` y
+`constructSignatureId`. `isAssignable` incorpora la contravarianza
+de parámetros, covarianza de retornos y excepción de bivarianza para métodos. Los diagnósticos de tipo distinguen argumentos,
+retornos y valores por defecto; se añaden códigos de aridad, tipo
+de firma y construcción abstracta.
+
+```bash
+npm run build
+node examples/firmas-compatibles/inspect.mjs
+node build/cli.js run examples/firmas-compatibles/main.csc
+node build/cli.js check examples/firmas-compatibles/negativo.csc --types
+```
+
+El último comando debe devolver código 1 con cuatro diagnósticos.
+El checker continúa opt-in. No hay todavía resolución de sobrecargas,
+genéricos, this, predicados, async/generadores, rest de tupla, spreads
+de argumentos, llamadas opcionales, inferencia contextual general,
+comprobación de todos los caminos de retorno ni modelo de clases.
+Las lecturas dependientes de flujo se difieren; solo se diagnostican
+incompatibilidades demostrables del subconjunto. Las relaciones de
+parámetros con aridades opcionales/rest complejas son conservadoras.
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

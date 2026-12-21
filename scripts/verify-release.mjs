@@ -428,6 +428,16 @@ const structuralType=(name)=>structuralTypes.types[structuralTypeUnit.symbols.fi
 assert.equal(structuralType('row').kind,'intersection');
 assert.equal(structuralType('tuple').kind,'tuple');
 assert.equal(structuralType('tuple').readonly,true);
+const i4gTypes=compatible.checkTypesProject(semanticMain,new Map([
+  [semanticMain,'import {f} from "./semantic-dep.csc";const answer=f(42);f("bad");f();'],
+  [semanticDep,'export function f(n:number):number{return n;}'],
+]));
+const i4gSymbols=i4gTypes.moduleOf(semanticMain).symbols;
+const i4gFunction=i4gTypes.types[i4gSymbols.find(s=>s.name==='f'&&s.space==='value').typeId];
+assert.equal(i4gFunction.kind,'function');assert.equal(i4gFunction.parameters.length,1);
+assert.equal(i4gTypes.types[i4gFunction.returnTypeId].name,'number');
+assert.equal(i4gTypes.types[i4gSymbols.find(s=>s.name==='answer').typeId].name,'number');
+assert.deepEqual(i4gTypes.diagnostics.map(d=>d.code),['COMPATIBLE_TYPE_NOT_ASSIGNABLE','COMPATIBLE_CALL_ARITY']);
 
 assert.equal(compatible.profile, 'compatible');
 const entryJs = resolve('i2j-main.mjs');
@@ -493,7 +503,7 @@ process.stdout.write('API OK');
 import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram, resolveCompatibleProject, analyzeCompatibleTypes, checkCompatibleTypesProject,
   scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType, type ScannedToken,
   type CompatibleResolution, type BinderReference, type ReferenceOptions, type ReferenceTarget, type ReferenceSegment, type AliasResolution, type TargetStatus,
-  type CompatibleTypeProject, type CompatibleType, type CompatibleTypedModule, type CompatibleNodeType, type CompatibleTypeOptions, type CompatibleAssignability, type CompatibleProperty, type CompatibleTupleElement,
+  type CompatibleTypeProject, type CompatibleType, type CompatibleTypedModule, type CompatibleNodeType, type CompatibleTypeOptions, type CompatibleAssignability, type CompatibleProperty, type CompatibleTupleElement, type CompatibleSignatureType, type CompatibleSignatureParameter, type CompatibleCallDiagnostic,
   type SemanticProject, type SemanticModule, type SemanticResolution, type SemanticReference, type SemanticTarget, type SemanticProjectOptions,
   type EcmaEmitOptions, type EcmaEmitResult, type EcmaSourceEmission, type TsType, type TsTypeAnnotation, type TsParameterSyntax,
   type TsTypeParameterList, type TsTypeParameter, type TsTypeArgumentList, type TsInstantiationExpression, type TsTypeParameterModifier,
@@ -695,6 +705,9 @@ const typedModule: CompatibleTypedModule | undefined = typeModel.moduleOf(semant
 const indexedType: CompatibleType | undefined = typeModel.types[0];
 const compatibleProperty: CompatibleProperty | undefined = indexedType?.kind==='object'?indexedType.properties[0]:undefined;
 const compatibleTupleElement: CompatibleTupleElement | undefined = indexedType?.kind==='tuple'?indexedType.elements[0]:undefined;
+const i4gSignature: CompatibleSignatureType | undefined = indexedType?.kind==='function'||indexedType?.kind==='constructor'?indexedType:undefined;
+const i4gParameter: CompatibleSignatureParameter | undefined = i4gSignature?.parameters[0];
+const i4gDiagnostic: CompatibleCallDiagnostic | undefined = typeModel.diagnostics.find((d):d is CompatibleCallDiagnostic=>d.code==='COMPATIBLE_CALL_ARITY');
 const alternatives: readonly number[] | undefined = indexedType?.kind==='union'||indexedType?.kind==='intersection'?indexedType.members:undefined;
 
 const typedNode: CompatibleNodeType | undefined = typedModule?.nodes[0];
@@ -1410,6 +1423,21 @@ main();\n`);
   assert.deepEqual(JSON.parse(structuralBad.stdout).diagnostics.map(d=>d.code),['COMPATIBLE_TYPE_NOT_ASSIGNABLE','COMPATIBLE_TYPE_NOT_ASSIGNABLE']);
   successful(run('check',structuralTypeNegative),'check histórico instalado sin checker estructural');
   assert.equal(successful(run('run',structuralTypeMain),'ejemplo tipos estructurales instalado').trim(),'42');
+  const i4gDir=join(workspace,'compatible-signatures');
+  mkdirSync(i4gDir);
+  for(const name of ['craftscript.json','main.csc','modelo.csc','negativo.csc'])
+    writeFileSync(join(i4gDir,name),readFileSync(join(root,'examples','firmas-compatibles',name)));
+  const i4gMain=join(i4gDir,'main.csc'),i4gNegative=join(i4gDir,'negativo.csc');
+  const i4gChecked=JSON.parse(successful(run('check',i4gMain,'--types'),'checker firmas instalado'));
+  assert.deepEqual(i4gChecked.diagnostics,[]);
+  const i4gAnswer=i4gChecked.modules[0].symbols.find(s=>s.name==='resultado');
+  assert.equal(i4gChecked.types[i4gAnswer.typeId].name,'number');
+  const i4gBad=run('check',i4gNegative,'--types');
+  assert.equal(i4gBad.status,1);
+  assert.deepEqual(JSON.parse(i4gBad.stdout).diagnostics.map(d=>d.code),
+    ['COMPATIBLE_TYPE_NOT_ASSIGNABLE','COMPATIBLE_TYPE_NOT_ASSIGNABLE','COMPATIBLE_CALL_ARITY','COMPATIBLE_ABSTRACT_CONSTRUCT']);
+  successful(run('check',i4gNegative),'check histórico instalado sin checker de firmas');
+  assert.equal(successful(run('run',i4gMain),'ejemplo firmas instalado').trim(),'42');
 
   return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }

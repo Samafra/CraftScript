@@ -393,8 +393,13 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
   formas de literales cerrados y lecturas estáticas. Tareas iterativas
   de múltiples dependencias, contraste TS 7.0.2 y paquetes.
   No se activa el checker habitual.
-- **I.4.G (siguiente propuesta) — Firmas de función y constructor y
-  comprobación básica de llamadas/retornos:** representación de firmas
-  no genéricas y parámetros, métodos de objetos e interfaces, relaciones
-  iniciales y diagnósticos opt-in. Sobrecargas, inferencia contextual
-  general, genéricos y control de flujo siguen para I.5.
+- **I.4.G — Firmas de función y constructor y comprobación básica de
+  llamadas/retornos:** firmas no genéricas canónicas, parámetros
+  anotados, opcionales/default/rest de array, métodos y contratos de
+  llamada/construcción de objetos/interfaces, varianza inicial y
+  diagnósticos opt-in de retorno, argumentos, aridad y construcción.
+  Comparación TS 7.0.2, API, CLI y paquetes.
+- **I.4.H (siguiente propuesta) — Tipos de clases compatibles:**
+  instancia y constructor, miembros, modificadores y herencia base.
+  Sobrecargas, inferencia contextual general, genéricos y control de
+  flujo continúan reservados para I.5.

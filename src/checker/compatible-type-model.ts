@@ -18,7 +18,23 @@ export interface CompatibleTupleElement {
   readonly typeId: CompatibleTypeId;
   readonly optional: boolean;
 }
+/** Parámetros sin nombre: las firmas se comparan por posición y contrato. */
+export interface CompatibleSignatureParameter {
+  readonly typeId: CompatibleTypeId;
+  readonly optional: boolean;
+  readonly rest: boolean;
+}
+export interface CompatibleSignatureType {
+  readonly id: CompatibleTypeId;
+  readonly kind: 'function' | 'constructor';
+  readonly parameters: readonly CompatibleSignatureParameter[];
+  readonly returnTypeId: CompatibleTypeId;
+  /** Los métodos usan la excepción de bivarianza de strictFunctionTypes. */
+  readonly method: boolean;
+  readonly abstract: boolean;
+}
 export type CompatibleType =
+  | CompatibleSignatureType
   | { readonly id: CompatibleTypeId; readonly kind: 'keyword'; readonly name: TsKeyword }
   | { readonly id: CompatibleTypeId; readonly kind: 'literal'; readonly literalKind: 'number' | 'string' | 'boolean' | 'bigint';
       /** bigint se serializa como decimal exacto, sin perder precisión. */
@@ -26,7 +42,7 @@ export type CompatibleType =
   | { readonly id: CompatibleTypeId; readonly kind: 'union' | 'intersection'; readonly members: readonly CompatibleTypeId[] }
   | { readonly id: CompatibleTypeId; readonly kind: 'array'; readonly elementTypeId: CompatibleTypeId; readonly readonly: boolean }
   | { readonly id: CompatibleTypeId; readonly kind: 'tuple'; readonly elements: readonly CompatibleTupleElement[]; readonly readonly: boolean }
-  | { readonly id: CompatibleTypeId; readonly kind: 'object'; readonly properties: readonly CompatibleProperty[] }
+  | { readonly id: CompatibleTypeId; readonly kind: 'object'; readonly properties: readonly CompatibleProperty[]; readonly callSignatureId?: CompatibleTypeId; readonly constructSignatureId?: CompatibleTypeId }
   | { readonly id: CompatibleTypeId; readonly kind: 'deferred'; readonly reason: CompatibleDeferredReason };
 export type CompatibleAssignability = 'yes' | 'no' | 'deferred';
 export interface CompatibleTypeFact {
@@ -55,7 +71,17 @@ export interface CompatibleTypeDiagnostic extends CompilerDiagnostic {
   readonly range: Readonly<EcmaRange>;
   readonly sourceTypeId: CompatibleTypeId;
   readonly targetTypeId: CompatibleTypeId;
-  readonly operation: 'initializer' | 'assignment' | 'satisfies';
+  readonly operation: 'initializer' | 'assignment' | 'satisfies' | 'argument' | 'return' | 'parameter-default';
+}
+export interface CompatibleCallDiagnostic extends CompilerDiagnostic {
+  readonly code: 'COMPATIBLE_CALL_ARITY' | 'COMPATIBLE_CALL_KIND' | 'COMPATIBLE_ABSTRACT_CONSTRUCT';
+  readonly phase: 'TypeChecker';
+  readonly filePath: string;
+  readonly line: number;
+  readonly column: number;
+  readonly range: Readonly<EcmaRange>;
+  readonly calleeTypeId: CompatibleTypeId;
+  readonly operation: 'call' | 'construct';
 }
 export type CompatibleTypeOptions = SemanticProjectOptions;
 export interface CompatibleTypedModule {
@@ -71,7 +97,7 @@ export interface CompatibleTypeProject {
   readonly types: readonly CompatibleType[];
   readonly modules: readonly CompatibleTypedModule[];
   readonly semanticProject: SemanticProject;
-  readonly diagnostics: readonly (SemanticProject['diagnostics'][number] | CompatibleTypeDiagnostic)[];
+  readonly diagnostics: readonly (SemanticProject['diagnostics'][number] | CompatibleTypeDiagnostic | CompatibleCallDiagnostic)[];
   moduleOf(filePath: string): CompatibleTypedModule | undefined;
   /** Relación estática del subconjunto; un tipo diferido nunca equivale a any. */
   isAssignable(source: CompatibleTypeId, target: CompatibleTypeId): CompatibleAssignability;

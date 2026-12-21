@@ -1,0 +1,239 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { it } from 'node:test';
+import { analyzeCompatibleTypes, createCompatibleCompiler, checkCompatibleTypesProject, type CompatibleCompilerHost,
+  type CompatibleTypeProject, type CompatibleTypeId } from '../src/index.js';
+
+const root=resolve('virtual','i4i'),file=(name='main.csc')=>join(root,name);
+const noIO:CompatibleCompilerHost={fileExists(){throw Error('consulta al host inesperada');},readFile(){throw Error('lectura del host inesperada');}};
+const compiler=createCompatibleCompiler({host:noIO});
+function overrides(sources:Record<string,string>) {
+  return new Map(Object.entries(sources).map(([name,s])=>[file(name),s]));
+}
+function project(source:string|Record<string,string>) {
+  return compiler.checkTypesProject(file(),overrides(typeof source==='string'?{'main.csc':source}:source));
+}
+function symbolId(p:CompatibleTypeProject,name:string,space:'value'|'type'='type',module='main.csc') {
+  const fact=p.moduleOf(file(module))!.symbols.find(s=>s.name===name&&s.space===space);
+  assert.ok(fact,name);return fact.typeId;
+}
+/** Un proceso TS fijado, no una dependencia del checker ni una llamada
+ * por par. Las declaraciones de origen son válidas y el oráculo solo
+ * decide la asignabilidad de cada línea independiente. */
+function tsCheck(source:string) {
+  const dir=mkdtempSync(join(tmpdir(),'craft-i4i-ts-'));
+  try {
+    const path=join(dir,'matrix.mts');writeFileSync(path,source);
+    const result=spawnSync(process.execPath,[resolve('node_modules/typescript/bin/tsc'),'--ignoreConfig','--strict',
+      '--verbatimModuleSyntax','--noEmit','--target','es2022','--module','nodenext','--pretty','false',path],
+      {cwd:dir,encoding:'utf8',timeout:30000,maxBuffer:16*1024*1024});
+    assert.ifError(result.error);assert.ok(result.status===0||result.status===2||result.status===1,result.stderr);
+    assert.equal(result.signal,null);
+    const output=result.stdout+result.stderr;
+    const rejected=new Set([...output.matchAll(/\((\d+),\d+\): error TS\d+:/g)].map(m=>Number(m[1])));
+    assert.ok(result.status===0||rejected.size>0,output);
+    return {rejected,output,status:result.status};
+  }finally{rmSync(dir,{recursive:true,force:true});}
+}
+
+const declarations=[
+  'class Public {x:number=1;}',
+  'class Optional {x?:number;}',
+  'class Private {private x:number=1;}',
+  'class OptPrivate {private x?:number;}',
+  'class Protected {protected x:number=1;}',
+  'class Derived extends Protected {public override x:number=2;}',
+  'class StaticPrivate {private static x?:number;}',
+  'class StaticPublic {static x?:number;}',
+  'class Ctor {constructor(n:number){} }',
+  'class CtorWide {constructor(n:number|string){} }',
+  'abstract class Abstract {abstract f():number;}',
+];
+const cases=['any','unknown','never','void','undefined','null','number','string','boolean','bigint','symbol','object',
+  '1','"x"','true','false','true|false','number|undefined','number|string','{}','{x:number}','{x?:number}','{y?:number}',
+  '{x:number;y:string}','{x?:number;y?:number}','{x:number}&{y:string}','{x:1}|{x:2}','{x:1|2}',
+  'number[]','readonly number[]','[number]','[number?]','[number,string?]','[number,string]','readonly [number]',
+  '(x:number)=>void','(x?:number)=>void','(x:number|undefined)=>void','()=>number','(x:number)=>number',
+  '(x:number|string)=>number','(x:string)=>string','(...x:number[])=>number','(...x:string[])=>number',
+  '(x:number,...r:string[])=>number','(...r:readonly number[])=>number','{(x:number):number}','{(x:number):number;x?:number}',
+  '{f(x:number):number}','{f(x:number|string):number}','{f:(x:number)=>number}','{f:(x:number|string)=>number}',
+  'new(n:number)=>{}','abstract new(n:number)=>{}','Public','Optional','Private','OptPrivate','Protected','Derived',
+  'typeof StaticPrivate','typeof StaticPublic','typeof Ctor','typeof CtorWide','typeof Abstract'];
+it('I.4.I: matriz diferencial de 4225 relaciones estáticas frente a TS 7.0.2',t=>{
+  const header=[...declarations,...cases.map((s,i)=>'type T'+i+'='+s+';'),...cases.map((_,i)=>'declare const s'+i+':T'+i+';')];
+  const p=project(header.join('\n')),before=JSON.stringify(p);
+  assert.deepEqual(p.diagnostics,[]);
+  const ids=cases.map((_,i)=>symbolId(p,'T'+i));
+  const assignments=cases.flatMap((_,i)=>cases.map((_,j)=>'const r'+i+'_'+j+':T'+j+'=s'+i+';'));
+  const oracle=tsCheck([...header,...assignments].join('\n')),first=header.length+1;
+  assert.ok([...oracle.rejected].every(line=>line>=first&&line<first+assignments.length),oracle.output);
+  const differences:string[]=[];let decided=0,deferred=0;
+  for(let i=0;i<cases.length;i++)for(let j=0;j<cases.length;j++) {
+    const actual=p.isAssignable(ids[i],ids[j]),want=oracle.rejected.has(first+i*cases.length+j)?'no':'yes';
+    if(actual==='deferred'){deferred++;continue;}
+    decided++;
+    if(actual!==want)differences.push(cases[i]+' -> '+cases[j]+': '+actual+' vs '+want);
+  }
+  assert.equal(decided+deferred,4225);assert.ok(decided>=3300&&deferred>0);
+  assert.deepEqual(differences,[]);
+  t.diagnostic('Matriz I.4.I: '+decided+' relaciones decididas coincidentes; '+deferred+' diferidas.');
+  assert.equal(JSON.stringify(p),before,'isAssignable no altera la tabla cerrada');
+});
+
+it('I.4.I: weak types no públicos, slots y conflicto estático opcional conservan visibilidad',()=>{
+  const p=project('class Hidden{private x?:number;}class PrivateStatic{private static x?:number;}class PublicStatic{static x?:number;}type Empty={};type Other={y?:number};type Callable={(n:number):number};type Weak={x?:number};type PS=typeof PrivateStatic;type QS=typeof PublicStatic;');
+  for(const [a,b,want] of [['Empty','Hidden','yes'],['Other','Hidden','no'],['Callable','Hidden','no'],['Callable','Weak','no'],['PS','QS','no'],['Empty','Weak','yes']] as const)
+    assert.equal(p.isAssignable(symbolId(p,a),symbolId(p,b)),want,a+' -> '+b);
+});
+
+it('I.4.I: no anticipar el CFG en lecturas de miembros estáticos refinables',()=>{
+  const examples=[
+    'class C{static x:number|string=1;}if(typeof C.x==="number"){const n:number=C.x;}',
+    'class C{static x:number|string=1;}C.x=42;const n:number=C.x;',
+    'class C{}class D extends C{n:number=42;}if(C.prototype instanceof D){const a:D=C.prototype;}',
+    'class C{static x:unknown=1;}declare function assert(x:unknown):asserts x is number;assert(C.x);const n:number=C.x;',
+  ];
+  const oracle=tsCheck(examples.map((s,i)=>'namespace P'+i+'{'+s+'}').join('\n'));
+  assert.equal(oracle.status,0,oracle.output);
+  for(const source of examples)assert.deepEqual(project(source).diagnostics,[],source);
+  // Sin refinamiento, no ocultar una incompatibilidad demostrable.
+  const bad='class C{static x:number|string=1;}const n:number=C.x;';
+  assert.notEqual(tsCheck(bad).status,0);
+  assert.deepEqual(project(bad).diagnostics.map(d=>d.code),['COMPATIBLE_TYPE_NOT_ASSIGNABLE']);
+});
+
+it('I.4.I: identificadores de tipos inválidos no escapan a las consultas del modelo',()=>{
+  const p=project('type A=number;');
+  const valid=symbolId(p,'A');
+  for(const bad of [-1,p.types.length,Infinity,NaN,0.5,'length' as unknown as number,'__proto__' as unknown as number]) {
+    assert.throws(()=>p.isAssignable(bad,valid),RangeError);
+    assert.throws(()=>p.isAssignable(valid,bad),RangeError);
+  }
+});
+
+it('I.4.I: weak type se comprueba sobre la intersección completa, incluidas firmas de origen',()=>{
+  const header='type A={a?:number}&{b?:number};type S={a:number};type B={a:number}&{b?:number};type C={a?:number}&{b:string};type T={b:string};type U={c:number};type E={(n:number):number}&{};type O={a?:number};';
+  const p=project(header);
+  for(const [a,b,want] of [['S','A','yes'],['S','B','yes'],['T','C','yes'],['U','A','no'],['E','O','no']] as const)
+    assert.equal(p.isAssignable(symbolId(p,a),symbolId(p,b)),want,a+' -> '+b);
+  const ts=tsCheck(header+'\ndeclare const s:S;const a:A=s;const b:B=s;\ndeclare const t:T;const c:C=t;\ndeclare const u:U;const d:A=u;\ndeclare const e:E;const o:O=e;');
+  assert.deepEqual([...ts.rejected],[4,5],ts.output);
+});
+
+it('I.4.I: los miembros implícitos de Object/Function se difieren, no se denuncian como ausentes',()=>{
+  const source='class A{}class B extends A{override toString():string{return "x";}static override call():void{}}const a:{toString():string}=new A();const b:{toString():string}={};type F={(x:number):number};type G={call:object};';
+  const p=project(source),ts=tsCheck(source);
+  assert.equal(ts.status,0,ts.output);assert.deepEqual(p.diagnostics,[]);
+  assert.equal(p.isAssignable(symbolId(p,'F'),symbolId(p,'G')),'deferred');
+  const bad='class A{}class B extends A{override typo():number{return 1;}}';
+  assert.notEqual(tsCheck(bad).status,0);
+  assert.deepEqual(project(bad).diagnostics.map(d=>d.code),['COMPATIBLE_CLASS_INVALID_OVERRIDE']);
+});
+
+const sources={
+  'main.csc':'import {Item,identidad} from "./bridge.csc";import type {Box,Fn,Cycle,Big} from "./bridge.csc";const item=new Item(42);const value=identidad(item.medida());const box:Box=item;const cb:Fn=(n:number)=>n;const bad:string=identidad(1);type R=Cycle;type L=Big;',
+  'bridge.csc':'export {Fila as Item,identidad} from "./modelo.csc";export type {Box,Fn,Cycle,Big} from "./contrato.csc";',
+  'contrato.csc':'export type Id=number;export interface Box{readonly id:Id;label?:string;}export type Fn=(n:Id)=>Id;export type Cycle={next:Cycle};export type Big=900719925474099312345n;',
+  'modelo.csc':'import type {Id,Box} from "./contrato.csc";export class Base{constructor(public readonly id:Id){}}export class Fila extends Base implements Box{medida():Id{return this.id;}}export function identidad(n:Id):Id{return n;}',
+};
+/** Comprobar el contrato público sin depender del orden circunstancial
+ * de los IDs: todas las aristas apuntan a tipos existentes y previos. */
+function assertClosed(p:CompatibleTypeProject,sourceMap:Record<string,string>) {
+  const edge=(from:CompatibleTypeId,to:CompatibleTypeId)=>assert.ok(Number.isSafeInteger(to)&&to>=0&&to<from&&p.types[to]?.id===to,from+' -> '+to);
+  const fact=(id:number)=>assert.ok(Number.isSafeInteger(id)&&id>=0&&id<p.types.length&&p.types[id].id===id);
+  assert.ok(Object.isFrozen(p)&&Object.isFrozen(p.types)&&Object.isFrozen(p.modules)&&Object.isFrozen(p.diagnostics));
+  for(const [id,t] of p.types.entries()) {
+    assert.equal(t.id,id);assert.ok(Object.isFrozen(t));
+    switch(t.kind) {
+      case 'union':case 'intersection':assert.ok(Object.isFrozen(t.members));t.members.forEach(m=>edge(id,m));break;
+      case 'array':edge(id,t.elementTypeId);break;
+      case 'tuple':assert.ok(Object.isFrozen(t.elements));for(const e of t.elements){assert.ok(Object.isFrozen(e));edge(id,e.typeId);}break;
+      case 'function':case 'constructor':assert.ok(Object.isFrozen(t.parameters));for(const e of t.parameters){assert.ok(Object.isFrozen(e));edge(id,e.typeId);}edge(id,t.returnTypeId);break;
+      case 'object':assert.ok(Object.isFrozen(t.properties));for(const e of t.properties){assert.ok(Object.isFrozen(e));edge(id,e.typeId);}
+        if(t.callSignatureId!==undefined){edge(id,t.callSignatureId);assert.equal(p.types[t.callSignatureId].kind,'function');}
+        if(t.constructSignatureId!==undefined){edge(id,t.constructSignatureId);assert.equal(p.types[t.constructSignatureId].kind,'constructor');}
+        break;
+      case 'class-instance':case 'class-constructor':
+        assert.ok(Object.isFrozen(t.members));for(const m of t.members){assert.ok(Object.isFrozen(m));edge(id,m.typeId);}
+        if(t.baseTypeId!==undefined){edge(id,t.baseTypeId);assert.equal(p.types[t.baseTypeId].kind,t.kind);}
+        if(t.kind==='class-constructor'){edge(id,t.instanceTypeId);edge(id,t.constructSignatureId);const instance=p.types[t.instanceTypeId],sig=p.types[t.constructSignatureId];
+          assert.ok(instance.kind==='class-instance'&&instance.classId===t.classId);
+          assert.ok(sig.kind==='deferred'||sig.kind==='constructor'&&sig.returnTypeId===t.instanceTypeId);}
+        break;
+    }
+  }
+  for(const m of p.modules) {
+    const source=sourceMap[m.filePath.split(/[\\/]/).at(-1)!];assert.ok(source!==undefined);
+    assert.ok(Object.isFrozen(m)&&Object.isFrozen(m.nodes)&&Object.isFrozen(m.symbols));
+    const semantic=p.semanticProject.moduleOf(m.filePath)!;assert.ok(semantic);
+    for(const n of m.nodes){fact(n.typeId);assert.ok(Object.isFrozen(n)&&Object.isFrozen(n.range));assert.ok(n.range.start>=0&&n.range.end>=n.range.start&&n.range.end<=source.length);}
+    for(const s of m.symbols){fact(s.typeId);assert.ok(Object.isFrozen(s));assert.equal(m.symbolType(s.symbolId,s.space),s);assert.ok(semantic.binding.symbols[s.symbolId]);}
+  }
+  for(const d of p.diagnostics) {
+    assert.ok(Object.isFrozen(d)&&Object.isFrozen(d.range));
+    const source=sourceMap[d.filePath!.split(/[\\/]/).at(-1)!];assert.ok(source!==undefined&&d.range.start>=0&&d.range.end<=source.length);
+    if('sourceTypeId' in d){fact(d.sourceTypeId);fact(d.targetTypeId);}
+    if('calleeTypeId' in d)fact(d.calleeTypeId);
+    if('receiverTypeId' in d)fact(d.receiverTypeId);
+  }
+  for(const d of p.semanticProject.diagnostics)assert.ok(p.diagnostics.includes(d));
+}
+it('I.4.I: invariantes del grafo integrado, IDs, rangos, caras de clase y reexportaciones',()=>{
+  const text=overrides(sources),semantic=compiler.resolveProject(file(),text),before=JSON.stringify(semantic);
+  const p=analyzeCompatibleTypes(semantic);
+  assert.deepEqual(p.diagnostics.map(d=>d.code),['COMPATIBLE_TYPE_NOT_ASSIGNABLE']);
+  assertClosed(p,sources);
+  assert.equal(JSON.stringify(semantic),before);
+  assert.equal(JSON.stringify(p),JSON.stringify(compiler.checkTypesProject(file(),text)));
+  assert.equal(JSON.stringify(p),JSON.stringify(checkCompatibleTypesProject(file(),noIO,text)));
+  const instance=p.types[symbolId(p,'Item')],ctor=p.types[symbolId(p,'Item','value')];
+  assert.ok(instance.kind==='class-instance'&&ctor.kind==='class-constructor');
+  assert.equal(ctor.instanceTypeId,instance.id);
+  assert.equal(instance.id,symbolId(p,'Fila','type','modelo.csc'));
+  assert.equal(p.types[symbolId(p,'R')].kind,'deferred');
+  const big=p.types[symbolId(p,'L')];assert.ok(big.kind==='literal'&&big.literalKind==='bigint');assert.equal(big.value,'900719925474099312345');
+  assert.equal(compiler.checkProject(file(),text).modules.size,3,'contrato exclusivamente de tipo no entra al runtime');
+  assert.equal(compiler.compileProject(file(),text).modules.size,3);
+});
+
+it('I.4.I: snapshots de overrides aislados y diagnósticos estables al reanalizar',()=>{
+  const maps=overrides(sources),p=compiler.checkTypesProject(file(),maps),before=JSON.stringify(p);
+  maps.set(file(),sources['main.csc'].replace('const bad:string=identidad(1);','const bad:number=identidad(1);'));
+  const corrected=compiler.checkTypesProject(file(),maps);
+  assert.deepEqual(corrected.diagnostics,[]);assert.equal(JSON.stringify(p),before);
+  assert.notEqual(p.types,corrected.types);assert.equal(JSON.stringify(corrected),JSON.stringify(analyzeCompatibleTypes(corrected.semanticProject)));
+  maps.set(file(),sources['main.csc']);
+  assert.equal(JSON.stringify(compiler.checkTypesProject(file(),maps)),before);
+});
+
+it('I.4.I: paridad API/CLI JSON, orden y strict-local sin alterar el checker histórico',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'craft-i4i-cli-'));
+  const base=join(dir,'proyecto con espacios');mkdirSync(base);
+  const main=join(base,'main.csc');
+  try {
+    writeFileSync(join(base,'craftscript.json'),'{"profile":"compatible"}');
+    for(const [name,source] of Object.entries(sources))writeFileSync(join(base,name),source);
+    const local=createCompatibleCompiler(),cli=resolve('src/cli.ts'),tsx=import.meta.resolve('tsx');
+    const run=(...args:string[])=>spawnSync(process.execPath,['--import',tsx,cli,'check',main,...args],{cwd:dir,encoding:'utf8',timeout:20000,maxBuffer:8*1024*1024});
+    const projection=(p:CompatibleTypeProject)=>JSON.parse(JSON.stringify({entryPath:p.entryPath,types:p.types,modules:p.modules,diagnostics:p.diagnostics}));
+    const api=local.checkTypesProject(main),typed=run('--types');
+    assert.ifError(typed.error);assert.equal(typed.status,1,typed.stderr);assert.deepEqual(JSON.parse(typed.stdout),projection(api));
+    const semantic=run('--semantic-project');assert.equal(semantic.status,0,semantic.stderr);assert.deepEqual(JSON.parse(semantic.stdout),JSON.parse(JSON.stringify(api.semanticProject)));
+    assert.equal(run().status,0);
+    // Módulo exclusivamente de tipo ausente y global libre: conservar
+    // errores del grafo y orden, sin convertir un estado diferido en any.
+    writeFileSync(main,'import type {Ghost} from "./missing.csc";const x:number="bad";const y:Ghost=42;const z:number=external;');
+    for(const strictLocal of [false,true]) {
+      const expected=local.checkTypesProject(main,undefined,{strictLocal});
+      const actual=run('--types',...(strictLocal?['--strict-local']:[]));
+      assert.ifError(actual.error);assert.equal(actual.status,1,actual.stderr);assert.deepEqual(JSON.parse(actual.stdout),projection(expected));
+      assert.ok(expected.diagnostics.some(d=>d.code==='SEMANTIC_MODULE_NOT_FOUND'));
+      assert.ok(expected.diagnostics.some(d=>d.code==='COMPATIBLE_TYPE_NOT_ASSIGNABLE'));
+      assert.equal(expected.diagnostics.some(d=>d.code==='BINDER_UNRESOLVED_REFERENCE'),strictLocal);
+    }
+    assert.equal(run().status,0);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});

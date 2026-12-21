@@ -1648,6 +1648,27 @@ de this, super, acceso interno completo, inicialización definida,
 fusión de declaraciones y análisis de flujo. Las comprobaciones siguen
 siendo optativas; la emisión JS no cambia.
 
+### Auditoría de cierre del checker optativo (I.4.I)
+
+La auditoría contrasta 4225 relaciones estáticas seleccionadas con
+TypeScript 7.0.2. Las 3362 relaciones decididas coinciden con el oráculo;
+863 se conservan diferidas. Estas cifras no representan un porcentaje
+de compatibilidad del lenguaje. Se corrigen tipos débiles, intersecciones
+de registros, visibilidad estática y rechazos prematuros por refinamientos
+o miembros de prototipo no modelados.
+
+```bash
+npm run audit:types
+npm run build
+node examples/auditoria-tipos-compatible/inspect.mjs
+node build/cli.js run examples/auditoria-tipos-compatible/main.csc
+```
+
+El informe técnico y las limitaciones deliberadas se encuentran en
+[`compatibility/AUDIT-I4I.md`](compatibility/AUDIT-I4I.md).
+La API y `check --types` mantienen sus contratos; el pipeline normal,
+Vite y LSP permanecen sin este checker.
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

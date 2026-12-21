@@ -450,6 +450,14 @@ assert.equal(i4hCtor.instanceTypeId,i4hInstance.id);
 assert.equal(i4hInstance.members.find(m=>m.name==='id').readonly,true);
 assert.equal(i4hTypes.types[i4hSymbols.find(s=>s.name==='answer').typeId].name,'number');
 assert.deepEqual(i4hTypes.diagnostics.map(d=>d.code),['COMPATIBLE_CLASS_READONLY','COMPATIBLE_TYPE_NOT_ASSIGNABLE']);
+const i4iTypes=compatible.checkTypesProject(semanticMain,new Map([
+  [semanticMain,'type W={x?:number};type Callable={(n:number):number};type I={a?:number}&{b?:number};type S={a:number};const ok:I={a:1};const bad:W={} as Callable;class Base{}class Child extends Base{override toString():string{return "ok";}}'],
+]));
+const i4iId=name=>i4iTypes.moduleOf(semanticMain).symbols.find(s=>s.name===name&&s.space==='type').typeId;
+assert.equal(i4iTypes.isAssignable(i4iId('Callable'),i4iId('W')),'no');
+assert.equal(i4iTypes.isAssignable(i4iId('S'),i4iId('I')),'yes');
+assert.deepEqual(i4iTypes.diagnostics.map(d=>d.code),['COMPATIBLE_TYPE_NOT_ASSIGNABLE']);
+assert.equal(JSON.stringify(i4iTypes),JSON.stringify(analyzeCompatibleTypes(i4iTypes.semanticProject)));
 
 assert.equal(compatible.profile, 'compatible');
 const entryJs = resolve('i2j-main.mjs');
@@ -1469,6 +1477,20 @@ main();\n`);
     ['COMPATIBLE_CLASS_ABSTRACT_MEMBER','COMPATIBLE_ABSTRACT_CONSTRUCT','COMPATIBLE_TYPE_NOT_ASSIGNABLE','COMPATIBLE_CLASS_READONLY','COMPATIBLE_CLASS_MEMBER_ACCESS']);
   successful(run('check',i4hNegative),'check histórico instalado sin checker de clases');
   assert.equal(successful(run('run',i4hMain),'ejemplo clases instalado').trim(),'42');
+  const i4iDir=join(workspace,'compatible-type-audit');
+  mkdirSync(i4iDir);
+  for(const name of ['craftscript.json','main.csc','modelo.csc','contrato.csc','negativo.csc'])
+    writeFileSync(join(i4iDir,name),readFileSync(join(root,'examples','auditoria-tipos-compatible',name)));
+  const i4iMain=join(i4iDir,'main.csc'),i4iNegative=join(i4iDir,'negativo.csc');
+  const i4iChecked=JSON.parse(successful(run('check',i4iMain,'--types'),'auditoría tipos instalada'));
+  assert.deepEqual(i4iChecked.diagnostics,[]);assert.equal(i4iChecked.modules.length,3);
+  assert.equal(i4iChecked.types[i4iChecked.modules[0].symbols.find(s=>s.name==='resultado').typeId].name,'number');
+  const i4iBad=run('check',i4iNegative,'--types');
+  assert.equal(i4iBad.status,1);
+  assert.deepEqual(JSON.parse(i4iBad.stdout).diagnostics.map(d=>d.code),
+    ['COMPATIBLE_TYPE_NOT_ASSIGNABLE','COMPATIBLE_TYPE_NOT_ASSIGNABLE','COMPATIBLE_CLASS_READONLY']);
+  successful(run('check',i4iNegative),'check histórico instalado sin checker auditado');
+  assert.equal(successful(run('run',i4iMain),'ejemplo auditoría tipos instalado').trim(),'42');
 
   return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }

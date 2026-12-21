@@ -23,6 +23,7 @@
     "build": "tsc",
     "test": "node --import tsx --test tests/*.test.ts",
     "audit:ecmascript": "node --import tsx --test tests/ecmascript-*.test.ts tests/cli-compatible.test.ts tests/vite-compatible.test.ts tests/lsp-compatible.test.ts",
+    "audit:types": "node --import tsx --test tests/ecmascript-compatible-*.test.ts",
     "audit:typescript": "npm run build && node scripts/audit-typescript.mjs --verify",
     "prepare:vscode": "npm run build && node scripts/prepare-vscode.mjs",
     "prepack": "npm run build",

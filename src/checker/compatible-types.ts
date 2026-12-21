@@ -9,6 +9,14 @@ const all=(results:readonly CompatibleAssignability[]):CompatibleAssignability=>
 const some=(results:readonly CompatibleAssignability[]):CompatibleAssignability=>
   results.includes('yes')?'yes':results.includes('deferred')?'deferred':'no';
 type Shape = readonly CompatibleProperty[];
+// Los tipos de las librerías y prototipos aún no forman parte del grafo.
+// Los nombres estándar no justifican un rechazo por ausencia en una
+// forma cerrada o en la proyección de miembros de una clase.
+const objectPrototypeNames=new Set(['constructor','toString','toLocaleString','valueOf','hasOwnProperty','isPrototypeOf','propertyIsEnumerable']);
+const functionPrototypeNames=new Set(['apply','call','bind','name','length','arguments','caller','prototype']);
+export function isUnmodeledPrototypeMember(name:string,functionSide=false):boolean {
+  return objectPrototypeNames.has(name)||functionSide&&functionPrototypeNames.has(name);
+}
 
 /** Interner privado de un análisis: la identidad no depende del orden de
  * propiedades ni alternativas, ni de las etiquetas sintácticas de tupla. */
@@ -203,7 +211,8 @@ export function createCompatibleTypeTable() {
   /** Relación ternaria y acotada. Los tipos son DAG; el límite no se
    * interpreta como incompatibilidad ni añade tipos a una tabla cerrada. */
   function assignable(source:number,target:number):CompatibleAssignability {
-    if(!types[source]||!types[target])throw new RangeError('Identidad de tipo fuera de este análisis');
+    if(!Number.isSafeInteger(source)||!Number.isSafeInteger(target)||source<0||target<0||source>=types.length||target>=types.length)
+      throw new RangeError('Identidad de tipo fuera de este análisis');
     const cache=new Map<string,CompatibleAssignability>();let budget=20000;
     const min=(elements:readonly CompatibleTupleElement[])=>elements.filter(e=>!e.optional).length;
     function compare(sid:number,tid:number,depth:number):CompatibleAssignability {
@@ -240,7 +249,6 @@ export function createCompatibleTypeTable() {
           return 'deferred';
         return match;
       }
-      if(t.kind==='intersection')return all(t.members.map(m=>next(sid,m)));
       // Una firma acepta los argumentos del destino (contravarianza) y
       // devuelve un subtipo. Para métodos TS admite bivarianza; las firmas new son estrictas.
       const signatures=(from:CompatibleSignatureType|undefined|null,to:CompatibleSignatureType):CompatibleAssignability=>{
@@ -288,6 +296,61 @@ export function createCompatibleTypeTable() {
           return optional(from.typeId,want.typeId,from.optional,want.optional);
         }));
       };
+      // La proyección pública no convierte un miembro privado/protegido
+      // en una propiedad pública opcional ausente.
+      const hiddenConflict=(name:string)=>!!sourceClass?.members.some(m=>
+        m.name===name&&m.visibility!=='public'&&m.visibility!=='ecmascript-private');
+      const hasDeclaredSignature=(id:number):boolean=>{
+        const type=types[id];
+        const direct=(m:number)=>!!signatureOf(m,'function')||!!signatureOf(m,'constructor')||types[m].kind==='class-constructor';
+        return type.kind==='intersection'?type.members.some(direct):direct(id);
+      };
+      const propertyRelation=(from:CompatibleProperty|undefined,want:CompatibleProperty):CompatibleAssignability=>{
+        if(!from) {
+          if(hiddenConflict(want.name))return 'no';
+          if(isUnmodeledPrototypeMember(want.name,hasDeclaredSignature(sid)))return 'deferred';
+          return want.optional?'yes':'no';
+        }
+        return from.optional&&!want.optional?'no':optional(from.typeId,want.typeId,from.optional,want.optional);
+      };
+      // TS comprueba tipos débiles: un destino con al menos una propiedad,
+      // todas opcionales y sin firmas, requiere alguna coincidencia cuando
+      // el origen tiene propiedades o firmas. Contar también miembros
+      // nominales y firmas sin propiedades visibles.
+      const weakMismatch=(sourceShape:Shape,targetShape:Shape):boolean=>{
+        const wants=targetClass?.kind==='class-instance'?targetClass.members:targetShape;
+        if(!wants.length||!wants.every(p=>p.optional))return false;
+        const hasMembers=sourceShape.length||sourceClass?.members.length||hasDeclaredSignature(sid);
+        if(!hasMembers)return false;
+        const names=new Set([...sourceShape,...(sourceClass?.members??[])].map(p=>p.name));
+        return !wants.some(p=>names.has(p.name));
+      };
+      if(t.kind==='intersection') {
+        // Una intersección de registros compatibles tiene una sola forma
+        // débil/fuerte: no exigir que el origen comparta una propiedad con
+        // cada componente opcional de forma independiente.
+        const actual=objectShape(sid),expected=objectShape(tid);
+        if(actual&&expected) {
+          const slots:CompatibleAssignability[]=[];
+          for(const id of t.members) {
+            const component=types[id];
+            if(component.kind!=='object')return 'deferred';
+            for(const [kind,slot] of [['function',component.callSignatureId],['constructor',component.constructSignatureId]] as const) {
+              if(slot!==undefined)slots.push(signatures(signatureOf(sid,kind),types[slot] as CompatibleSignatureType));
+            }
+          }
+          if(!slots.length&&weakMismatch(actual,expected))return 'no';
+          const byName=new Map(actual.map(p=>[p.name,p]));
+          return all([...slots,...expected.map(p=>propertyRelation(byName.get(p.name),p))]);
+        }
+        const result=all(t.members.map(m=>next(sid,m)));
+        // Las formas solapadas o mixtas no se reducen inventando una
+        // comprobación débil por componente.
+        if(result==='no'&&t.members.some(id=>{
+          const shape=objectShape(id);return !!shape?.length&&shape.every(p=>p.optional)&&!hasDeclaredSignature(id);
+        }))return 'deferred';
+        return result;
+      }
       if(t.kind==='class-constructor') {
         if(s.kind!=='class-constructor'&&s.kind!=='object'&&s.kind!=='constructor')
           return s.kind==='intersection'||isKw(sid,'object')?'deferred':'no';
@@ -302,9 +365,7 @@ export function createCompatibleTypeTable() {
         // firma constructora estructural; ya se compara su instancia.
         if(!shape)return all([construct,nominal(),expected.length?'deferred':'yes']);
         const map=new Map(shape.map(p=>[p.name,p]));
-        return all([construct,nominal(),...expected.map(p=>{
-          const f=map.get(p.name);return !f?p.optional?'yes':'no':f.optional&&!p.optional?'no':optional(f.typeId,p.typeId,f.optional,p.optional);
-        })]);
+        return all([construct,nominal(),...expected.map(p=>propertyRelation(map.get(p.name),p))]);
       }
       if(t.kind==='function'||t.kind==='constructor') {
         if(s.kind==='intersection')return some([...s.members.map(m=>next(m,tid)),'deferred']);
@@ -319,25 +380,13 @@ export function createCompatibleTypeTable() {
         }
         if(!sourceShape)return all([...slots,t.properties.length?'deferred':'yes']);
         const map=new Map(sourceShape.map(p=>[p.name,p]));
-        return all([...slots,...t.properties.map(p=>{
-          const f=map.get(p.name);return !f?p.optional?'yes':'no':f.optional&&!p.optional?'no':optional(f.typeId,p.typeId,f.optional,p.optional);
-        })]);
+        return all([...slots,...t.properties.map(p=>propertyRelation(map.get(p.name),p))]);
       }
 
       if(sourceShape&&targetShape) {
         const byName=new Map(sourceShape.map(p=>[p.name,p]));
-        // Los tipos débiles sin ningún miembro común y los excess
-        // properties se dejan a la comprobación contextual posterior.
-        if(targetShape.length&&targetShape.every(p=>p.optional)&&(sourceShape.length||sourceClass?.members.length)&&!targetShape.some(p=>byName.has(p.name)))return 'no';
-        return all([nominal(),...targetShape.map(p=>{
-          const from=byName.get(p.name);
-          if(!from) {
-            if(sourceClass?.members.some(m=>m.name===p.name&&m.visibility!=='public'&&m.visibility!=='ecmascript-private'))return 'no';
-            return p.optional?'yes':'no';
-          }
-          if(from.optional&&!p.optional)return 'no';
-          return optional(from.typeId,p.typeId,from.optional,p.optional);
-        })]);
+        if(weakMismatch(sourceShape,targetShape))return 'no';
+        return all([nominal(),...targetShape.map(p=>propertyRelation(byName.get(p.name),p))]);
       }
       if(s.kind==='intersection') {
         // Una intersección es subtipo de cada componente; si esto no

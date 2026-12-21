@@ -8,7 +8,7 @@ import type { EcmaNode, EcmaRange, EcmaLiteral, EcmaVariableDeclarator, EcmaVari
 import type { TsType, TsTypeAliasDeclaration, TsTypeAnnotation, TsAmbientVariable, TsSignatureParameter, TsSatisfiesExpression, TsInterfaceDeclaration, TsPropertyKey, TsSignature, TsConstructorType, TsAmbientFunctionDeclaration, TsMethodSignature, TsAmbientClassDeclaration, TsClassMethodSignature } from '../parser/typescript-ast.js';
 import type { CompatibleTypeProject, CompatibleTypedModule, CompatibleTypeFact, CompatibleNodeType, CompatibleSymbolType,
   CompatibleTypeDiagnostic, CompatibleTypeOptions, CompatibleDeferredReason, CompatibleProperty, CompatibleCallDiagnostic, CompatibleSignatureType, CompatibleClassDiagnostic, CompatibleClassMember, CompatibleMemberVisibility, CompatibleSignatureParameter, CompatibleClassConstructorType } from './compatible-type-model.js';
-import { createCompatibleTypeTable } from './compatible-types.js';
+import { createCompatibleTypeTable, isUnmodeledPrototypeMember } from './compatible-types.js';
 
 type Space = Exclude<BinderSpace,'namespace'>;
 type Fields = EcmaNode & Record<string,unknown>;
@@ -97,11 +97,17 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
 
   // Sin CFG, no emitir conclusiones sobre una llamada posiblemente
   // estrechada en ramas, bucles o encadenamientos opcionales.
+  // Los miembros de un valor de clase son lecturas de propiedades, no
+  // constantes léxicas. Una rama, escritura o assertion puede estrecharlos,
+  // incluso si el símbolo de la clase conserva exactamente su constructor.
+  const memberFlow=new Set<Unit>();
   const hasAssertions=[...units.values()].some(u=>u.visits.some(v=>v.node.kind==='TsTypePredicate'&&v.node.asserts));
   for(const unit of units.values())for(const v of unit.visits) {
     unit.positions.set(v.node,v);
-    if(['IfStatement','SwitchStatement','ConditionalExpression','LogicalExpression','ForStatement','ForInStatement','ForOfStatement','WhileStatement','DoWhileStatement','TryStatement'].includes(v.node.kind))
-      unit.flowOwners.add(v.owner);
+    if(['IfStatement','SwitchStatement','ConditionalExpression','LogicalExpression','ForStatement','ForInStatement','ForOfStatement','WhileStatement','DoWhileStatement','TryStatement'].includes(v.node.kind)) {
+      unit.flowOwners.add(v.owner);memberFlow.add(unit);
+    }
+    if(v.node.kind==='AssignmentExpression'||v.node.kind==='UpdateExpression')memberFlow.add(unit);
   }
 
   // Grafo de tareas de aridad arbitraria, no llamadas recursivas:
@@ -577,7 +583,13 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
           else {const e=t.elements[Number(name)];if(e)id=withUndefined(e.typeId,e.optional);}
         }
       }
-      return id===undefined?deferred('unsupported-syntax'):table.fact(id,false,receiver.flowSensitive);
+      if(id===undefined)return deferred('unsupported-syntax');
+      const read=table.fact(id,false,receiver.flowSensitive);
+      // Conservar la precisión de las lecturas simples de miembros estáticos
+      // cuando no hay señales de refinamiento. No emitir falsos rechazos
+      // por un narrowing de C.x o C.prototype reservado para el CFG.
+      if(t.kind==='class-constructor'&&(hasAssertions||memberFlow.has(unit)))return readFact(read);
+      return read;
     });
   }
   function propertyName(key:TsPropertyKey|EcmaExpression):string|undefined {
@@ -821,7 +833,8 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       if(parent.kind==='class-constructor') {
         for(const [side,baseSide] of [[instance,table.classSide(parent.instanceTypeId)],[derived,parent]] as const) {
           if(side&&baseSide)for(const member of side.members)if(member.declaringClass===side.classId&&member.override&&
-            !baseSide.members.some(m=>m.name===member.name&&m.visibility!=='ecmascript-private'))
+            !baseSide.members.some(m=>m.name===member.name&&m.visibility!=='ecmascript-private')&&
+            !isUnmodeledPrototypeMember(member.name,side.kind==='class-constructor'))
             report('COMPATIBLE_CLASS_INVALID_OVERRIDE',member,side.id,'No existe un miembro base para override '+member.name,'member-override');
         }
       }

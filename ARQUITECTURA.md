@@ -1270,6 +1270,31 @@ contextuales/flujo y fusión de declaraciones se difieren. El análisis
 no activa el checker histórico de check, build, run, Vite ni LSP.
 
 
+### 2.39 Auditoría de integración I.4 (I.4.I)
+
+El contrato público sigue siendo un grafo semántico más una tabla cerrada
+de tipos e información por módulo/identidad de AST. La consulta de
+asignabilidad rechaza identidades inválidas sin mutar el análisis.
+Se verifica la paridad de la proyección JSON de check --types con la API,
+incluido el orden de diagnósticos y strict-local, la separación de
+dependencias de tipo, los snapshots y las caras de clase.
+
+La comprobación de tipos débiles usa la forma completa de intersecciones
+de registros compatibles, considera firmas del origen y miembros
+nominales, y no confunde miembros privados con opcionales públicos
+ausentes. No se fabrican tipos para Object/Function: una propiedad
+implícita de prototipo o un override de ese miembro queda diferido
+en vez de concluir ausencia. Las lecturas de miembros estáticos
+potencialmente refinados conservan la sensibilidad al flujo ante
+escrituras, ramas o predicados de aserción. El CFG no se adelanta.
+
+El corpus se conserva en tests/ecmascript-compatible-type-audit.test.ts,
+con 4225 relaciones contra TS 7.0.2 y pruebas de invariantes/diagnósticos.
+Los resultados y límites están en compatibility/AUDIT-I4I.md.
+npm run audit:types ejecuta el bloque I.4. No se altera la línea base I.0
+ni se activa el checker en check, build, run, Vite o LSP.
+
+
 ## 3. Estructura del Repositorio
 
 ```text

@@ -405,7 +405,12 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
   readonly, abstract y override base. Relaciones estructurales públicas
   y origen nominal privado/protegido; comprobaciones iniciales y
   contraste TS 7.0.2.
-- **I.4.I (siguiente propuesta) — Auditoría de cierre I.4:** revisar
-  contratos y diferimientos del checker opt-in, coherencia entre API y CLI
-  y regresiones con la línea base. Sobrecargas, inferencia contextual
-  general, genéricos y control de flujo continúan reservados para I.5.
+- **I.4.I — Auditoría de cierre I.4:** [informe reproducible](AUDIT-I4I.md).
+  Matriz de 4225 relaciones estáticas contra TS 7.0.2, correcciones de
+  tipos débiles, intersecciones, visibilidad y diferimiento de prototipos
+  y refinamientos estáticos. Invariantes de tipos/grafo, API/CLI, aislamiento
+  del checker histórico, Vite/LSP y paquetes.
+- **I.5.A (siguiente propuesta) — Infraestructura del análisis de flujo:**
+  grafo de control y refinamientos iniciales, conservando el modo optativo
+  y los estados diferidos. Genéricos, sobrecargas e inferencia contextual
+  general se planifican dentro de I.5.

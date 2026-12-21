@@ -511,3 +511,12 @@ it('I.4.A: el binder opt-in no modifica la validación histórica del LSP',async
   assert.equal(diagnostics(messages,main)[0].code,'PARSER_ERROR');
   assert.deepEqual(diagnostics(await c.batch(()=>c.change(main,text)),main),[]);
 }));
+
+it('I.4.I: LSP compatible conserva diagnósticos históricos, no activa checker optativo',async()=>fixture(async(dir,c)=>{
+  const main=join(dir,'main.csc'),source='const n:number="bad";';
+  file(join(dir,'craftscript.json'),compatible);file(main,source);
+  assert.deepEqual(createCompatibleCompiler().checkTypesProject(main).diagnostics.map(d=>d.code),['COMPATIBLE_TYPE_NOT_ASSIGNABLE']);
+  assert.deepEqual(diagnostics(await c.batch(()=>c.open(main,source)),main),[]);
+  assert.equal(diagnostics(await c.batch(()=>c.change(main,'const n: = 42;')),main)[0].code,'PARSER_ERROR');
+  assert.deepEqual(diagnostics(await c.batch(()=>c.change(main,source)),main),[]);
+}));

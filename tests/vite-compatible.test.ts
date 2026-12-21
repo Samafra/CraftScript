@@ -456,3 +456,14 @@ it('I.4.A: la transformación Vite conserva la canalización ESM sin activar el 
   assert.ok(chunk.map.sourcesContent?.includes(source));
   assert.equal((await import('data:text/javascript,'+encodeURIComponent(chunk.code))).result,42);
 }));
+
+it('I.4.I: Vite mantiene el checker optativo aislado incluso ante tipos incompatibles',async()=>fixture(async dir=>{
+  const main=join(dir,'main.csc'),source='export const result:number="42";';
+  file(join(dir,'craftscript.json'),compatibleConfig);file(main,source);
+  assert.deepEqual(createCompatibleCompiler().checkTypesProject(main).diagnostics.map(d=>d.code),['COMPATIBLE_TYPE_NOT_ASSIGNABLE']);
+  const built=await build(buildConfig(dir,main)),output=Array.isArray(built)?built[0]:built;
+  assert.ok('output' in output);
+  const chunk=output.output.find(v=>v.type==='chunk');assert.ok(chunk&&chunk.type==='chunk');
+  assert.equal((await import('data:text/javascript,'+encodeURIComponent(chunk.code))).result,'42');
+  assert.ok(chunk.map?.sourcesContent?.includes(source));
+}));

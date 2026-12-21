@@ -1496,7 +1496,7 @@ diagnósticos y sale con código 1 ante errores; `--strict-local` es
 opcional. Los modos JSON/AST anteriores son incompatibles con --types.
 El check normal sigue siendo exclusivamente sintáctico/de enlace local.
 
-**Alcance deliberadamente parcial:** tipos estructurales, uniones,
+**Alcance de I.4.E (ampliado por I.4.F más abajo):** tipos estructurales, uniones,
 intersecciones, genéricos, operaciones compuestas, llamadas, propiedades,
 contexto de satisfies, validación de aserciones, retornos y control de flujo
 se dejan diferidos. No se diagnostican ciclos de tipos como tales todavía:
@@ -1505,6 +1505,58 @@ incluido typeof de valores no estables, no se usan para fabricar errores.
 `undefined` solo se reconoce como intrínseco cuando no hay binding léxico;
 en mundo cerrado el binder conserva sus propios diagnósticos. Un tipo
 diferido nunca equivale a any. No se habilita el checker habitual, Vite ni LSP.
+
+### Uniones, intersecciones y tipos estructurales base (I.4.F)
+
+La misma API `checkTypesProject` y la CLI `check --types` amplían la tabla de
+tipos con `union`, `intersection`, `array`, `tuple` y `object`.
+La tabla conserva IDs canónicos, elementos, propiedades y modificadores.
+Las interfaces no genéricas de propiedades se resuelven por identidad
+de declaración, también mediante import type, incluidos extends
+compatibles sin conflictos entre propiedades.
+
+- Uniones aplanadas, sin duplicados ni never; absorción por any/unknown
+  y por primitivas de sus literales. Intersecciones primitivas
+  incompatibles se reducen a never, unknown actúa como identidad y
+  se distribuyen uniones con presupuesto (máximo 64 combinaciones y
+  64 factores). Se conservan las marcas estructurales.
+- Arrays `T[]`, tuplas fijas o con elementos opcionales finales y
+  readonly; etiquetas de tupla no afectan a la identidad. Objetos con
+  propiedades propias de nombre estático, opcionales y readonly.
+- La relación ternaria contempla uniones, intersecciones, propiedades
+  requeridas y opcionales, longitud de tupla, elementos y restricciones
+  readonly de arrays/tuplas. Las intersecciones de registros sin
+  conflictos se proyectan para comparar su forma. Como TS estricto
+  por defecto, no se activa exactOptionalPropertyTypes.
+- Literales de objeto/array cerrados: inferencia básica y ensanchamiento
+  de sus componentes; forma contextual independiente para comprobar
+  inicializaciones, asignaciones y satisfies; as const conserva tuplas
+  y propiedades readonly fuera del contexto de un literal.
+  Se consultan propiedades declaradas de registros, índices estáticos
+  de arrays/tuplas y length. Los hechos de lectura sujetos a narrowing
+  siguen marcados flowSensitive.
+
+```bash
+node build/cli.js check examples/tipos-estructurales-compatible/main.csc --types
+node examples/tipos-estructurales-compatible/inspect.mjs
+node build/cli.js run examples/tipos-estructurales-compatible/main.csc
+```
+
+El inspector verifica los nuevos tipos y dos incompatibilidades del
+ejemplo negativo. El programa imprime 42. El check histórico sigue
+sin activar este checker.
+
+**Límites de I.4.F:** no se validan aún tipos recursivos, fusión de
+interfaces, herencia con conflictos/sobrescrituras, index signatures,
+métodos, firmas de llamada, tuplas rest, genéricos (incluido Array<T>),
+spreads/agujeros de literales, claves dinámicas, acceso a miembros de
+librerías ni escrituras/readonly de propiedades. No se diagnostican
+excess properties ni falta de miembros en lecturas. La distribución
+estructural de discriminantes y el flujo/contexto general quedan
+diferidos; la inferencia solo usa hechos no sensibles al flujo.
+Una relación que supere el presupuesto se devuelve como deferred,
+nunca como un diagnóstico. No se modifica la compilación, ejecución,
+Vite ni LSP históricos.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

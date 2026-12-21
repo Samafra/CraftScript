@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { createCompatibleCompiler } from '../../build/index.js';
+
+const path = name => fileURLToPath(new URL(name, import.meta.url));
+const compiler = createCompatibleCompiler();
+const valid = compiler.checkTypesProject(path('./main.csc'));
+assert.deepEqual(valid.diagnostics, []);
+const main = valid.moduleOf(path('./main.csc'));
+const type = name => valid.types[main.symbols.find(s => s.name === name && s.space === 'value').typeId];
+assert.equal(type('estado').kind, 'union');
+assert.equal(type('fila').kind, 'intersection');
+assert.equal(type('datos').kind, 'tuple');
+assert.equal(type('datos').readonly, true);
+assert.equal(type('ids').kind, 'array');
+const invalid = compiler.checkTypesProject(path('./negativo.csc'));
+assert.equal(invalid.diagnostics.length, 2);
+assert.ok(invalid.diagnostics.every(d => d.code === 'COMPATIBLE_TYPE_NOT_ASSIGNABLE'));
+assert.equal(compiler.checkProject(path('./negativo.csc')).modules.size, 1);
+console.log('Tipos I.4.F: uniones, intersecciones, interfaces, arrays y tuplas comprobados; 2 incompatibilidades detectadas.');

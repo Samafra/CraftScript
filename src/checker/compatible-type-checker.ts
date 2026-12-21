@@ -4,15 +4,16 @@ import { resolveCompatibleProject } from '../binder/compatible-project.js';
 import type { SemanticModule, SemanticProject, SemanticResolution, SemanticUse } from '../binder/semantic-model.js';
 import type { CompatibleCompilerHost } from '../compiler/compatible-host.js';
 import type { EcmaNode, EcmaRange, EcmaLiteral, EcmaVariableDeclarator, EcmaVariableDeclaration,
-  EcmaExpression, EcmaAssignment, EcmaParameter, EcmaExportDefaultDeclaration } from '../parser/ecmascript-ast.js';
-import type { TsType, TsTypeAliasDeclaration, TsTypeAnnotation, TsAmbientVariable, TsSignatureParameter, TsSatisfiesExpression } from '../parser/typescript-ast.js';
+  EcmaExpression, EcmaAssignment, EcmaParameter, EcmaExportDefaultDeclaration, EcmaArray, EcmaObject, EcmaMember } from '../parser/ecmascript-ast.js';
+import type { TsType, TsTypeAliasDeclaration, TsTypeAnnotation, TsAmbientVariable, TsSignatureParameter, TsSatisfiesExpression, TsInterfaceDeclaration, TsPropertyKey } from '../parser/typescript-ast.js';
 import type { CompatibleTypeProject, CompatibleTypedModule, CompatibleTypeFact, CompatibleNodeType, CompatibleSymbolType,
-  CompatibleTypeDiagnostic, CompatibleTypeOptions, CompatibleDeferredReason } from './compatible-type-model.js';
+  CompatibleTypeDiagnostic, CompatibleTypeOptions, CompatibleDeferredReason, CompatibleProperty } from './compatible-type-model.js';
 import { createCompatibleTypeTable } from './compatible-types.js';
 
 type Space = Exclude<BinderSpace,'namespace'>;
 type Fields = EcmaNode & Record<string,unknown>;
-type Plan = CompatibleTypeFact | { dependency: Task; transform?: (fact:CompatibleTypeFact)=>CompatibleTypeFact };
+type WorkPlan = { dependencies: readonly Task[]; transform: (facts:readonly CompatibleTypeFact[])=>CompatibleTypeFact };
+type Plan = CompatibleTypeFact | WorkPlan;
 interface Task { plan:()=>Plan; result?:CompatibleTypeFact }
 interface Visit { node:Fields; parent?:Fields; key?:string }
 interface Unit {
@@ -20,6 +21,7 @@ interface Unit {
   visits:Visit[];
   nodes:Map<EcmaNode,{task:Task;role:CompatibleNodeType['role']}>;
   declarations:Map<string,Task>;
+  contexts:Map<EcmaNode,Map<'check'|'const',Task>>;
   declarationIndices:Map<string,number>;
   symbols:Map<string,Task>;
   imports:Map<number,SemanticResolution>;
@@ -78,31 +80,37 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
   const deferred=(reason:CompatibleDeferredReason)=>table.fact(table.deferred(reason));
   const keyword=(name:Parameters<typeof table.keyword>[0])=>table.fact(table.keyword(name));
   const task=(plan:()=>Plan):Task=>({plan});
-  const follow=(dependency:Task,transform?:(fact:CompatibleTypeFact)=>CompatibleTypeFact):Plan=>({dependency,transform});
+  const gather=(dependencies:readonly Task[],transform:WorkPlan['transform']):WorkPlan=>({dependencies,transform});
+  const follow=(dependency:Task,transform:(fact:CompatibleTypeFact)=>CompatibleTypeFact=f=>f):WorkPlan=>
+    gather([dependency],facts=>transform(facts[0]));
   const known=(fact:CompatibleTypeFact)=>table.types[fact.typeId].kind!=='deferred';
   const diagnostics:(SemanticProject['diagnostics'][number]|CompatibleTypeDiagnostic)[]=[...project.diagnostics];
   const units=new Map<string,Unit>(project.modules.map(module=>[module.filePath,{module,visits:visits(module.ast),
-    nodes:new Map(),declarations:new Map(),declarationIndices:new Map(module.binding.symbols.flatMap(s=>s.declarations.map((d,i)=>[s.id+':'+d.range.start+':'+d.range.end,i] as const))),symbols:new Map(),imports:new Map(module.imports.map(i=>[i.symbolId,i.resolution]))}]));
+    nodes:new Map(),declarations:new Map(),contexts:new Map(),declarationIndices:new Map(module.binding.symbols.flatMap(s=>s.declarations.map((d,i)=>[s.id+':'+d.range.start+':'+d.range.end,i] as const))),symbols:new Map(),imports:new Map(module.imports.map(i=>[i.symbolId,i.resolution]))}]));
 
-  // Todas las dependencias de este primer modelo son unarias (alias,
-  // anotación, consulta o inicializador). Resolver con pila explícita
-  // y memoización permite cadenas largas y ciclos entre archivos.
+  // Grafo de tareas de aridad arbitraria, no llamadas recursivas:
+  // una arista hacia una tarea activa se difiere sin cancelar hermanos.
   function evaluate(root:Task):CompatibleTypeFact {
-    const chain:{task:Task;transform?: (f:CompatibleTypeFact)=>CompatibleTypeFact}[]=[];
-    const active=new Set<Task>();
-    let current=root,result:CompatibleTypeFact;
-    for(;;) {
-      if(current.result){result=current.result;break;}
-      if(active.has(current)){result=deferred('cycle');break;}
-      active.add(current);
-      const plan=current.plan();
-      if(!('dependency' in plan)){result=current.result=plan;break;}
-      chain.push({task:current,transform:plan.transform});current=plan.dependency;
+    interface Frame {task:Task;plan?:WorkPlan;values:CompatibleTypeFact[]}
+    const stack:Frame[]=[{task:root,values:[]}],active=new Set<Task>();
+    while(stack.length) {
+      const current=stack[stack.length-1];
+      if(current.task.result){active.delete(current.task);stack.pop();continue;}
+      if(!current.plan) {
+        const plan=current.task.plan();
+        if(!('dependencies' in plan)){current.task.result=plan;stack.pop();continue;}
+        current.plan=plan;active.add(current.task);
+      }
+      const plan=current.plan;
+      if(current.values.length===plan.dependencies.length) {
+        current.task.result=plan.transform(current.values);active.delete(current.task);stack.pop();continue;
+      }
+      const child=plan.dependencies[current.values.length];
+      if(child.result)current.values.push(child.result);
+      else if(active.has(child))current.values.push(deferred('cycle'));
+      else stack.push({task:child,values:[]});
     }
-    for(let i=chain.length-1;i>=0;i--) {
-      const item=chain[i];result=item.transform?item.transform(result):result;item.task.result=result;
-    }
-    return result;
+    return root.result!;
   }
 
   function literal(n:EcmaLiteral,negative=false,widening=false):CompatibleTypeFact {
@@ -122,7 +130,8 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
   // estrecharse en una rama. No confundir inmutabilidad con precisión.
   function mayNarrow(f:CompatibleTypeFact):boolean {
     const t=table.types[f.typeId];
-    return t.kind==='keyword'&&!['null','undefined','never'].includes(t.name);
+    return t.kind==='keyword'?!['null','undefined','never'].includes(t.name):
+      ['union','intersection','object','array','tuple'].includes(t.kind);
   }
   function readFact(f:CompatibleTypeFact):CompatibleTypeFact {
     return known(f)&&mayNarrow(f)?table.fact(f.typeId,f.widening,true):f;
@@ -171,6 +180,31 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       case 'TsKeywordType':return keyword(n.name);
       case 'TsLiteralType':return literal(n.literal,n.negative);
       case 'TsParenthesizedType':return follow(nodeTask(unit,n.type,'type'),staticFact);
+      case 'TsUnionType':case 'TsIntersectionType':
+        return gather(n.types.map(t=>nodeTask(unit,t,'type')),facts=>table.fact(
+          n.kind==='TsUnionType'?table.union(facts.map(f=>f.typeId)):table.intersection(facts.map(f=>f.typeId))));
+      case 'TsArrayType':return follow(nodeTask(unit,n.elementType,'type'),f=>table.fact(table.array(f.typeId)));
+      case 'TsTupleType': {
+        if(n.elements.some(e=>e.rest))return deferred('unsupported-syntax');
+        return gather(n.elements.map(e=>nodeTask(unit,e.type,'type')),facts=>table.fact(table.tuple(
+          facts.map((f,i)=>({typeId:f.typeId,optional:n.elements[i].optional})))));
+      }
+      case 'TsReadonlyType':return follow(nodeTask(unit,n.type,'type'),f=>{
+        const t=table.types[f.typeId];
+        return t.kind==='array'?table.fact(table.array(t.elementTypeId,true)):
+          t.kind==='tuple'?table.fact(table.tuple(t.elements,true)):f;
+      });
+      case 'TsObjectType': {
+        const properties: {name:string;optional:boolean;readonly:boolean;type:TsType}[]=[];
+        for(const m of n.members) {
+          if(m.kind!=='TsPropertySignature')return deferred('unsupported-syntax');
+          const name=propertyName(m.key);
+          if(name===undefined)return deferred('unsupported-syntax');
+          properties.push({name,optional:m.optional,readonly:m.readonly,type:m.type});
+        }
+        return gather(properties.map(p=>nodeTask(unit,p.type,'type')),facts=>table.fact(table.object(
+          properties.map((p,i)=>({name:p.name,optional:p.optional,readonly:p.readonly,typeId:facts[i].typeId})))));
+      }
       case 'TsTypeReference':case 'TsTypeQuery': {
         if(n.typeArguments)return deferred('generic');
         return asStatic(reference(unit,unit.module.referenceOf(n.name[0]),n.kind==='TsTypeQuery'?'value':'type'),n.kind==='TsTypeQuery');
@@ -183,7 +217,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     }
   }
   function asStatic(plan:Plan,valueQuery:boolean):Plan {
-    return 'dependency' in plan?follow(plan.dependency,f=>valueQuery&&(f.flowSensitive||mayNarrow(f))?deferred('flow-dependent'):staticFact(f)):plan;
+    return 'dependencies' in plan?follow(plan.dependencies[0],f=>valueQuery&&(f.flowSensitive||mayNarrow(f))?deferred('flow-dependent'):staticFact(f)):plan;
   }
   function expressionUse(unit:Unit,node:EcmaExpression):SemanticUse|undefined {
     if(node.kind==='Identifier') {
@@ -202,14 +236,27 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
   function expressionPlan(unit:Unit,n:EcmaExpression):Plan {
     switch(n.kind) {
       case 'Literal':return literal(n,false,true);
+      case 'ArrayExpression':case 'ObjectExpression':return containerPlan(unit,n,'infer');
       case 'Identifier':case 'MemberExpression': {
         const use=expressionUse(unit,n);
         // undefined es el único valor intrínseco de este bloque; respetar
         // cualquier binding léxico o candidato incompatible existente.
         if(n.kind==='Identifier'&&n.name==='undefined'&&use?.resolution.status==='unresolved'&&
           unit.module.binding.referenceOf(n)?.status==='unresolved')return keyword('undefined');
+        if(n.kind==='Identifier'&&!use) {
+          // Una raíz léxica de una ruta de propiedades conserva SU tipo,
+          // no el tipo terminal del miembro resuelto por el grafo.
+          const root=unit.module.binding.referenceOf(n);
+          if(root&&root.path.length>1&&root.symbolId!==null&&root.matchedSpace==='value'&&
+            (root.status==='resolved'||root.status==='deferred-alias')) {
+            const s=unit.module.binding.symbols[root.symbolId];
+            const binding=root.status==='deferred-alias'?symbolTask(unit,s,'value'):selected(unit,s,'value',root.declarationIndices);
+            return follow(binding,readFact);
+          }
+        }
+        if(n.kind==='MemberExpression'&&(!use||use.resolution.status==='deferred-member'))return memberPlan(unit,n);
         const plan=reference(unit,use,'value');
-        return 'dependency' in plan?follow(plan.dependency,readFact):plan;
+        return 'dependencies' in plan?follow(plan.dependencies[0],readFact):plan;
       }
       case 'ParenthesizedExpression':return follow(nodeTask(unit,n.expression,'expression'));
       case 'UnaryExpression': {
@@ -224,6 +271,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
         if(n.type.kind==='TsConstType') {
           let operand=n.expression;
           while(operand.kind==='ParenthesizedExpression')operand=operand.expression;
+          if(operand.kind==='ArrayExpression'||operand.kind==='ObjectExpression')return follow(contextTask(unit,operand,'const'),staticFact);
           if(operand.kind!=='Literal'&&!(operand.kind==='UnaryExpression'&&operand.argument.kind==='Literal'))
             return deferred('unsupported-syntax');
           return follow(nodeTask(unit,n.expression,'expression'),f=>
@@ -234,6 +282,107 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       // el narrowing quedan pendientes; sí se comprueba su relación inicial.
       default:return deferred('unsupported-syntax');
     }
+  }
+  /** Lectura estática acotada de una propiedad declarada, sin
+   * diagnosticar accesos ausentes, escrituras ni narrowing. */
+  function memberPlan(unit:Unit,n:EcmaMember):Plan {
+    if(n.optional||n.computed&&n.property.kind!=='Literal')return deferred('unsupported-syntax');
+    const name=propertyName(n.property);
+    if(name===undefined)return deferred('unsupported-syntax');
+    return follow(nodeTask(unit,n.object,'expression'),receiver=>{
+      if(!known(receiver))return receiver;
+      const shape=table.objectShape(receiver.typeId),t=table.types[receiver.typeId];
+      const p=shape?.find(p=>p.name===name);
+      let id:number|undefined;
+      const withUndefined=(id:number,optional:boolean)=>optional?table.union([id,table.keyword('undefined')]):id;
+      if(p)id=withUndefined(p.typeId,p.optional);
+      else if(t.kind==='array'||t.kind==='tuple') {
+        if(name==='length') {
+          if(t.kind==='array')id=table.keyword('number');
+          else {
+            const max=t.elements.length,min=t.elements.filter(e=>!e.optional).length;
+            if(max-min<=128)id=table.union(Array.from({length:max-min+1},(_,i)=>table.literal('number',min+i)));
+          }
+        } else if(/^(0|[1-9]\d*)$/.test(name)&&Number.isSafeInteger(Number(name))) {
+          if(t.kind==='array')id=t.elementTypeId;
+          else {const e=t.elements[Number(name)];if(e)id=withUndefined(e.typeId,e.optional);}
+        }
+      }
+      return id===undefined?deferred('unsupported-syntax'):table.fact(id,false,receiver.flowSensitive);
+    });
+  }
+  function propertyName(key:TsPropertyKey|EcmaExpression):string|undefined {
+    if(key.kind==='Identifier')return key.name;
+    if(key.kind==='Literal'&&(key.literalKind==='string'||key.literalKind==='number'))return String(key.value);
+  }
+  /** La forma contextual de un literal no se confunde con su hecho
+   * inferido: [1,2] se infiere number[], pero puede inicializar [1,2].
+   * Solo se usan formas cerradas; spreads, agujeros, métodos y claves
+   * dinámicas conservan el estado diferido. */
+  function contextTask(unit:Unit,n:EcmaExpression,mode:'check'|'const'):Task {
+    let cache=unit.contexts.get(n);
+    if(!cache){cache=new Map();unit.contexts.set(n,cache);}
+    const existing=cache.get(mode);if(existing)return existing;
+    const value=task(()=>{
+      if(n.kind==='ParenthesizedExpression')return follow(contextTask(unit,n.expression,mode));
+      // TS 7 admite un literal con as const directamente contextualizado
+      // por una tupla/array mutable (no equivale a leer un valor readonly).
+      // Una aserción explícita a readonly T[] mantiene su restricción.
+      if(mode==='check'&&(n.kind==='TsAsExpression'||n.kind==='TsTypeAssertion')&&n.type.kind==='TsConstType') {
+        let operand=n.expression;
+        while(operand.kind==='ParenthesizedExpression')operand=operand.expression;
+        if(operand.kind==='ArrayExpression'||operand.kind==='ObjectExpression')
+          return follow(contextTask(unit,operand,mode));
+      }
+      if(n.kind==='ArrayExpression'||n.kind==='ObjectExpression')return containerPlan(unit,n,mode);
+      return follow(nodeTask(unit,n,'expression'));
+    });
+    cache.set(mode,value);return value;
+  }
+  function containerPlan(unit:Unit,n:EcmaArray|EcmaObject,mode:'infer'|'check'|'const'):Plan {
+    const children:EcmaExpression[]=[],names:string[]=[];
+    if(n.kind==='ArrayExpression') {
+      for(const e of n.elements) {
+        if(!e||e.kind==='SpreadElement')return deferred('unsupported-syntax');
+        children.push(e);
+      }
+      if(!children.length&&mode==='infer')return deferred('flow-dependent');
+    } else {
+      for(const p of n.properties) {
+        if(p.kind!=='Property'||p.computed)return deferred('unsupported-syntax');
+        const name=propertyName(p.key);
+        if(name===undefined||name==='__proto__')return deferred('unsupported-syntax');
+        names.push(name);children.push(p.value);
+      }
+    }
+    const deps=children.map(e=>mode==='infer'?nodeTask(unit,e,'expression'):contextTask(unit,e,mode));
+    return gather(deps,facts=>{
+      const unknown=facts.find(f=>!known(f));if(unknown)return unknown;
+      if(facts.some(f=>f.flowSensitive))return deferred('flow-dependent');
+      const items=mode==='infer'?facts.map(table.widen):facts;
+      if(n.kind==='ArrayExpression')return table.fact(mode==='infer'?
+        table.array(table.union(items.map(f=>f.typeId))):
+        table.tuple(items.map(f=>({typeId:f.typeId,optional:false})),mode==='const'));
+      return table.fact(table.object(items.map((f,i)=>({name:names[i],typeId:f.typeId,optional:false,readonly:mode==='const'}))));
+    });
+  }
+  function interfacePlan(unit:Unit,n:TsInterfaceDeclaration):Plan {
+    if(n.typeParameters)return deferred('generic');
+    const deps=[...n.extends.map(t=>nodeTask(unit,t,'type')),nodeTask(unit,n.body,'type')];
+    return gather(deps,facts=>{
+      const unknown=facts.find(f=>!known(f));if(unknown)return unknown;
+      const properties=new Map<string,CompatibleProperty>();
+      for(const f of facts) {
+        const shape=table.objectShape(f.typeId);if(!shape)return deferred('unsupported-syntax');
+        for(const p of shape) {
+          const prior=properties.get(p.name);
+          if(prior&&(prior.typeId!==p.typeId||prior.optional!==p.optional||prior.readonly!==p.readonly))
+            return deferred('unsupported-syntax');
+          properties.set(p.name,p);
+        }
+      }
+      return table.fact(table.object([...properties.values()]));
+    });
   }
   function register(unit:Unit,node:EcmaNode,plan:()=>Plan):void {
     const id=unit.module.binding.symbolOfDeclaration(node);if(id===undefined)return;
@@ -268,6 +417,9 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     else if(node.kind==='TsTypeAliasDeclaration') {
       const n=cast<TsTypeAliasDeclaration>(node);
       register(unit,n.id,()=>n.typeParameters?deferred('generic'):follow(nodeTask(unit,n.type,'type'),staticFact));
+    } else if(node.kind==='TsInterfaceDeclaration') {
+      const n=cast<TsInterfaceDeclaration>(node);
+      register(unit,n.id,()=>interfacePlan(unit,n));
     } else if(node.kind==='TsAmbientVariable') {
       const n=cast<TsAmbientVariable>(node);
       register(unit,n.id,()=>follow(nodeTask(unit,n.typeAnnotation,'annotation'),f=>known(f)?table.fact(f.typeId,false,true):f));
@@ -292,7 +444,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
   }
 
   function check(unit:Unit,source:EcmaExpression,target:Task,operation:CompatibleTypeDiagnostic['operation']):void {
-    const from=evaluate(nodeTask(unit,source,'expression')),to=evaluate(target);
+    const from=evaluate(contextTask(unit,source,'check')),to=evaluate(target);
     if(from.flowSensitive||table.assignable(from.typeId,to.typeId)!=='no')return;
     diagnostics.push(Object.freeze({code:'COMPATIBLE_TYPE_NOT_ASSIGNABLE',phase:'TypeChecker',severity:'error',
       message:'El tipo '+table.display(from.typeId)+' no es asignable a '+table.display(to.typeId),

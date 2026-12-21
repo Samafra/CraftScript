@@ -699,3 +699,19 @@ it('I.4.E: CLI --types opt-in, diagnósticos JSON, configuración y compatibilid
   const native=craft(dir,temp,'check',main,'--types');
   assert.equal(native.status,1);assert.match(native.stderr,/requiere el perfil compatible/);
 }));
+
+it('I.4.F: --types serializa formas estructurales, detecta errores y no activa checker habitual',()=>fixture((dir,project,temp)=>{
+  const main=join(project,'main.csc'),dep=join(project,'dep.csc');
+  file(dep,'export interface Base{readonly id:number;} export type Row=Base&{name:string};');
+  file(main,'import type {Row} from "./dep.csc";const row:Row={id:1,name:"ok"};const tuple:readonly [number,string?]=[1];const bad:Row={id:1};');
+  const typed=craft(dir,temp,'check',main,'--types');
+  assert.equal(typed.status,1,typed.stderr);
+  const model=JSON.parse(typed.stdout);
+  assert.equal(model.modules.length,2);
+  assert.equal(model.diagnostics.length,1);
+  assert.equal(model.diagnostics[0].code,'COMPATIBLE_TYPE_NOT_ASSIGNABLE');
+  const entry=model.modules[0];
+  const tuple=model.types[entry.symbols.find((s:{name:string})=>s.name==='tuple').typeId];
+  assert.equal(tuple.kind,'tuple');assert.equal(tuple.readonly,true);assert.equal(tuple.elements[1].optional,true);
+  assert.equal(craft(dir,temp,'check',main).status,0);
+}));

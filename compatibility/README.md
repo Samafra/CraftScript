@@ -386,8 +386,15 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
   asignabilidad base null estricta y diagnósticos conservadores.
   API checkTypesProject, CLI --types, pruebas TS 7.0.2 y paquetes.
   No se activa el checker en compilación habitual.
-- **I.4.F (siguiente propuesta) — Uniones, intersecciones y tipos
-  estructurales base:** normalización de alternativas, arrays/tuplas,
-  propiedades e interfaces, relaciones estructurales iniciales y
-  diagnósticos opt-in; dividir en entregas si el alcance lo requiere.
-  Genéricos, contextualización y control de flujo siguen para I.5.
+- **I.4.F — Uniones, intersecciones y tipos estructurales base:**
+  alternativas canónicas, distribución acotada, arrays/tuplas fijas
+  y opcionales readonly, registros e interfaces no genéricas con
+  extends compatible; relación estructural ternaria con presupuesto,
+  formas de literales cerrados y lecturas estáticas. Tareas iterativas
+  de múltiples dependencias, contraste TS 7.0.2 y paquetes.
+  No se activa el checker habitual.
+- **I.4.G (siguiente propuesta) — Firmas de función y constructor y
+  comprobación básica de llamadas/retornos:** representación de firmas
+  no genéricas y parámetros, métodos de objetos e interfaces, relaciones
+  iniciales y diagnósticos opt-in. Sobrecargas, inferencia contextual
+  general, genéricos y control de flujo siguen para I.5.

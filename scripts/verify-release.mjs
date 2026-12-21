@@ -417,6 +417,18 @@ typedBadSources.set(semanticMain,'import {x} from "./semantic-dep.csc";const n:s
 const typedBad=checkCompatibleTypesProject(semanticMain,undefined,typedBadSources);
 assert.equal(typedBad.diagnostics[0].code,'COMPATIBLE_TYPE_NOT_ASSIGNABLE');
 assert.equal(compatible.checkProject(semanticMain,typedBadSources).modules.size,2);
+const structuralTypes=compatible.checkTypesProject(semanticMain,new Map([
+  [semanticMain,'import type {Row} from "./semantic-type.csc";const row:Row={id:1,label:"ok"};const tuple:readonly [number,string?]=[1];const bad:Row={id:1};'],
+  [semanticType,'export interface Base{readonly id:number;} export type Row=Base&{label:string};'],
+]));
+assert.equal(structuralTypes.diagnostics.length,1);
+assert.equal(structuralTypes.diagnostics[0].code,'COMPATIBLE_TYPE_NOT_ASSIGNABLE');
+const structuralTypeUnit=structuralTypes.moduleOf(semanticMain);
+const structuralType=(name)=>structuralTypes.types[structuralTypeUnit.symbols.find(s=>s.name===name&&s.space==='value').typeId];
+assert.equal(structuralType('row').kind,'intersection');
+assert.equal(structuralType('tuple').kind,'tuple');
+assert.equal(structuralType('tuple').readonly,true);
+
 assert.equal(compatible.profile, 'compatible');
 const entryJs = resolve('i2j-main.mjs');
 const depJs = resolve('i2j-dep.mjs');
@@ -481,7 +493,7 @@ process.stdout.write('API OK');
 import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram, resolveCompatibleProject, analyzeCompatibleTypes, checkCompatibleTypesProject,
   scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType, type ScannedToken,
   type CompatibleResolution, type BinderReference, type ReferenceOptions, type ReferenceTarget, type ReferenceSegment, type AliasResolution, type TargetStatus,
-  type CompatibleTypeProject, type CompatibleType, type CompatibleTypedModule, type CompatibleNodeType, type CompatibleTypeOptions, type CompatibleAssignability,
+  type CompatibleTypeProject, type CompatibleType, type CompatibleTypedModule, type CompatibleNodeType, type CompatibleTypeOptions, type CompatibleAssignability, type CompatibleProperty, type CompatibleTupleElement,
   type SemanticProject, type SemanticModule, type SemanticResolution, type SemanticReference, type SemanticTarget, type SemanticProjectOptions,
   type EcmaEmitOptions, type EcmaEmitResult, type EcmaSourceEmission, type TsType, type TsTypeAnnotation, type TsParameterSyntax,
   type TsTypeParameterList, type TsTypeParameter, type TsTypeArgumentList, type TsInstantiationExpression, type TsTypeParameterModifier,
@@ -681,6 +693,10 @@ const typeOptions: CompatibleTypeOptions = {};
 const typeModel: CompatibleTypeProject = compatible.checkTypesProject(semanticPath, new Map(), typeOptions);
 const typedModule: CompatibleTypedModule | undefined = typeModel.moduleOf(semanticPath);
 const indexedType: CompatibleType | undefined = typeModel.types[0];
+const compatibleProperty: CompatibleProperty | undefined = indexedType?.kind==='object'?indexedType.properties[0]:undefined;
+const compatibleTupleElement: CompatibleTupleElement | undefined = indexedType?.kind==='tuple'?indexedType.elements[0]:undefined;
+const alternatives: readonly number[] | undefined = indexedType?.kind==='union'||indexedType?.kind==='intersection'?indexedType.members:undefined;
+
 const typedNode: CompatibleNodeType | undefined = typedModule?.nodes[0];
 const relation: CompatibleAssignability = typeModel.isAssignable(0,0);
 const reanalyzed: CompatibleTypeProject = analyzeCompatibleTypes(typeModel.semanticProject);
@@ -1378,6 +1394,23 @@ main();\n`);
   assert.equal(JSON.parse(typedBad.stdout).diagnostics[0].code,'COMPATIBLE_TYPE_NOT_ASSIGNABLE');
   successful(run('check',typedNegative),'check histórico instalado sin checker');
   assert.equal(successful(run('run',typedMain),'ejemplo tipos instalado').trim(),'42');
+  const structuralTypeDir=join(workspace,'compatible-structural-type-checker');
+  mkdirSync(structuralTypeDir);
+  for(const name of ['craftscript.json','main.csc','modelo.csc','negativo.csc'])
+    writeFileSync(join(structuralTypeDir,name),readFileSync(join(root,'examples','tipos-estructurales-compatible',name)));
+  const structuralTypeMain=join(structuralTypeDir,'main.csc'),structuralTypeNegative=join(structuralTypeDir,'negativo.csc');
+  const structuralTypes=JSON.parse(successful(run('check',structuralTypeMain,'--types'),'checker estructural instalado'));
+  assert.deepEqual(structuralTypes.diagnostics,[]);
+  const structuralSymbols=structuralTypes.modules[0].symbols;
+  assert.equal(structuralTypes.types[structuralSymbols.find(s=>s.name==='fila').typeId].kind,'intersection');
+  const structuralTuple=structuralTypes.types[structuralSymbols.find(s=>s.name==='datos').typeId];
+  assert.equal(structuralTuple.kind,'tuple');assert.equal(structuralTuple.readonly,true);
+  const structuralBad=run('check',structuralTypeNegative,'--types');
+  assert.equal(structuralBad.status,1);
+  assert.deepEqual(JSON.parse(structuralBad.stdout).diagnostics.map(d=>d.code),['COMPATIBLE_TYPE_NOT_ASSIGNABLE','COMPATIBLE_TYPE_NOT_ASSIGNABLE']);
+  successful(run('check',structuralTypeNegative),'check histórico instalado sin checker estructural');
+  assert.equal(successful(run('run',structuralTypeMain),'ejemplo tipos estructurales instalado').trim(),'42');
+
   return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 

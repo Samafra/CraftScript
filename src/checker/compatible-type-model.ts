@@ -8,11 +8,25 @@ import type { TsKeyword } from '../parser/typescript-ast.js';
 export type CompatibleTypeId = number;
 export type CompatibleDeferredReason = 'unsupported-syntax' | 'unresolved-symbol' | 'multiple-declarations' |
   'no-annotation-or-initializer' | 'cycle' | 'flow-dependent' | 'generic' | 'namespace';
+export interface CompatibleProperty {
+  readonly name: string;
+  readonly typeId: CompatibleTypeId;
+  readonly optional: boolean;
+  readonly readonly: boolean;
+}
+export interface CompatibleTupleElement {
+  readonly typeId: CompatibleTypeId;
+  readonly optional: boolean;
+}
 export type CompatibleType =
   | { readonly id: CompatibleTypeId; readonly kind: 'keyword'; readonly name: TsKeyword }
   | { readonly id: CompatibleTypeId; readonly kind: 'literal'; readonly literalKind: 'number' | 'string' | 'boolean' | 'bigint';
       /** bigint se serializa como decimal exacto, sin perder precisión. */
       readonly value: number | string | boolean }
+  | { readonly id: CompatibleTypeId; readonly kind: 'union' | 'intersection'; readonly members: readonly CompatibleTypeId[] }
+  | { readonly id: CompatibleTypeId; readonly kind: 'array'; readonly elementTypeId: CompatibleTypeId; readonly readonly: boolean }
+  | { readonly id: CompatibleTypeId; readonly kind: 'tuple'; readonly elements: readonly CompatibleTupleElement[]; readonly readonly: boolean }
+  | { readonly id: CompatibleTypeId; readonly kind: 'object'; readonly properties: readonly CompatibleProperty[] }
   | { readonly id: CompatibleTypeId; readonly kind: 'deferred'; readonly reason: CompatibleDeferredReason };
 export type CompatibleAssignability = 'yes' | 'no' | 'deferred';
 export interface CompatibleTypeFact {

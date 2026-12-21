@@ -1161,6 +1161,41 @@ grafo y rangos UTF-16. La API y CLI --types son opt-in; no se cambia
 el checker nativo ni el pipeline compatible de ejecución, Vite o LSP.
 
 
+### 2.36 Tipos compuestos/estructurales base (I.4.F)
+
+La tabla semántica incorpora alternativas canónicas, arrays, tuplas y
+registros inmutables. Las uniones se aplanan y simplifican; las
+intersecciones reducen incompatibilidades primitivas y distribuyen
+productos pequeños (hasta 64 combinaciones/factores), conservando formas
+no reducibles. Las relaciones son ternarias con caché local, presupuesto
+de 20000 pares y profundidad 128, sin mutar el interner cerrado.
+La representación de diagnósticos limita profundidad y expansión.
+
+El evaluador de I.4.E pasa de dependencias unarias a tareas de aridad
+arbitraria con pila explícita. El registro previo de declaraciones
+permite referencias adelantadas, entre módulos y ciclos sin recursión
+de resolución; un hijo desconocido propaga su razón de diferimiento.
+No se inventan tipos recursivos ni se confunden con any. Interfaces
+no genéricas con herencia simple de propiedades se proyectan al
+registro canónico; contribuciones múltiples o conflictos no conciliados
+quedan pendientes. Las intersecciones de registros se comparan por
+la unión de sus propiedades cuando los tipos solapados coinciden.
+
+Se distinguen hechos de expresiones inferidos de las formas de comprobación
+de literales cerrados. Un array sin contexto se infiere con el elemento
+ensanchado; para un destino conocido su forma literal se compara como
+tupla de longitud fija. as const aplica literalidad y readonly a la
+forma no contextual; las comprobaciones directas de literales respetan
+la contextualización mutable de TS 7. Las lecturas estáticas de
+propiedad/índice/length no atribuyen el tipo del destino a la raíz
+léxica; mantienen la sensibilidad al flujo del receptor.
+La asignabilidad estructural es inicial, no un checker de programas
+completo: se difieren miembros de librerías, genéricos, firmas,
+recursive/merged types, destructuring/spreads, distribución de
+discriminantes no demostrable, control de flujo y excess properties.
+Continúa opt-in mediante checkTypesProject y --types.
+
+
 ## 3. Estructura del Repositorio
 
 ```text

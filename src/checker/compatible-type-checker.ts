@@ -8,6 +8,7 @@ import type { EcmaNode, EcmaRange, EcmaLiteral, EcmaVariableDeclarator, EcmaVari
 import type { TsType, TsTypeAliasDeclaration, TsTypeAnnotation, TsAmbientVariable, TsSignatureParameter, TsSatisfiesExpression, TsInterfaceDeclaration, TsPropertyKey, TsSignature, TsConstructorType, TsAmbientFunctionDeclaration, TsMethodSignature, TsAmbientClassDeclaration, TsClassMethodSignature } from '../parser/typescript-ast.js';
 import type { CompatibleTypeProject, CompatibleTypedModule, CompatibleTypeFact, CompatibleNodeType, CompatibleSymbolType,
   CompatibleTypeDiagnostic, CompatibleTypeOptions, CompatibleDeferredReason, CompatibleProperty, CompatibleCallDiagnostic, CompatibleSignatureType, CompatibleClassDiagnostic, CompatibleClassMember, CompatibleMemberVisibility, CompatibleSignatureParameter, CompatibleClassConstructorType } from './compatible-type-model.js';
+import { buildCompatibleFlow, refineCompatibleFlow } from './compatible-flow.js';
 import { createCompatibleTypeTable, isUnmodeledPrototypeMember } from './compatible-types.js';
 
 type Space = Exclude<BinderSpace,'namespace'>;
@@ -31,6 +32,7 @@ interface Unit {
   imports:Map<number,SemanticResolution>;
   positions:Map<EcmaNode,Visit>;
   flowOwners:Set<EcmaNode>;
+  flow:ReturnType<typeof buildCompatibleFlow>;
   classes:Map<EcmaNode,{instance:Task;constructor:Task}>;
 }
 const range=(n:EcmaRange):Readonly<EcmaRange>=>Object.freeze({start:n.start,end:n.end,line:n.line,column:n.column,endLine:n.endLine,endColumn:n.endColumn});
@@ -93,7 +95,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
   const known=(fact:CompatibleTypeFact)=>table.types[fact.typeId].kind!=='deferred';
   const diagnostics:(SemanticProject['diagnostics'][number]|CompatibleTypeDiagnostic|CompatibleCallDiagnostic|CompatibleClassDiagnostic)[]=[...project.diagnostics];
   const units=new Map<string,Unit>(project.modules.map(module=>[module.filePath,{module,visits:visits(module.ast),
-    nodes:new Map(),declarations:new Map(),contexts:new Map(),declarationIndices:new Map(module.binding.symbols.flatMap(s=>s.declarations.map((d,i)=>[s.id+':'+d.range.start+':'+d.range.end,i] as const))),symbols:new Map(),imports:new Map(module.imports.map(i=>[i.symbolId,i.resolution])),positions:new Map(),flowOwners:new Set(),classes:new Map()}]));
+    nodes:new Map(),declarations:new Map(),contexts:new Map(),declarationIndices:new Map(module.binding.symbols.flatMap(s=>s.declarations.map((d,i)=>[s.id+':'+d.range.start+':'+d.range.end,i] as const))),symbols:new Map(),imports:new Map(module.imports.map(i=>[i.symbolId,i.resolution])),positions:new Map(),flowOwners:new Set(),classes:new Map(),flow:null!}]));
 
   // Sin CFG, no emitir conclusiones sobre una llamada posiblemente
   // estrechada en ramas, bucles o encadenamientos opcionales.
@@ -109,6 +111,8 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     }
     if(v.node.kind==='AssignmentExpression'||v.node.kind==='UpdateExpression')memberFlow.add(unit);
   }
+
+  for(const unit of units.values())unit.flow=buildCompatibleFlow(unit.module,unit.visits);
 
   // Grafo de tareas de aridad arbitraria, no llamadas recursivas:
   // una arista hacia una tarea activa se difiere sin cancelar hermanos.
@@ -519,12 +523,12 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
             (root.status==='resolved'||root.status==='deferred-alias')) {
             const s=unit.module.binding.symbols[root.symbolId];
             const binding=root.status==='deferred-alias'?symbolTask(unit,s,'value'):selected(unit,s,'value',root.declarationIndices);
-            return follow(binding,readFact);
+            return follow(binding,f=>refineCompatibleFlow(table,readFact(f),unit.flow.uses.get(n)));
           }
         }
         if(n.kind==='MemberExpression'&&(!use||use.resolution.status==='deferred-member'))return memberPlan(unit,n);
         const plan=reference(unit,use,'value');
-        return 'dependencies' in plan?follow(plan.dependencies[0],readFact):plan;
+        return 'dependencies' in plan?follow(plan.dependencies[0],f=>refineCompatibleFlow(table,readFact(f),unit.flow.uses.get(n))):plan;
       }
       case 'ParenthesizedExpression':return follow(nodeTask(unit,n.expression,'expression'));
       case 'UnaryExpression': {
@@ -919,7 +923,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       const item=Object.freeze({...evaluate(symbolTask(unit,s,space)),symbolId:s.id,name:s.name,space});
       symbols.push(item);bySymbol.set(symbolKey(s.id,space),item);
     }
-    modules.push(Object.freeze({filePath:unit.module.filePath,nodes:Object.freeze(nodes),symbols:Object.freeze(symbols),
+    modules.push(Object.freeze({filePath:unit.module.filePath,nodes:Object.freeze(nodes),symbols:Object.freeze(symbols),flows:unit.flow.graphs,
       typeOf:(node:EcmaNode)=>byNode.get(node),symbolType:(id:number,space:Space)=>bySymbol.get(symbolKey(id,space))}));
   }
   const order=new Map(modules.map((m,i)=>[m.filePath,i]));

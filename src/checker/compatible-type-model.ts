@@ -125,9 +125,32 @@ export interface CompatibleClassDiagnostic extends CompilerDiagnostic {
   readonly operation: 'member-access' | 'member-write' | 'member-implementation' | 'member-override';
 }
 export type CompatibleTypeOptions = SemanticProjectOptions;
+/** Grafo estructurado del subconjunto I.5.A; IDs locales a cada grafo. */
+export interface CompatibleFlowBlock {
+  readonly id: number;
+  readonly kind: 'entry' | 'exit' | 'statement' | 'condition' | 'join' | 'return' | 'throw' | 'opaque';
+  readonly range: Readonly<EcmaRange>;
+}
+export interface CompatibleFlowEdge {
+  readonly from: number;
+  readonly to: number;
+  readonly kind: 'next' | 'true' | 'false' | 'return' | 'throw';
+}
+export interface CompatibleFlowGraph {
+  readonly id: number;
+  readonly ownerKind: string;
+  readonly range: Readonly<EcmaRange>;
+  readonly entry: number;
+  readonly exit: number;
+  /** false si alguna construcción no pertenece al subconjunto estructurado. */
+  readonly complete: boolean;
+  readonly blocks: readonly CompatibleFlowBlock[];
+  readonly edges: readonly CompatibleFlowEdge[];
+}
 export interface CompatibleTypedModule {
   readonly filePath: string;
   readonly nodes: readonly CompatibleNodeType[];
+  readonly flows: readonly CompatibleFlowGraph[];
   readonly symbols: readonly CompatibleSymbolType[];
   /** Identidad del AST del grafo semántico, no coincidencia de texto o rango. */
   typeOf(node: EcmaNode): CompatibleNodeType | undefined;

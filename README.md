@@ -1669,6 +1669,31 @@ El informe técnico y las limitaciones deliberadas se encuentran en
 La API y `check --types` mantienen sus contratos; el pipeline normal,
 Vite y LSP permanecen sin este checker.
 
+### Control de flujo inicial del checker optativo (I.5.A)
+
+Cada módulo de `checkTypesProject` y `check --types` incluye `flows`:
+grafos inmutables con bloques, aristas, rangos, entrada y salida por programa
+y función. Se modelan bloques secuenciales, if/else, unión de caminos y
+salidas return/throw. Las comparaciones estrictas de identificadores locales
+con literales, null, undefined no sombreado y typeof de primitivos refinan
+el tipo de uso, no el tipo del símbolo declarado.
+
+```bash
+npm run build
+node examples/flujo-compatible/inspect.mjs
+node build/cli.js run examples/flujo-compatible/main.csc
+```
+
+Las llamadas, escrituras y construcciones no modeladas invalidan guardas
+y suspenden nuevos refinamientos en ese camino. Las variables inicializadas
+con anotaciones compuestas o aliases quedan fuera hasta modelar la
+asignación efectiva.
+Los grafos parciales marcan `complete: false`; no describen aún las aristas
+internas de bucles, excepciones, expresiones complejas ni excepciones
+implícitas. No hay análisis general de asignaciones, discriminantes,
+predicados de usuario, capturas, truthiness ni inferencia contextual.
+El checker continúa siendo optativo.
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

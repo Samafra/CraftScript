@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.5.A: grafos de flujo estructurados optativos por módulo/función, guardas primitivas de igualdad estricta y typeof, joins y salidas anticipadas; refinamientos por identidad léxica y diferimiento de construcciones no modeladas. API, CLI, comparación TS 7.0.2 y paquetes.
+
 - I.4.I: auditoría de cierre del checker opt-in, matriz de 4225 relaciones contra TS 7.0.2, correcciones de tipos débiles/intersecciones, visibilidad estática, refinamiento conservador y prototipos; invariantes, snapshots, paridad API/CLI, aislamiento Vite/LSP y paquetes. Nueva orden audit:types.
 - I.4.H: tipos separados de instancia y constructor de clases no genéricas, propiedades/métodos/propiedades de parámetro, miembros estáticos y no públicos, herencia simple de ambos lados y origen nominal. Comprobaciones iniciales de construcción, implements, extends, override, miembros abstractos, acceso externo y readonly; checker opt-in, contraste TS 7.0.2 y paquetes.
 - I.4.G: firmas no genéricas de llamada/construcción, parámetros anotados, opcionales, default y rest de array, métodos y firmas en objetos/interfaces, retorno explícito e inferencia sencilla, relaciones iniciales de varianza y diagnósticos opt-in de argumentos, aridad y retorno. Contraste TS 7.0.2 y paquetes; no activa el checker histórico.

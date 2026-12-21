@@ -1295,6 +1295,21 @@ npm run audit:types ejecuta el bloque I.4. No se altera la línea base I.0
 ni se activa el checker en check, build, run, Vite o LSP.
 
 
+### 2.40 Infraestructura de flujo (I.5.A)
+
+compatible-flow.ts construye grafos estructurados por propietario léxico
+antes de evaluar tareas de tipos. Las restricciones se ligan por ID de
+símbolo y se asocian a cada uso por identidad AST. Los joins retienen
+solo las restricciones comunes a caminos continuantes; return/throw
+conectan a la salida. Los límites de profundidad y construcciones opacas
+evitan inventar flujo. Una barrera en un camino impide reactivar guardas
+a partir del tipo declarado después de una escritura o evaluación opaca;
+las inicializaciones anotadas compuestas se difieren. La tabla canónica
+refina alternativas primitivas
+en la evaluación de lecturas, conservando el tipo declarado del símbolo
+y el contrato ternario de asignabilidad. Los casos no resueltos mantienen
+los hechos sensibles al flujo. No se integra en el pipeline histórico.
+
 ## 3. Estructura del Repositorio
 
 ```text

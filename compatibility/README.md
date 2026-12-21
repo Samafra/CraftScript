@@ -410,7 +410,10 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
   tipos débiles, intersecciones, visibilidad y diferimiento de prototipos
   y refinamientos estáticos. Invariantes de tipos/grafo, API/CLI, aislamiento
   del checker histórico, Vite/LSP y paquetes.
-- **I.5.A (siguiente propuesta) — Infraestructura del análisis de flujo:**
-  grafo de control y refinamientos iniciales, conservando el modo optativo
-  y los estados diferidos. Genéricos, sobrecargas e inferencia contextual
-  general se planifican dentro de I.5.
+- **I.5.A — Infraestructura del análisis de flujo:**
+  grafos estructurados por programa/función, guardas primitivas, joins y
+  salidas anticipadas. Invalidación conservadora y estados diferidos.
+- **I.5.B (siguiente propuesta) — Ampliación del análisis de flujo:**
+  expresiones lógicas/condicionales, truthiness, asignaciones y
+  discriminantes por etapas. Genéricos, sobrecargas e inferencia
+  contextual general se planifican dentro de I.5.

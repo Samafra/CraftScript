@@ -1,6 +1,6 @@
 import type { TsKeyword } from '../parser/typescript-ast.js';
 import type { CompatibleType, CompatibleTypeId, CompatibleTypeFact, CompatibleDeferredReason, CompatibleAssignability,
-  CompatibleProperty, CompatibleTupleElement, CompatibleSignatureType, CompatibleSignatureParameter } from './compatible-type-model.js';
+  CompatibleProperty, CompatibleTupleElement, CompatibleSignatureType, CompatibleSignatureParameter, CompatibleClassMember, CompatibleClassInstanceType, CompatibleClassConstructorType } from './compatible-type-model.js';
 
 const keywords: readonly TsKeyword[] = ['any','unknown','never','void','undefined','null','boolean','number','string','bigint','symbol','object'];
 const primitive=new Set<TsKeyword>(['number','string','boolean','bigint','symbol','null','undefined','void']);
@@ -129,6 +129,10 @@ export function createCompatibleTypeTable() {
   function signatureOf(id:number,kind:CompatibleSignatureType['kind']):CompatibleSignatureType|undefined|null {
     const t=types[id];
     if(t.kind===kind)return t as CompatibleSignatureType;
+    if(t.kind==='class-constructor'&&kind==='constructor') {
+      if(t.constructorVisibility!=='public')return undefined;
+      const sig=types[t.constructSignatureId];return sig.kind==='constructor'?sig:null;
+    }
     if(t.kind==='object') {
       const slot=kind==='function'?t.callSignatureId:t.constructSignatureId;
       return slot===undefined?undefined:types[slot] as CompatibleSignatureType;
@@ -151,11 +155,38 @@ export function createCompatibleTypeTable() {
     const frozen=Object.freeze(sorted.map(p=>Object.freeze({name:p.name,typeId:p.typeId,optional:p.optional,readonly:p.readonly})));
     return intern('object:'+JSON.stringify([frozen,callSignatureId,constructSignatureId]),id=>({id,kind:'object',properties:frozen,...(callSignatureId===undefined?{}:{callSignatureId}),...(constructSignatureId===undefined?{}:{constructSignatureId})}));
   }
+  /** Cada cara se interna por declaración, no solamente por su forma.
+   * Las relaciones siguen siendo estructurales para miembros públicos. */
+  function classInstance(data:Omit<CompatibleClassInstanceType,'id'|'kind'>):number {
+    const members=Object.freeze(data.members.map(m=>Object.freeze({...m})));
+    return intern('class-instance:'+data.classId,id=>({id,kind:'class-instance',...data,members}));
+  }
+  function classConstructor(data:Omit<CompatibleClassConstructorType,'id'|'kind'>):number {
+    const members=Object.freeze(data.members.map(m=>Object.freeze({...m})));
+    return intern('class-constructor:'+data.classId,id=>({id,kind:'class-constructor',...data,members}));
+  }
+  function classSide(id:number):CompatibleClassInstanceType|CompatibleClassConstructorType|undefined {
+    const t=types[id];return t.kind==='class-instance'||t.kind==='class-constructor'?t:undefined;
+  }
+  function derivesFrom(id:number,classId:string):boolean {
+    let current=classSide(id);
+    while(current) {
+      if(current.classId===classId)return true;
+      current=current.baseTypeId===undefined?undefined:classSide(current.baseTypeId);
+    }
+    return false;
+  }
   /** Proyección de intersecciones de registros compatibles. No se
    * inventa una relación para miembros solapados de tipos distintos. */
   function objectShape(id:number):Shape|undefined {
     const t=types[id];
     if(t.kind==='object')return t.properties;
+    if(t.kind==='class-instance'||t.kind==='class-constructor') {
+      const fields:CompatibleProperty[]=t.members.filter(m=>m.visibility==='public');
+      if(t.kind==='class-constructor'&&!fields.some(p=>p.name==='prototype'))
+        fields.push({name:'prototype',typeId:t.instanceTypeId,optional:false,readonly:false});
+      return fields;
+    }
     if(t.kind!=='intersection')return;
     const map=new Map<string,CompatibleProperty>();
     for(const id of t.members) {
@@ -204,8 +235,8 @@ export function createCompatibleTypeTable() {
         // TS puede descomponer un discriminante de un registro/tupla
         // para cubrir varias alternativas. Sin distribución contextual,
         // no concluir 'no' si un miembro estructural podría intervenir.
-        if(match==='no'&&['object','array','tuple','intersection'].includes(s.kind)&&
-          t.members.filter(m=>['object','array','tuple','intersection'].includes(types[m].kind)).length>1)
+        if(match==='no'&&['object','array','tuple','intersection','class-instance','class-constructor'].includes(s.kind)&&
+          t.members.filter(m=>['object','array','tuple','intersection','class-instance','class-constructor'].includes(types[m].kind)).length>1)
           return 'deferred';
         return match;
       }
@@ -234,6 +265,47 @@ export function createCompatibleTypeTable() {
         }
         return all([...pairs,isKw(to.returnTypeId,'void')&&to.kind==='function'?'yes':next(from.returnTypeId,to.returnTypeId)]);
       };
+      const sourceClass=classSide(sid),targetClass=classSide(tid);
+      // Los miembros no públicos de una clase no forman parte de la
+      // proyección pública. Exigir su procedencia al comparar con una clase.
+      const nominal=():CompatibleAssignability=>{
+        if(!targetClass)return 'yes';
+        const requirements=targetClass.members.filter(m=>m.visibility!=='public');
+        if(!requirements.length)return 'yes';
+        if(!sourceClass) {
+          if(s.kind==='intersection')return 'deferred';
+          const shape=objectShape(sid);
+          return all(requirements.map(want=>!want.optional?'no':!shape?'deferred':shape.some(m=>m.name===want.name)?'no':'yes'));
+        }
+        return all(requirements.map(want=>{
+          const from=sourceClass.members.find(m=>m.name===want.name&&
+            (want.visibility!=='ecmascript-private'||m.declaringClass===want.declaringClass&&m.visibility===want.visibility));
+          if(!from)return want.optional?'yes':'no';
+          if(sourceClass.kind!==targetClass.kind||from.optional&&!want.optional)return 'no';
+          if(want.visibility==='protected') {
+            if(from.visibility==='private'||from.visibility==='ecmascript-private'||!derivesFrom(sid,want.declaringClass))return 'no';
+          } else if(from.visibility!==want.visibility||from.declaringClass!==want.declaringClass)return 'no';
+          return optional(from.typeId,want.typeId,from.optional,want.optional);
+        }));
+      };
+      if(t.kind==='class-constructor') {
+        if(s.kind!=='class-constructor'&&s.kind!=='object'&&s.kind!=='constructor')
+          return s.kind==='intersection'||isKw(sid,'object')?'deferred':'no';
+        if(t.constructorVisibility!=='public')return 'deferred';
+        const to=types[t.constructSignatureId];
+        const from=signatureOf(sid,'constructor');
+        // Una declaración de constructor, a diferencia de una firma new,
+        // usa la excepción bivariante de TypeScript.
+        const construct=to.kind==='constructor'?signatures(from,{...to,method:true}):'deferred';
+        const shape=objectShape(sid),expected=t.members.filter(p=>p.visibility==='public');
+        // La propiedad prototype implícita no es un requisito de una
+        // firma constructora estructural; ya se compara su instancia.
+        if(!shape)return all([construct,nominal(),expected.length?'deferred':'yes']);
+        const map=new Map(shape.map(p=>[p.name,p]));
+        return all([construct,nominal(),...expected.map(p=>{
+          const f=map.get(p.name);return !f?p.optional?'yes':'no':f.optional&&!p.optional?'no':optional(f.typeId,p.typeId,f.optional,p.optional);
+        })]);
+      }
       if(t.kind==='function'||t.kind==='constructor') {
         if(s.kind==='intersection')return some([...s.members.map(m=>next(m,tid)),'deferred']);
         if(isKw(sid,'object'))return 'deferred';
@@ -256,13 +328,16 @@ export function createCompatibleTypeTable() {
         const byName=new Map(sourceShape.map(p=>[p.name,p]));
         // Los tipos débiles sin ningún miembro común y los excess
         // properties se dejan a la comprobación contextual posterior.
-        if(targetShape.length&&targetShape.every(p=>p.optional)&&sourceShape.length&&!targetShape.some(p=>byName.has(p.name)))return 'no';
-        return all(targetShape.map(p=>{
+        if(targetShape.length&&targetShape.every(p=>p.optional)&&(sourceShape.length||sourceClass?.members.length)&&!targetShape.some(p=>byName.has(p.name)))return 'no';
+        return all([nominal(),...targetShape.map(p=>{
           const from=byName.get(p.name);
-          if(!from)return p.optional?'yes':'no';
+          if(!from) {
+            if(sourceClass?.members.some(m=>m.name===p.name&&m.visibility!=='public'&&m.visibility!=='ecmascript-private'))return 'no';
+            return p.optional?'yes':'no';
+          }
           if(from.optional&&!p.optional)return 'no';
           return optional(from.typeId,p.typeId,from.optional,p.optional);
-        }));
+        })]);
       }
       if(s.kind==='intersection') {
         // Una intersección es subtipo de cada componente; si esto no
@@ -271,9 +346,16 @@ export function createCompatibleTypeTable() {
         if(components==='yes')return 'yes';
         if(!sourceShape||!targetShape)return 'deferred';
       }
-      if(isKw(tid,'object'))return ['object','array','tuple','function','constructor'].includes(s.kind)?'yes':'no';
+      if(isKw(tid,'object'))return ['object','array','tuple','function','constructor','class-instance','class-constructor'].includes(s.kind)?'yes':'no';
       if(isKw(sid,'undefined')&&isKw(tid,'void'))return 'yes';
       if(s.kind==='literal'&&t.kind==='keyword'&&s.literalKind===t.name)return 'yes';
+      if(t.kind==='class-instance') {
+        if(isKw(sid,'null')||isKw(sid,'undefined')||isKw(sid,'void')||isKw(sid,'unknown'))return 'no';
+        const required=nominal();
+        if(required==='no')return 'no';
+        if(!t.members.length)return 'yes';
+        return 'deferred';
+      }
       if(t.kind==='object') {
         if(isKw(sid,'null')||isKw(sid,'undefined')||isKw(sid,'void')||isKw(sid,'unknown'))return 'no';
         if(!t.properties.length)return 'yes';
@@ -281,7 +363,7 @@ export function createCompatibleTypeTable() {
         return 'deferred';
       }
       if(t.kind==='array'||t.kind==='tuple') {
-        if(s.kind!=='array'&&s.kind!=='tuple')return s.kind==='object'||isKw(sid,'object')?'deferred':'no';
+        if(s.kind!=='array'&&s.kind!=='tuple')return s.kind==='object'||s.kind==='class-instance'||s.kind==='class-constructor'||isKw(sid,'object')?'deferred':'no';
         if(s.readonly&&!t.readonly)return 'no';
         if(t.kind==='array')return s.kind==='array'?next(s.elementTypeId,t.elementTypeId):
           all(s.elements.map(e=>optional(e.typeId,t.elementTypeId,e.optional,false)));
@@ -307,10 +389,12 @@ export function createCompatibleTypeTable() {
         case 'array':return (t.readonly?'readonly ':'')+sub(t.elementTypeId)+'[]';
         case 'tuple':return (t.readonly?'readonly ':'')+'['+t.elements.slice(0,20).map(e=>sub(e.typeId)+(e.optional?'?':'')).join(', ')+(t.elements.length>20?', …':'')+']';
         case 'function':case 'constructor':return (t.abstract?'abstract ':'')+(t.kind==='constructor'?'new ':'')+'('+t.parameters.slice(0,20).map((p,i)=>(p.rest?'...':'')+'p'+i+(p.optional?'?':'')+': '+sub(p.typeId)).join(', ')+(t.parameters.length>20?', …':'')+') => '+sub(t.returnTypeId);
+        case 'class-instance':return t.name;
+        case 'class-constructor':return 'typeof '+t.name;
         case 'object':return '{ '+(t.callSignatureId===undefined?'':sub(t.callSignatureId)+'; ')+(t.constructSignatureId===undefined?'':sub(t.constructSignatureId)+'; ')+t.properties.slice(0,20).map(p=>(p.readonly?'readonly ':'')+JSON.stringify(p.name)+(p.optional?'?':'')+': '+sub(p.typeId)).join('; ')+(t.properties.length>20?'; …':'')+' }';
       }
     }
     return render(id,0);
   }
-  return {types,keyword,literal,deferred,fact,widen,union,intersection,array,tuple,object,objectShape,signature,signatureOf,arity,assignable,display};
+  return {types,keyword,literal,deferred,fact,widen,union,intersection,array,tuple,object,objectShape,classInstance,classConstructor,classSide,derivesFrom,signature,signatureOf,arity,assignable,display};
 }

@@ -1603,6 +1603,51 @@ Las lecturas dependientes de flujo se difieren; solo se diagnostican
 incompatibilidades demostrables del subconjunto. Las relaciones de
 parámetros con aridades opcionales/rest complejas son conservadoras.
 
+### Modelo de tipos de clases (I.4.H)
+
+El checker optativo separa el tipo de la instancia (`Clase`) del
+constructor (`typeof Clase`), incluyendo campos, métodos, propiedades
+de parámetro, miembros estáticos y herencia local no genérica.
+
+```typescript
+abstract class Base {
+  constructor(public readonly id: number) {}
+  abstract medida(): number;
+}
+class Fila extends Base {
+  static readonly categoria = "fila";
+  override medida(): number { return this.id; }
+}
+const fila = new Fila(42);
+const resultado = fila.medida(); // number
+fila.id = 7;                     // diagnóstico readonly
+new Base(1);                    // diagnóstico de construcción abstracta
+```
+
+Por API, `CompatibleClassInstanceType` y `CompatibleClassConstructorType`
+comparten `classId` y conservan sus propios miembros y base.
+El constructor enlaza `instanceTypeId` y `constructSignatureId`.
+Cada `CompatibleClassMember` conserva la visibilidad y el origen de
+declaración. Las clases públicas se relacionan estructuralmente;
+private, protected y #private preservan su origen nominal.
+Se comprueban inicializadores, aridad/argumentos de new, implements,
+herencia compatible, override conocido, miembros abstractos pendientes
+y acceso/escritura simple externa (incluido readonly).
+
+```bash
+npm run build
+node examples/clases-compatibles/inspect.mjs
+node build/cli.js run examples/clases-compatibles/main.csc
+node build/cli.js check examples/clases-compatibles/negativo.csc --types
+```
+
+El último comando debe devolver código 1 con cinco diagnósticos.
+No es aún un checker completo de clases: se difieren genéricos,
+accessors, claves dinámicas, sobrecargas, ciclos, inferencia dependiente
+de this, super, acceso interno completo, inicialización definida,
+fusión de declaraciones y análisis de flujo. Las comprobaciones siguen
+siendo optativas; la emisión JS no cambia.
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

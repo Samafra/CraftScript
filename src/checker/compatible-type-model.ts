@@ -33,7 +33,37 @@ export interface CompatibleSignatureType {
   readonly method: boolean;
   readonly abstract: boolean;
 }
+export type CompatibleMemberVisibility = 'public' | 'protected' | 'private' | 'ecmascript-private';
+/** El origen de un miembro no público se conserva a través de la herencia. */
+export interface CompatibleClassMember extends CompatibleProperty {
+  readonly visibility: CompatibleMemberVisibility;
+  readonly declaringClass: string;
+  readonly memberKind: 'field' | 'method';
+  readonly static: boolean;
+  readonly abstract: boolean;
+  readonly override: boolean;
+}
+interface CompatibleClassSide {
+  readonly id: CompatibleTypeId;
+  /** Identidad de declaración dentro de este grafo, incluso para clases anónimas. */
+  readonly classId: string;
+  readonly name: string;
+  readonly abstract: boolean;
+  readonly members: readonly CompatibleClassMember[];
+  readonly baseTypeId?: CompatibleTypeId;
+}
+export interface CompatibleClassInstanceType extends CompatibleClassSide {
+  readonly kind: 'class-instance';
+}
+export interface CompatibleClassConstructorType extends CompatibleClassSide {
+  readonly kind: 'class-constructor';
+  readonly instanceTypeId: CompatibleTypeId;
+  /** Puede señalar un tipo diferido si el contrato de construcción no se conoce. */
+  readonly constructSignatureId: CompatibleTypeId;
+  readonly constructorVisibility: Exclude<CompatibleMemberVisibility,'ecmascript-private'>;
+}
 export type CompatibleType =
+  | CompatibleClassInstanceType | CompatibleClassConstructorType
   | CompatibleSignatureType
   | { readonly id: CompatibleTypeId; readonly kind: 'keyword'; readonly name: TsKeyword }
   | { readonly id: CompatibleTypeId; readonly kind: 'literal'; readonly literalKind: 'number' | 'string' | 'boolean' | 'bigint';
@@ -71,10 +101,10 @@ export interface CompatibleTypeDiagnostic extends CompilerDiagnostic {
   readonly range: Readonly<EcmaRange>;
   readonly sourceTypeId: CompatibleTypeId;
   readonly targetTypeId: CompatibleTypeId;
-  readonly operation: 'initializer' | 'assignment' | 'satisfies' | 'argument' | 'return' | 'parameter-default';
+  readonly operation: 'initializer' | 'assignment' | 'satisfies' | 'argument' | 'return' | 'parameter-default' | 'implements' | 'extends';
 }
 export interface CompatibleCallDiagnostic extends CompilerDiagnostic {
-  readonly code: 'COMPATIBLE_CALL_ARITY' | 'COMPATIBLE_CALL_KIND' | 'COMPATIBLE_ABSTRACT_CONSTRUCT';
+  readonly code: 'COMPATIBLE_CALL_ARITY' | 'COMPATIBLE_CALL_KIND' | 'COMPATIBLE_ABSTRACT_CONSTRUCT' | 'COMPATIBLE_CONSTRUCTOR_ACCESS';
   readonly phase: 'TypeChecker';
   readonly filePath: string;
   readonly line: number;
@@ -82,6 +112,17 @@ export interface CompatibleCallDiagnostic extends CompilerDiagnostic {
   readonly range: Readonly<EcmaRange>;
   readonly calleeTypeId: CompatibleTypeId;
   readonly operation: 'call' | 'construct';
+}
+export interface CompatibleClassDiagnostic extends CompilerDiagnostic {
+  readonly code: 'COMPATIBLE_CLASS_MEMBER_ACCESS' | 'COMPATIBLE_CLASS_READONLY' | 'COMPATIBLE_CLASS_ABSTRACT_MEMBER' | 'COMPATIBLE_CLASS_INVALID_OVERRIDE';
+  readonly phase: 'TypeChecker';
+  readonly filePath: string;
+  readonly line: number;
+  readonly column: number;
+  readonly range: Readonly<EcmaRange>;
+  readonly receiverTypeId: CompatibleTypeId;
+  readonly member: string;
+  readonly operation: 'member-access' | 'member-write' | 'member-implementation' | 'member-override';
 }
 export type CompatibleTypeOptions = SemanticProjectOptions;
 export interface CompatibleTypedModule {
@@ -97,7 +138,7 @@ export interface CompatibleTypeProject {
   readonly types: readonly CompatibleType[];
   readonly modules: readonly CompatibleTypedModule[];
   readonly semanticProject: SemanticProject;
-  readonly diagnostics: readonly (SemanticProject['diagnostics'][number] | CompatibleTypeDiagnostic | CompatibleCallDiagnostic)[];
+  readonly diagnostics: readonly (SemanticProject['diagnostics'][number] | CompatibleTypeDiagnostic | CompatibleCallDiagnostic | CompatibleClassDiagnostic)[];
   moduleOf(filePath: string): CompatibleTypedModule | undefined;
   /** Relación estática del subconjunto; un tipo diferido nunca equivale a any. */
   isAssignable(source: CompatibleTypeId, target: CompatibleTypeId): CompatibleAssignability;

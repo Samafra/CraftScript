@@ -399,7 +399,13 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
   llamada/construcción de objetos/interfaces, varianza inicial y
   diagnósticos opt-in de retorno, argumentos, aridad y construcción.
   Comparación TS 7.0.2, API, CLI y paquetes.
-- **I.4.H (siguiente propuesta) — Tipos de clases compatibles:**
-  instancia y constructor, miembros, modificadores y herencia base.
-  Sobrecargas, inferencia contextual general, genéricos y control de
-  flujo continúan reservados para I.5.
+- **I.4.H — Tipos de clases compatibles:** caras de instancia y
+  constructor no genéricas, herencia de miembros estáticos y de instancia,
+  propiedades de parámetro, constructores explícitos/implícitos, visibilidad,
+  readonly, abstract y override base. Relaciones estructurales públicas
+  y origen nominal privado/protegido; comprobaciones iniciales y
+  contraste TS 7.0.2.
+- **I.4.I (siguiente propuesta) — Auditoría de cierre I.4:** revisar
+  contratos y diferimientos del checker opt-in, coherencia entre API y CLI
+  y regresiones con la línea base. Sobrecargas, inferencia contextual
+  general, genéricos y control de flujo continúan reservados para I.5.

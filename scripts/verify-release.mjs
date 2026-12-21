@@ -438,6 +438,18 @@ assert.equal(i4gFunction.kind,'function');assert.equal(i4gFunction.parameters.le
 assert.equal(i4gTypes.types[i4gFunction.returnTypeId].name,'number');
 assert.equal(i4gTypes.types[i4gSymbols.find(s=>s.name==='answer').typeId].name,'number');
 assert.deepEqual(i4gTypes.diagnostics.map(d=>d.code),['COMPATIBLE_TYPE_NOT_ASSIGNABLE','COMPATIBLE_CALL_ARITY']);
+const i4hTypes=compatible.checkTypesProject(semanticMain,new Map([
+  [semanticMain,'import {C} from "./semantic-dep.csc";const c=new C(42);const answer=c.get();c.id=1;new C("bad");'],
+  [semanticDep,'export class Base{constructor(public readonly id:number){}}export class C extends Base{get():number{return this.id;}}'],
+]));
+const i4hSymbols=i4hTypes.moduleOf(semanticMain).symbols;
+const i4hCtor=i4hTypes.types[i4hSymbols.find(s=>s.name==='C'&&s.space==='value').typeId];
+const i4hInstance=i4hTypes.types[i4hSymbols.find(s=>s.name==='C'&&s.space==='type').typeId];
+assert.equal(i4hCtor.kind,'class-constructor');assert.equal(i4hInstance.kind,'class-instance');
+assert.equal(i4hCtor.instanceTypeId,i4hInstance.id);
+assert.equal(i4hInstance.members.find(m=>m.name==='id').readonly,true);
+assert.equal(i4hTypes.types[i4hSymbols.find(s=>s.name==='answer').typeId].name,'number');
+assert.deepEqual(i4hTypes.diagnostics.map(d=>d.code),['COMPATIBLE_CLASS_READONLY','COMPATIBLE_TYPE_NOT_ASSIGNABLE']);
 
 assert.equal(compatible.profile, 'compatible');
 const entryJs = resolve('i2j-main.mjs');
@@ -503,7 +515,7 @@ process.stdout.write('API OK');
 import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram, resolveCompatibleProject, analyzeCompatibleTypes, checkCompatibleTypesProject,
   scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType, type ScannedToken,
   type CompatibleResolution, type BinderReference, type ReferenceOptions, type ReferenceTarget, type ReferenceSegment, type AliasResolution, type TargetStatus,
-  type CompatibleTypeProject, type CompatibleType, type CompatibleTypedModule, type CompatibleNodeType, type CompatibleTypeOptions, type CompatibleAssignability, type CompatibleProperty, type CompatibleTupleElement, type CompatibleSignatureType, type CompatibleSignatureParameter, type CompatibleCallDiagnostic,
+  type CompatibleTypeProject, type CompatibleType, type CompatibleTypedModule, type CompatibleNodeType, type CompatibleTypeOptions, type CompatibleAssignability, type CompatibleProperty, type CompatibleTupleElement, type CompatibleSignatureType, type CompatibleSignatureParameter, type CompatibleCallDiagnostic, type CompatibleClassInstanceType, type CompatibleClassConstructorType, type CompatibleClassMember, type CompatibleClassDiagnostic,
   type SemanticProject, type SemanticModule, type SemanticResolution, type SemanticReference, type SemanticTarget, type SemanticProjectOptions,
   type EcmaEmitOptions, type EcmaEmitResult, type EcmaSourceEmission, type TsType, type TsTypeAnnotation, type TsParameterSyntax,
   type TsTypeParameterList, type TsTypeParameter, type TsTypeArgumentList, type TsInstantiationExpression, type TsTypeParameterModifier,
@@ -708,6 +720,10 @@ const compatibleTupleElement: CompatibleTupleElement | undefined = indexedType?.
 const i4gSignature: CompatibleSignatureType | undefined = indexedType?.kind==='function'||indexedType?.kind==='constructor'?indexedType:undefined;
 const i4gParameter: CompatibleSignatureParameter | undefined = i4gSignature?.parameters[0];
 const i4gDiagnostic: CompatibleCallDiagnostic | undefined = typeModel.diagnostics.find((d):d is CompatibleCallDiagnostic=>d.code==='COMPATIBLE_CALL_ARITY');
+const i4hInstanceType: CompatibleClassInstanceType | undefined = indexedType?.kind==='class-instance'?indexedType:undefined;
+const i4hConstructorType: CompatibleClassConstructorType | undefined = indexedType?.kind==='class-constructor'?indexedType:undefined;
+const i4hMember: CompatibleClassMember | undefined = i4hInstanceType?.members[0];
+const i4hDiagnostic: CompatibleClassDiagnostic | undefined = typeModel.diagnostics.find((d):d is CompatibleClassDiagnostic=>d.code==='COMPATIBLE_CLASS_READONLY');
 const alternatives: readonly number[] | undefined = indexedType?.kind==='union'||indexedType?.kind==='intersection'?indexedType.members:undefined;
 
 const typedNode: CompatibleNodeType | undefined = typedModule?.nodes[0];
@@ -1438,6 +1454,21 @@ main();\n`);
     ['COMPATIBLE_TYPE_NOT_ASSIGNABLE','COMPATIBLE_TYPE_NOT_ASSIGNABLE','COMPATIBLE_CALL_ARITY','COMPATIBLE_ABSTRACT_CONSTRUCT']);
   successful(run('check',i4gNegative),'check histórico instalado sin checker de firmas');
   assert.equal(successful(run('run',i4gMain),'ejemplo firmas instalado').trim(),'42');
+  const i4hDir=join(workspace,'compatible-classes');
+  mkdirSync(i4hDir);
+  for(const name of ['craftscript.json','main.csc','modelo.csc','negativo.csc'])
+    writeFileSync(join(i4hDir,name),readFileSync(join(root,'examples','clases-compatibles',name)));
+  const i4hMain=join(i4hDir,'main.csc'),i4hNegative=join(i4hDir,'negativo.csc');
+  const i4hChecked=JSON.parse(successful(run('check',i4hMain,'--types'),'checker clases instalado'));
+  assert.deepEqual(i4hChecked.diagnostics,[]);
+  const i4hAnswer=i4hChecked.modules[0].symbols.find(s=>s.name==='resultado');
+  assert.equal(i4hChecked.types[i4hAnswer.typeId].name,'number');
+  const i4hBad=run('check',i4hNegative,'--types');
+  assert.equal(i4hBad.status,1);
+  assert.deepEqual(JSON.parse(i4hBad.stdout).diagnostics.map(d=>d.code),
+    ['COMPATIBLE_CLASS_ABSTRACT_MEMBER','COMPATIBLE_ABSTRACT_CONSTRUCT','COMPATIBLE_TYPE_NOT_ASSIGNABLE','COMPATIBLE_CLASS_READONLY','COMPATIBLE_CLASS_MEMBER_ACCESS']);
+  successful(run('check',i4hNegative),'check histórico instalado sin checker de clases');
+  assert.equal(successful(run('run',i4hMain),'ejemplo clases instalado').trim(),'42');
 
   return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }

@@ -1229,6 +1229,47 @@ Vite y LSP mantienen el comportamiento histórico; acceso opt-in
 mediante checkTypesProject y check --types.
 
 
+### 2.38 Instancia y constructor de clases (I.4.H)
+
+Cada declaración de clase tiene dos caras inmutables: class-instance
+para el espacio de tipo y class-constructor para el valor. La identidad
+classId incluye archivo y posición de declaración, independiente del
+nombre o de la forma; constructSignatureId enlaza con la firma no
+genérica de I.4.G y su retorno con la instancia. El grafo de tareas
+registra dependencias separadas por declaración y espacio. Se conservan
+los campos, métodos, propiedades de parámetro, miembros estáticos,
+modificadores de visibilidad, readonly, abstract y override. El tipo
+de un miembro no conocido continúa diferido, sin inventar any.
+La identidad nominal de private/protected/#private se conserva en las
+herencias; los #privados homónimos de clases distintas son independientes.
+
+La herencia de clases locales o ambiente no genéricas con base resuelta
+proyecta ambas caras y hereda el constructor cuando no hay uno explícito.
+Una clase pública sigue siendo estructural; para miembros no públicos
+se comprueba el origen de declaración o la descendencia protegida.
+Una firma new explícita mantiene contravarianza; la relación contra
+una declaración de constructor permite la excepción bivariante de TS.
+La forma pública del constructor incluye prototype, que no se exige
+a una firma constructora estructural si ya se conoce su retorno.
+
+Se comprueban inicializadores anotados, argumentos de new, construcción
+abstracta y de constructores no públicos fuera de clase, implements,
+compatibilidad base de la instancia y sobrescrituras estáticas públicas,
+override sin miembro base conocido y miembros abstractos pendientes.
+Las lecturas this en métodos/campos y flechas léxicas usan la cara
+correspondiente; el acceso y la escritura externos simples a miembros
+de clase comprueban visibilidad, readonly y asignabilidad. El acceso
+por corchetes de clave literal conserva la excepción de TS para
+private/protected. No se diagnostican miembros ausentes de prototipos.
+
+Límites: genéricos, accessors, claves calculadas dinámicas, sobrecargas,
+firmas o miembros recursivos, inferencia de retornos dependiente de this,
+this polimórfico, super, comprobación completa de acceso interno,
+inicialización definida, conflictos privados de herencia, reglas
+contextuales/flujo y fusión de declaraciones se difieren. El análisis
+no activa el checker histórico de check, build, run, Vite ni LSP.
+
+
 ## 3. Estructura del Repositorio
 
 ```text

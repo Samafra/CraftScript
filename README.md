@@ -1694,6 +1694,33 @@ implícitas. No hay análisis general de asignaciones, discriminantes,
 predicados de usuario, capturas, truthiness ni inferencia contextual.
 El checker continúa siendo optativo.
 
+### Refinamiento de flujo compuesto (I.5.B)
+
+El CFG representa ahora el cortocircuito de `&&`, `||`, `??` y los brazos
+del ternario mediante bloques de expresión y aristas condicionales.
+La negación y truthiness refinan literales, booleanos y alternativas
+nulas; las ramas de `??` distinguen valor nulo/no nulo.
+Las asignaciones simples de literales y los inicializadores literales
+anotados seleccionan alternativas del tipo declarado, sin cambiarlo.
+Se añaden discriminantes obligatorios de literal único para uniones
+de registros y lecturas acotadas de la variante seleccionada.
+
+```bash
+npm run build
+node examples/flujo-avanzado-compatible/inspect.mjs
+node build/cli.js run examples/flujo-avanzado-compatible/main.csc
+```
+
+Los caminos se combinan con un presupuesto de 32 alternativas y 64
+restricciones por camino. Si no puede demostrarse la relación, se
+conserva el estado diferido. Las asignaciones de RHS arbitrario, escrituras
+de propiedades, llamadas, alias/capturas, predicados personalizados,
+discriminantes opcionales o abiertos y control de flujo de bucles/excepciones
+siguen fuera del alcance. El valor de expresiones lógicas y el ensanchamiento
+general de ternarios frescos se difieren; se comprueban ternarios con brazos
+conocidos, y se infiere su unión cuando no requiere ensanchamiento.
+La API y CLI continúan siendo optativas.
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

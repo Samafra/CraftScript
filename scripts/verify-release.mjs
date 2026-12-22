@@ -1508,6 +1508,22 @@ main();\n`);
   successful(run('check',i5aNegative),'check histórico instalado sin análisis de flujo optativo');
   assert.equal(successful(run('run',i5aMain),'ejemplo CFG instalado').trim(),'42');
 
+  const i5bDir=join(workspace,'compatible-flow-advanced');
+  mkdirSync(i5bDir);
+  for(const name of ['craftscript.json','main.csc','negativo.csc'])
+    writeFileSync(join(i5bDir,name),readFileSync(join(root,'examples','flujo-avanzado-compatible',name)));
+  const i5bMain=join(i5bDir,'main.csc'),i5bNegative=join(i5bDir,'negativo.csc');
+  const i5bChecked=JSON.parse(successful(run('check',i5bMain,'--types'),'flujo avanzado instalado'));
+  assert.deepEqual(i5bChecked.diagnostics,[]);
+  for(const name of ['numero','listo'])
+    assert.equal(i5bChecked.types[i5bChecked.modules[0].symbols.find(s=>s.name===name).typeId].name,'number');
+  assert.ok(i5bChecked.modules[0].flows.some(g=>g.blocks.filter(b=>b.kind==='condition').length===2));
+  const i5bBad=run('check',i5bNegative,'--types');
+  assert.equal(i5bBad.status,1);
+  assert.deepEqual(JSON.parse(i5bBad.stdout).diagnostics.map(d=>d.code),Array(3).fill('COMPATIBLE_TYPE_NOT_ASSIGNABLE'));
+  successful(run('check',i5bNegative),'check histórico instalado sin flujo avanzado optativo');
+  assert.equal(successful(run('run',i5bMain),'ejemplo flujo avanzado instalado').trim(),'42\n42');
+
   return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 

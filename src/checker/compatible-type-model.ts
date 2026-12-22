@@ -125,10 +125,10 @@ export interface CompatibleClassDiagnostic extends CompilerDiagnostic {
   readonly operation: 'member-access' | 'member-write' | 'member-implementation' | 'member-override';
 }
 export type CompatibleTypeOptions = SemanticProjectOptions;
-/** Grafo estructurado del subconjunto I.5.A; IDs locales a cada grafo. */
+/** Grafo estructurado del subconjunto I.5.B; IDs locales a cada grafo. */
 export interface CompatibleFlowBlock {
   readonly id: number;
-  readonly kind: 'entry' | 'exit' | 'statement' | 'condition' | 'join' | 'return' | 'throw' | 'opaque';
+  readonly kind: 'entry' | 'exit' | 'statement' | 'expression' | 'condition' | 'join' | 'return' | 'throw' | 'opaque';
   readonly range: Readonly<EcmaRange>;
 }
 export interface CompatibleFlowEdge {

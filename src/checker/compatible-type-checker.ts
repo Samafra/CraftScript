@@ -530,6 +530,14 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
         const plan=reference(unit,use,'value');
         return 'dependencies' in plan?follow(plan.dependencies[0],f=>refineCompatibleFlow(table,readFact(f),unit.flow.uses.get(n))):plan;
       }
+      case 'ConditionalExpression':return gather([nodeTask(unit,n.consequent,'expression'),nodeTask(unit,n.alternate,'expression')],([a,b])=>{
+        // Los brazos ya leen sus propios hechos de flujo. No ensanchar
+        // una unión de literales frescos como si fuera un solo literal.
+        if(!known(a)||!known(b)||a.flowSensitive||b.flowSensitive)return deferred('flow-dependent');
+        if(a.typeId===b.typeId&&a.widening===b.widening)return a;
+        if(a.widening||b.widening)return deferred('flow-dependent');
+        return table.fact(table.union([a.typeId,b.typeId]));
+      });
       case 'ParenthesizedExpression':return follow(nodeTask(unit,n.expression,'expression'));
       case 'UnaryExpression': {
         if(n.operator==='void')return keyword('undefined');
@@ -620,6 +628,8 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
           return follow(contextTask(unit,operand,mode));
       }
       if(n.kind==='ArrayExpression'||n.kind==='ObjectExpression')return containerPlan(unit,n,mode);
+      if(mode==='check'&&n.kind==='ConditionalExpression')return gather([contextTask(unit,n.consequent,mode),contextTask(unit,n.alternate,mode)],([a,b])=>
+        known(a)&&known(b)&&!a.flowSensitive&&!b.flowSensitive?table.fact(table.union([a.typeId,b.typeId])):deferred('flow-dependent'));
       if(mode==='check'&&(n.kind==='FunctionExpression'||n.kind==='ArrowFunctionExpression'))return runtimePlan(unit,n,true);
       return follow(nodeTask(unit,n,'expression'));
     });

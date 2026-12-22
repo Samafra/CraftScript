@@ -49,13 +49,15 @@ it('I.5.A: tipo declarado intacto e inferencia por uso refinado',()=>{
 it('I.5.A: identidades léxicas, shadowing de undefined y capturas aisladas',()=>{
   const p=project('function f(x:number|string,undefined:string){if(typeof x==="number"){const outer=x;{let x:string|boolean=true;const shadow=x;}function inner(){const captured=x;}const after=x;}if(x!==undefined){const unresolved=x;}}');
   keyword(p,'outer','number');keyword(p,'after','number');
-  for(const name of ['shadow','captured','unresolved'])assert.equal(type(p,name).kind,'deferred',name);
+  assert.equal(type(p,'shadow').kind,'literal');
+  for(const name of ['captured','unresolved'])assert.equal(type(p,name).kind,'deferred',name);
   assert.deepEqual(p.diagnostics,[]);
 });
-it('I.5.A: escrituras, llamadas, expresiones complejas y bucles invalidan guardas',()=>{
+it('I.5.A: escrituras literales actualizan; llamadas, expresiones complejas y bucles invalidan guardas',()=>{
   const p=project('function touch(){}function f(x:number|string){if(typeof x==="number"){const before=x;x="s";const assigned=x;}if(typeof x==="number"){touch();const called=x;}if(typeof x==="number"){x && touch();const logical=x;}if(typeof x==="number"){while(false){}const loop=x;}}');
   keyword(p,'before','number');
-  for(const name of ['assigned','called','logical','loop'])assert.equal(type(p,name).kind,'deferred',name);
+  keyword(p,'assigned','string');
+  for(const name of ['called','logical','loop'])assert.equal(type(p,name).kind,'deferred',name);
   assert.deepEqual(p.diagnostics,[]);assert.ok(p.modules[0].flows.some(g=>!g.complete&&g.blocks.some(b=>b.kind==='opaque')));
 });
 it('I.5.A: CFG inmutable, determinista, ramas, joins y salida abrupta',()=>{
@@ -78,4 +80,79 @@ it('I.5.A: uniones de literales, any, intersecciones y contradicciones conservad
 it('I.5.A: no certificar ramas imposibles tras inicializadores, escrituras o guardas opacas',()=>{
   const p=project('let v:string|number="s";if(typeof v==="number"){const a:string=v;}function f(x:number|string){x=1;if(typeof x==="string"){const b:number=x;}}function g(x:number|string){if(x===1||x===2){if(typeof x==="string"){const c:number=x;}}}');
   assert.deepEqual(p.diagnostics,[]);
+});
+
+it('I.5.B: contraste con TS de cortocircuito, truthiness, ternario, asignaciones y discriminantes',()=>{
+  const snippets=[
+    'function f(x:1|2|3){if(x===1||x===2){const a:3=x;}else{const b:1=x;}}',
+    'function f(x:""|1|null){if(x){const a:""=x;}else{const b:1=x;}}',
+    'function f(x:boolean|null){if(!x){const a:true=x;}else{const b:false=x;}}',
+    'function f(x:number|string){function consume(v:string):void{}typeof x==="number"&&consume(x);}',
+    'function f(x:number|string){function consume(v:number):void{}typeof x==="number"||consume(x);}',
+    'function f(x:string|null|undefined){function consume(v:string):void{}x??consume(x);}',
+    'function f(x:number|string){const wrong:number=typeof x==="string"?x:1;}',
+    'function f(x:number|string){if(typeof x==="number"){x="s";const wrong:number=x;}}',
+    'function f(){let x:number|string=1;const a:string=x;x="s";const b:number=x;}',
+    'function f(x:{kind:"a",a:number}|{kind:"b",b:string}){if(x.kind==="a"){const bad:string=x.a;}else{const wrong:number=x.b;}}',
+    'function f(x:1|2|3){if(x!==1&&x!==2){const bad:1=x;}}',
+    'function f(x:number|string){if(typeof x==="number"){x="s";}else{x="other";}const bad:number=x;}',
+    'function f(x:number|string){if(typeof x==="number"){const a=x;}if(typeof x==="string"){const bad:number=x;}}',
+  ];
+  const dir=mkdtempSync(join(tmpdir(),'craft-i5b-'));
+  try{
+    const source=snippets.map((s,i)=>s.replace('function f','function f'+i)).join('\n');
+    const path=join(dir,'main.mts');writeFileSync(path,source);
+    const ts=spawnSync(process.execPath,[resolve('node_modules/typescript/bin/tsc'),'--ignoreConfig','--strict','--noEmit','--target','es2022','--module','nodenext','--pretty','false',path],{cwd:dir,encoding:'utf8',timeout:25000});
+    assert.ifError(ts.error);assert.equal(ts.status,1,ts.stdout+ts.stderr);
+    const lines=(ts.stdout+ts.stderr).split('\n').filter(l=>/error TS(2322|2345):/.test(l)).map(l=>Number(l.match(/\((\d+),/)?.[1]));
+    const p=project(source);
+    assert.deepEqual(errors(p).map(d=>d.line),lines,ts.stdout);
+    assert.equal(p.diagnostics.length,lines.length);
+    assert.ok(lines.length>=16);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+it('I.5.B: disyunción de caminos, joins y cortocircuito con aristas explícitas',()=>{
+  const p=project('function f(x:string|number|boolean){if(typeof x==="string"||typeof x==="number"){const pair=x;}else{const other=x;}}');
+  const pair=type(p,'pair');assert.equal(pair.kind,'union');
+  if(pair.kind==='union')assert.deepEqual(pair.members.map(id=>p.types[id]).map(t=>t.kind==='keyword'?t.name:t.kind).sort(),['number','string']);
+  keyword(p,'other','boolean');
+  const g=p.modules[0].flows.find(g=>g.ownerKind==='FunctionDeclaration')!;
+  const conditions=g.blocks.filter(b=>b.kind==='condition');
+  assert.equal(conditions.length,2);
+  const falseEdge=g.edges.find(e=>e.from===conditions[0].id&&e.kind==='false');
+  assert.ok(falseEdge);assert.equal(g.blocks[falseEdge.to].kind,'expression');
+  assert.ok(g.edges.some(e=>e.from===falseEdge.to&&e.to===conditions[1].id&&e.kind==='next'));
+  assert.ok(g.edges.some(e=>e.from===conditions[0].id&&e.kind==='true'));
+  assert.ok(g.complete);assert.equal(JSON.stringify(p),JSON.stringify(analyzeCompatibleTypes(p.semanticProject)));
+});
+it('I.5.B: truthiness exacta, negación y primitivos amplios no sustraíbles',()=>{
+  const p=project('function f(x:""|1|null,y:string|null){if(!x){const falseValues=x;}else{const one=x;}if(y){const text=y;}else{const undecided=y;}}');
+  const f=type(p,'falseValues');assert.equal(f.kind,'union');assert.equal(type(p,'one').kind,'literal');
+  keyword(p,'text','string');assert.equal(type(p,'undecided').kind,'deferred');
+});
+it('I.5.B: ternario tipado por brazos y comprobación contextual sin ensanchar indebidamente',()=>{
+  const p=project('function f(x:string|number){const result=typeof x==="string"?x:x;const ok:string|number=typeof x==="string"?x:1;const bad:boolean=typeof x==="string"?x:1;let fresh=typeof x==="string"?1:2;}');
+  assert.equal(type(p,'result').kind,'union');
+  assert.equal(type(p,'fresh').kind,'deferred');assert.equal(errors(p).length,1);
+});
+it('I.5.B: asignación inicial y posterior, unión de caminos y contrato declarado intacto',()=>{
+  const p=project('function f(x:number|string){let y:number|string=1;const before=y;if(typeof x==="number"){y="a";}else{y="b";}const after=y;const source=x;}');
+  keyword(p,'before','number');keyword(p,'after','string');assert.equal(type(p,'y').kind,'union');assert.equal(type(p,'source').kind,'deferred');
+  assert.deepEqual(p.diagnostics,[]);
+});
+it('I.5.B: discriminantes estrictos de registros y lectura del miembro de cada variante',()=>{
+  const p=project('type Shape={kind:"num",value:number}|{kind:"text",value:string};function f(x:Shape){if("num"===x.kind){const num=x.value;}else{const text=x.value;}}');
+  keyword(p,'num','number');keyword(p,'text','string');assert.deepEqual(p.diagnostics,[]);
+  assert.equal(type(p,'x').kind,'union');
+});
+it('I.5.B: barreras conservadoras en efectos, propiedades opcionales o etiquetas abiertas',()=>{
+  const p=project('function touch(){}function f(x:number|string){if(typeof x==="number"){touch();x="s";const a=x;}}function g(x:{kind?:"a",a:number}|{kind:"b",b:string}){if(x.kind==="a"){const b=x;}}function h(x:{kind:string,a:number}|{kind:"b",b:string}){if(x.kind==="b"){const c=x;}}');
+  for(const name of ['a','b','c'])assert.equal(type(p,name).kind,'deferred',name);
+  assert.deepEqual(p.diagnostics,[]);
+});
+it('I.5.B: presupuesto de disyunciones y contradicciones no certifican never',()=>{
+  const p=project('function f(x:number|string){'+Array.from({length:7},(_,i)=>'if(x==='+i+'){}').join('')+'if(typeof x==="string"){const bounded=x;}}');
+  assert.equal(type(p,'bounded').kind,'deferred');assert.deepEqual(p.diagnostics,[]);
+  const q=project('function f(x:1|2){if(x===1&&x===2){const impossible:string=x;}}');
+  assert.deepEqual(q.diagnostics,[]);
 });

@@ -1310,6 +1310,26 @@ en la evaluación de lecturas, conservando el tipo declarado del símbolo
 y el contrato ternario de asignabilidad. Los casos no resueltos mantienen
 los hechos sensibles al flujo. No se integra en el pipeline histórico.
 
+### 2.41 Caminos compuestos y discriminantes (I.5.B)
+
+El estado de cada arista es una disyunción de conjunciones ordenadas
+de restricciones léxicas, acotada a 32 caminos y 64 guardas por camino.
+Los joins deduplican caminos y se proyectan por símbolo sobre los usos
+del AST. Los operadores de cortocircuito y ternarios crean aristas hacia
+el operando evaluado, y las pruebas de coalescencia tienen arista true
+para null/undefined y false para el resto. Una escritura literal
+reemplaza las restricciones del binding por la selección de alternativas
+del contrato; una escritura desconocida mantiene la barrera.
+
+Las guardas de discriminante solo se proyectan cuando todas las
+alternativas son registros con una etiqueta obligatoria de literal
+único. La comprobación de propiedades arbitrarias, efectos de getters,
+alias y correlación general no se certifica. La evaluación de tipos
+internados no crea never para una colección de caminos contradictorios
+ni reactiva estados opacos. Los ternarios con brazos conocidos se
+comprueban contextualizadamente y se infieren cuando el ensanchamiento
+es representable. Las demás expresiones conservan su diferimiento.
+
 ## 3. Estructura del Repositorio
 
 ```text

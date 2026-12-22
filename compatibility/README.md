@@ -413,7 +413,10 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
 - **I.5.A — Infraestructura del análisis de flujo:**
   grafos estructurados por programa/función, guardas primitivas, joins y
   salidas anticipadas. Invalidación conservadora y estados diferidos.
-- **I.5.B (siguiente propuesta) — Ampliación del análisis de flujo:**
-  expresiones lógicas/condicionales, truthiness, asignaciones y
-  discriminantes por etapas. Genéricos, sobrecargas e inferencia
-  contextual general se planifican dentro de I.5.
+- **I.5.B — Ampliación del análisis de flujo:** caminos disyuntivos
+  acotados, cortocircuito, truthiness, ternarios, asignaciones literales
+  y discriminantes obligatorios simples.
+- **I.5.C (siguiente propuesta) — Flujo de control estructurado ampliado:**
+  bucles, switch y salidas de control, con convergencia acotada y
+  diferimiento de efectos/excepciones aún no modelados. Genéricos,
+  sobrecargas e inferencia contextual general se planifican dentro de I.5.

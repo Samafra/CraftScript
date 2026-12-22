@@ -1,6 +1,6 @@
 import type { SemanticModule } from '../binder/semantic-model.js';
-import type { EcmaNode, EcmaExpression, EcmaStatement, EcmaRange, EcmaVariableDeclarator } from '../parser/ecmascript-ast.js';
-import type { CompatibleFlowGraph, CompatibleFlowBlock, CompatibleFlowEdge, CompatibleTypeFact } from './compatible-type-model.js';
+import type { EcmaNode, EcmaExpression, EcmaStatement, EcmaRange, EcmaVariableDeclarator, EcmaWhile, EcmaDoWhile, EcmaFor, EcmaForIn, EcmaForOf, EcmaSwitch, EcmaParameter } from '../parser/ecmascript-ast.js';
+import type { CompatibleFlowGraph, CompatibleFlowBlock, CompatibleFlowEdge, CompatibleFlowLoop, CompatibleTypeFact } from './compatible-type-model.js';
 import type { createCompatibleTypeTable } from './compatible-types.js';
 
 type Table=ReturnType<typeof createCompatibleTypeTable>;
@@ -18,6 +18,10 @@ const maxPaths=32,maxGuards=64;
 interface Path {block:number;state:State}
 interface Ingress extends Path {kind:CompatibleFlowEdge['kind']}
 interface Branches {yes:Ingress;no:Ingress}
+interface ControlTarget {kind:'loop'|'switch'|'label';labels:readonly string[];breaks:Ingress[];continues:Ingress[]}
+type Loop=EcmaWhile|EcmaDoWhile|EcmaFor|EcmaForIn|EcmaForOf;
+const maxLoopPasses=8,maxSpeculativeSteps=4096;
+const exhausted=Symbol('flow-budget');
 type RuntimeOwner=EcmaNode & {body:EcmaNode|readonly EcmaStatement[]};
 const primitiveNames=new Set<string>(['number','string','boolean','bigint','symbol','undefined']);
 const functions=new Set(['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression']);
@@ -47,7 +51,7 @@ function constrain(state:State,guard:Guard,replace=false):State {
 /** CFG estructurado con evaluación por caminos, identidades léxicas y
  * barreras conservadoras para efectos y construcciones aún no modelados. */
 export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:EcmaNode;owner:EcmaNode;parent?:EcmaNode}[]) {
-  const localOwners=new Map<number,EcmaNode>(),mutable=new Set<number>();
+  const localOwners=new Map<number,EcmaNode>(),mutable=new Set<number>(),numeric=new Set<number>();
   for(const {node,owner,parent} of visits) {
     if(node.kind!=='Identifier')continue;
     const id=module.binding.symbolOfDeclaration(node);if(id===undefined)continue;
@@ -60,6 +64,10 @@ export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:
       if(declaration.init&&declaration.typeAnnotation&&declaration.typeAnnotation.type.kind!=='TsKeywordType'&&
         declaration.init.kind!=='Literal')continue;
     }
+    const variable=parent?.kind==='VariableDeclarator'?parent as EcmaVariableDeclarator:undefined;
+    const annotation=variable?.typeAnnotation??(d[0].kind==='parameter'?(node as EcmaParameter).typeAnnotation:undefined);
+    if(annotation?.type.kind==='TsKeywordType'&&['number','bigint'].includes(annotation.type.name)||
+      variable&&!annotation&&variable.init?.kind==='Literal'&&['number','bigint'].includes(variable.init.literalKind))numeric.add(id);
     localOwners.set(id,owner);
     if(d[0].kind!=='const')mutable.add(id);
   }
@@ -67,8 +75,38 @@ export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:
   for(const {node} of visits) {
     if(node.kind!=='Program'&&!functions.has(node.kind))continue;
     const owner=node as RuntimeOwner;
-    const blocks:CompatibleFlowBlock[]=[],edges:CompatibleFlowEdge[]=[];
+    const blocks:CompatibleFlowBlock[]=[],edges:CompatibleFlowEdge[]=[],loops:CompatibleFlowLoop[]=[];
     let complete=true;
+    const controls:ControlTarget[]=[];
+    let dryDepth=0,dryBudget=maxSpeculativeSteps;
+    function tick():void {if(dryDepth&&--dryBudget<0)throw exhausted;}
+    // La simulación no publica nodos, aristas ni hechos de usos. También
+    // revierte las salidas etiquetadas hacia controles que la contienen.
+    function speculate<T>(run:()=>T):T {
+      const blockCount=blocks.length,edgeCount=edges.length,priorComplete=complete;
+      const targets=controls.map(c=>({c,b:c.breaks.length,k:c.continues.length}));
+      dryDepth++;
+      try{return run();}
+      finally{
+        dryDepth--;blocks.length=blockCount;edges.length=edgeCount;complete=priorComplete;
+        for(const {c,b,k} of targets){c.breaks.length=b;c.continues.length=k;}
+      }
+    }
+    function stableHeader(entry:State,back:(state:State)=>readonly Ingress[]):{state:State;passes:number;reason?:CompatibleFlowLoop['reason']} {
+      if(!entry)return {state:undefined,passes:0,reason:'opaque-or-path-budget'};
+      let state=entry,passes=0;
+      try{
+        for(let pass=0;pass<maxLoopPasses;pass++){
+          passes++;const edges=speculate(()=>back(state));
+          const joined=merge([entry,...edges.map(p=>p.state)]);
+          if(!joined)return {state:undefined,passes,reason:'opaque-or-path-budget'};
+          if(JSON.stringify(joined)===JSON.stringify(state))return {state:joined,passes};
+          state=joined;
+        }
+      }catch(e){if(e!==exhausted||dryDepth)throw e;}
+      // No convergencia o presupuesto agotado no prueban inalcanzabilidad.
+      return {state:undefined,passes,reason:'iteration-budget'};
+    }
     const add=(kind:CompatibleFlowBlock['kind'],n:EcmaNode):number=>{
       const id=blocks.length;blocks.push(Object.freeze({id,kind,range:range(n)}));return id;
     };
@@ -80,12 +118,35 @@ export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:
     const symbol=(n:EcmaNode,write=false):number|undefined=>{
       const ref=module.binding.referenceOf(n);
       return ref?.status==='resolved'&&ref.matchedSpace==='value'&&ref.symbolId!==null&&
-        (write?ref.target.role==='write'&&mutable.has(ref.symbolId):ref.target.role==='read')&&localOwners.get(ref.symbolId)===owner?ref.symbolId:undefined;
+        (write?['write','read-write'].includes(ref.target.role)&&mutable.has(ref.symbolId):ref.target.role==='read')&&localOwners.get(ref.symbolId)===owner?ref.symbolId:undefined;
     };
     function literal(n:EcmaExpression):LiteralValue|undefined {
       n=unwrap(n);
       if(n.kind==='Literal'&&n.literalKind!=='regexp'&&(n.literalKind!=='number'||Number.isFinite(n.value)))return {name:n.literalKind,value:n.literalKind==='null'?undefined:n.value as string|number|boolean};
       if(n.kind==='Identifier'&&n.name==='undefined'&&module.binding.referenceOf(n)?.status==='unresolved')return {name:'undefined'};
+    }
+    function numericOperand(n:EcmaExpression):boolean {
+      n=unwrap(n);
+      if(n.kind==='Literal')return n.literalKind==='number'||n.literalKind==='bigint';
+      const id=n.kind==='Identifier'?symbol(n):undefined;
+      return id!==undefined&&numeric.has(id);
+    }
+    function numericTest(n:EcmaExpression):boolean {
+      return n.kind==='BinaryExpression'&&['<','<=','>','>='].includes(n.operator)&&numericOperand(n.left)&&numericOperand(n.right);
+    }
+    function comparison(left:EcmaExpression,right:EcmaExpression,positive:boolean):Guard|undefined {
+      left=unwrap(left);right=unwrap(right);
+      let target=left,value:GuardValue|undefined;
+      if(left.kind==='UnaryExpression'&&left.operator==='typeof'&&right.kind==='Literal'&&right.literalKind==='string'&&primitiveNames.has(String(right.value))) {
+        target=unwrap(left.argument);value={kind:'typeof',name:right.value as Primitive};
+      }else if(left.kind==='Identifier') {
+        const v=literal(right);if(v)value={kind:'literal',...v};
+      }else if(left.kind==='MemberExpression'&&!left.optional&&!left.computed&&left.object.kind==='Identifier'&&left.property.kind==='Identifier') {
+        const v=literal(right);if(v){target=left.object;value={kind:'discriminant',property:left.property.name,...v};}
+      }
+      if(target.kind!=='Identifier'||!value)return;
+      const id=symbol(target);
+      if(id!==undefined)return {symbol:id,value,positive};
     }
     function guard(n:EcmaExpression):Guard|undefined {
       n=unwrap(n);
@@ -93,22 +154,10 @@ export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:
         const id=symbol(n);return id===undefined?undefined:{symbol:id,value:{kind:'truthy'},positive:true};
       }
       if(n.kind!=='BinaryExpression'||!['===','!=='].includes(n.operator))return;
-      for(const [left,right] of [[unwrap(n.left),unwrap(n.right)],[unwrap(n.right),unwrap(n.left)]] as const) {
-        let target=left,value:GuardValue|undefined;
-        if(left.kind==='UnaryExpression'&&left.operator==='typeof'&&right.kind==='Literal'&&right.literalKind==='string'&&primitiveNames.has(String(right.value))) {
-          target=unwrap(left.argument);value={kind:'typeof',name:right.value as Primitive};
-        }else if(left.kind==='Identifier') {
-          const v=literal(right);if(v)value={kind:'literal',...v};
-        }else if(left.kind==='MemberExpression'&&!left.optional&&!left.computed&&left.object.kind==='Identifier'&&left.property.kind==='Identifier') {
-          const v=literal(right);if(v){target=left.object;value={kind:'discriminant',property:left.property.name,...v};}
-        }
-        if(target.kind!=='Identifier'||!value)continue;
-        const id=symbol(target);
-        if(id!==undefined)return {symbol:id,value,positive:n.operator==='==='};
-      }
+      return comparison(n.left,n.right,n.operator==='===')??comparison(n.right,n.left,n.operator==='===');
     }
     function record(n:EcmaNode,state:State):void {
-      const id=symbol(n);if(id===undefined||!state)return;
+      const id=symbol(n);if(dryDepth||id===undefined||!state)return;
       const rows=state.map(row=>row.filter(g=>g.symbol===id));
       if(rows.some(row=>row.length))uses.set(n,rows);
     }
@@ -120,6 +169,7 @@ export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:
     // La condición conserva las aristas de cortocircuito. Un resultado
     // opaco invalida futuros refinamientos en ese camino, no el otro.
     function condition(test:EcmaExpression,p:Ingress,depth:number):Branches {
+      tick();
       const n=unwrap(test);
       if(depth<128&&n.kind==='UnaryExpression'&&n.operator==='!'){
         const b=condition(n.argument,p,depth+1);return {yes:b.no,no:b.yes};
@@ -143,7 +193,7 @@ export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:
       // (puede ser un getter); conservar solo las restricciones del receptor.
       const state=proof?.value.kind==='discriminant'&&testBlock.state?.some(row=>row.some(g=>g.symbol!==proof.symbol))?undefined:testBlock.state;
       const branch=(positive:boolean):Ingress=>({block:testBlock.block,kind:positive?'true':'false',
-        state:proof?constrain(state,{...proof,positive:positive===proof.positive}):undefined});
+        state:proof?constrain(state,{...proof,positive:positive===proof.positive}):numericTest(n)?state:undefined});
       return {yes:branch(true),no:branch(false)};
     }
     function nullish(n:EcmaExpression,p:Ingress,depth:number):Branches {
@@ -157,6 +207,7 @@ export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:
     // arista no secuencial. Los operadores condicionales crean sus propios
     // bloques, de modo que no se representa el RHS como incondicional.
     function expression(n:EcmaExpression,p:Ingress,depth=0):Path {
+      tick();
       const current=p.kind==='next'?{block:p.block,state:p.state}:step(p,'expression',n);
       const done=(state:State):Path=>({...current,state});
       if(depth>128){complete=false;return done(undefined);}
@@ -172,7 +223,7 @@ export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:
         }
         case 'BinaryExpression':{
           const left=expression(n.left,next(current),depth+1),right=expression(n.right,next(left),depth+1);
-          return ['===','!=='].includes(n.operator)?right:{...right,state:undefined};
+          return ['===','!=='].includes(n.operator)||numericTest(n)?right:{...right,state:undefined};
         }
         case 'LogicalExpression': {
           const b=n.operator==='??'?nullish(n.left,next(current),depth):condition(n.left,next(current),depth+1);
@@ -190,6 +241,13 @@ export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:
           // un RHS arbitrario, una escritura externa o un destino complejo
           // mantienen la barrera hasta incorporar sus efectos.
           return {...right,state:id===undefined||!v?undefined:constrain(right.state,{symbol:id,value:{kind:'assignment',...v},positive:true},true)};
+        }
+        case 'UpdateExpression': {
+          const id=n.argument.kind==='Identifier'?symbol(n.argument,true):undefined;
+          // Un contador de contrato number/bigint no estrecha otros
+          // bindings. No calcular su valor ni simular cada iteración.
+          if(id===undefined||!numeric.has(id)){complete=false;return done(undefined);}
+          return done(current.state?.map(row=>row.filter(g=>g.symbol!==id)));
         }
         case 'MemberExpression': {
           if(n.optional||n.computed||n.object.kind!=='Identifier'){complete=false;return done(undefined);}
@@ -216,8 +274,126 @@ export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:
       if(!incoming)return;
       return incoming.kind==='next'?incoming:step(incoming,'statement',anchor);
     }
-    function statement(n:EcmaStatement,p:Ingress,depth:number):Path|undefined {
-      if(depth>128){complete=false;return {...step(p,'opaque',n),state:undefined}; }
+    function control(kind:ControlTarget['kind'],labels:readonly string[]):ControlTarget {
+      return {kind,labels,breaks:[],continues:[]};
+    }
+    function withTarget<T>(target:ControlTarget,run:()=>T):T {
+      controls.push(target);try{return run();}finally{controls.pop();}
+    }
+    function abrupt(n:Extract<EcmaStatement,{kind:'BreakStatement'|'ContinueStatement'}>,p:Ingress):undefined {
+      const kind=n.kind==='BreakStatement'?'break':'continue';
+      const target=[...controls].reverse().find(c=>n.label?c.labels.includes(n.label.name)&&(kind==='break'||c.kind==='loop'):
+        kind==='continue'?c.kind==='loop':c.kind!=='label');
+      const path=step(p,kind,n);
+      if(!target){complete=false;return;}
+      (kind==='break'?target.breaks:target.continues).push({...path,kind});
+    }
+    function opaque(n:EcmaStatement,p:Ingress):Path {
+      complete=false;
+      const path={...step(p,'opaque',n),state:undefined};
+      // Un try/finally opaco puede saltar fuera del constructo, incluso
+      // cuando no alcanza su arista secuencial. No certificar la salida.
+      for(const c of controls){
+        c.breaks.push({...path,kind:'opaque'});
+        if(c.kind==='loop')c.continues.push({...path,kind:'opaque'});
+      }
+      return path;
+    }
+    function loop(n:Loop,p:Ingress,depth:number,labels:readonly string[]):Path|undefined {
+      let pre:Path=p;
+      if(p.kind!=='next')pre=step(p,'expression',n);
+      if(n.kind==='ForStatement'&&n.init)pre=n.init.kind==='VariableDeclaration'?statement(n.init,next(pre),depth+1)!:expression(n.init,next(pre));
+      // El protocolo de iteración, destructuración y await siguen siendo
+      // opacos, pero los destinos de salto y la arista de retorno existen.
+      if(n.kind==='ForInStatement'||n.kind==='ForOfStatement'){
+        pre=expression(n.right,next(pre));const head=step(next(pre),'loop',n),test=step(next(head),'condition',n.right);
+        complete=false;
+        if(!dryDepth)loops.push(Object.freeze({header:head.block,status:'deferred',passes:0,reason:'iteration-protocol'}));
+        const target=control('loop',labels),body=withTarget(target,()=>statement(n.body,{...test,kind:'true',state:undefined},depth+1));
+        const repeat=join([...(body?[next(body)]:[]),...target.continues],n);
+        if(repeat)connect(repeat.block,head.block,'back');
+        return join([{...test,kind:'false',state:undefined},...target.breaks],n);
+      }
+      const ordinary=n,header=step(next(pre),'loop',n);
+      const test=(expressionNode:EcmaExpression|null,p:Path):{yes?:Ingress;no?:Ingress}=>{
+        if(!expressionNode)return {yes:{...p,kind:'next'}};
+        const e=unwrap(expressionNode);
+        if(e.kind==='Literal'&&e.literalKind==='boolean'){
+          const b=step(next(p),'condition',expressionNode);
+          return e.value?{yes:{...b,kind:'true'}}:{no:{...b,kind:'false'}};
+        }
+        return condition(expressionNode,next(p),depth+1);
+      };
+      function transfer(state:State):{back:Ingress[];exits:Ingress[]} {
+        const start={block:header.block,state},target=control('loop',labels);
+        return withTarget(target,()=>{
+          if(n.kind==='DoWhileStatement'){
+            const body=statement(n.body,next(start),depth+1);
+            const testInput=join([...(body?[next(body)]:[]),...target.continues],n.test);
+            const b=testInput?test(n.test,testInput):{};
+            const repeat=b.yes?join([b.yes],n):undefined;
+            return {back:repeat?[next(repeat)]:[],exits:[...(b.no?[b.no]:[]),...target.breaks]};
+          }
+          const b=test(ordinary.test,start);
+          const body=b.yes?statement(n.body,b.yes,depth+1):undefined;
+          const repeat=join([...(body?[next(body)]:[]),...target.continues],n);
+          const update=repeat&&n.kind==='ForStatement'&&n.update?expression(n.update,next(repeat)):repeat;
+          return {back:update?[next(update)]:[],exits:[...(b.no?[b.no]:[]),...target.breaks]};
+        });
+      }
+      const head=stableHeader(pre.state,state=>transfer(state).back);
+      if(!dryDepth)loops.push(Object.freeze({header:header.block,status:head.reason?'deferred':'converged',passes:head.passes,...(head.reason?{reason:head.reason}:{})}));
+      const result=transfer(head.state);
+      for(const back of result.back)connect(back.block,header.block,'back');
+      return join(result.exits,n);
+    }
+    function selection(n:EcmaSwitch,p:Ingress,depth:number,labels:readonly string[]):Path|undefined {
+      const d=unwrap(n.discriminant);
+      const proofs=n.cases.map(c=>c.test?comparison(d,c.test,true):undefined);
+      // Se evalúa el discriminante una sola vez. Si una etiqueta no es
+      // literal/representable, no se afirma ningún refinamiento del switch.
+      const supported=n.cases.every((c,i)=>!c.test||!!proofs[i]);
+      const property=supported&&proofs.some(g=>g?.value.kind==='discriminant');
+      let evaluated=property?step(p,'expression',d):expression(d,p);
+      if(!supported||property&&evaluated.state?.some(row=>row.some(g=>g.symbol!==proofs.find(Boolean)!.symbol)))evaluated={...evaluated,state:undefined};
+      if(!supported)complete=false;
+      const dispatch=step(next(evaluated),'switch',n);
+      let unmatched:Ingress=next(dispatch);
+      const selected=new Map<number,Ingress>();
+      let fallback=-1;
+      for(let i=0;i<n.cases.length;i++){
+        tick();
+        const c=n.cases[i];if(!c.test){fallback=i;continue;}
+        const value=expression(c.test,unmatched,depth+1),test=step(next(value),'condition',c.test),proof=proofs[i];
+        selected.set(i,{...test,kind:'true',state:proof?constrain(test.state,proof):undefined});
+        unmatched={...test,kind:'false',state:proof?constrain(test.state,{...proof,positive:false}):undefined};
+      }
+      if(fallback!==-1)selected.set(fallback,unmatched);
+      const target=control('switch',labels);
+      let fallen:Path|undefined;
+      withTarget(target,()=>{
+        for(let i=0;i<n.cases.length;i++){
+          tick();
+          const c=n.cases[i],direct=selected.get(i);
+          const joined=join([...(direct?[direct]:[]),...(fallen?[next(fallen)]:[])],c);
+          fallen=joined?sequence(c.consequent,next(step(next(joined),'case',c)),depth+1,c):undefined;
+        }
+      });
+      return join([...(fallen?[next(fallen)]:[]),...target.breaks,...(fallback===-1?[unmatched]:[])],n);
+    }
+    function statement(n:EcmaStatement,p:Ingress,depth:number,labels:readonly string[]=[]):Path|undefined {
+      tick();
+      if(depth>128)return opaque(n,p);
+      if(n.kind==='BreakStatement'||n.kind==='ContinueStatement')return abrupt(n,p);
+      if(n.kind==='LabeledStatement'){
+        const names=[...labels,n.label.name];
+        if(['LabeledStatement','WhileStatement','DoWhileStatement','ForStatement','ForInStatement','ForOfStatement','SwitchStatement'].includes(n.body.kind))
+          return statement(n.body,p,depth+1,names);
+        const target=control('label',names),body=withTarget(target,()=>statement(n.body,p,depth+1));
+        return join([...(body?[next(body)]:[]),...target.breaks],n);
+      }
+      if(n.kind==='WhileStatement'||n.kind==='DoWhileStatement'||n.kind==='ForStatement'||n.kind==='ForInStatement'||n.kind==='ForOfStatement')return loop(n,p,depth,labels);
+      if(n.kind==='SwitchStatement')return selection(n,p,depth,labels);
       if(n.kind==='BlockStatement')return sequence(n.body,p,depth,n);
       if(n.kind==='IfStatement') {
         const b=condition(n.test,p,depth+1);
@@ -245,7 +421,7 @@ export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:
       } else if(n.kind==='ExpressionStatement')current=expression(n.expression,next(current));
       else if(n.kind==='ReturnStatement'||n.kind==='ThrowStatement') {if(n.argument)current=expression(n.argument,next(current));}
       else if(!['EmptyStatement','FunctionDeclaration','TsTypeAliasDeclaration','TsInterfaceDeclaration','ImportDeclaration','ExportAllDeclaration','ExportNamedDeclaration','TsFunctionOverloadDeclaration'].includes(n.kind)) {
-        complete=false;return {...step(next(current),'opaque',n),state:undefined};
+        return opaque(n,next(current));
       }
       const block=step(next(current),kind,n);
       if(kind==='return'||kind==='throw'){connect(block.block,exit,kind);return;}
@@ -258,7 +434,7 @@ export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:
     else if((body as EcmaNode).kind==='BlockStatement')end=statement(body as EcmaStatement,start,0);
     else {const p=expression(body as EcmaExpression,start),block=step(next(p),'return',body as EcmaNode);connect(block.block,exit,'return');}
     if(end)connect(end.block,exit,'next');
-    graphs.push(Object.freeze({id:graphs.length,ownerKind:node.kind,range:range(node),entry,exit,complete,blocks:Object.freeze(blocks),edges:Object.freeze(edges)}));
+    graphs.push(Object.freeze({id:graphs.length,ownerKind:node.kind,range:range(node),entry,exit,complete,blocks:Object.freeze(blocks),edges:Object.freeze(edges),loops:Object.freeze(loops)}));
   }
   return {graphs:Object.freeze(graphs),uses};
 }

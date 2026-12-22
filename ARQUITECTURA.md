@@ -1330,6 +1330,30 @@ ni reactiva estados opacos. Los ternarios con brazos conocidos se
 comprueban contextualizadamente y se infieren cuando el ensanchamiento
 es representable. Las demás expresiones conservan su diferimiento.
 
+### 2.42 Bucles y selección múltiple (I.5.C)
+
+El constructor estructurado mantiene una pila de destinos de control
+para break/continue y etiquetas, independiente del propietario léxico.
+Cada loop combina la entrada y las aristas de vuelta hasta estabilizar
+las restricciones. Las pasadas especulativas restauran los bloques,
+aristas, saltos externos y el estado de completitud, y no publican
+hechos por AST. Tras converger, se construye el grafo y los usos una
+sola vez con el estado del encabezado; si vence el presupuesto, se
+usa estado opaco. Los límites son ocho pasadas, 4096 pasos de
+simulación por propietario y los límites disyuntivos de I.5.B.
+El informe inmutable loops distingue converged/deferred y la causa.
+
+El switch separa dispatch secuencial de ejecución de los cuerpos:
+default recibe los caminos no seleccionados; cada caso combina su
+arista directa y el fallthrough anterior. Break termina en la salida
+del switch; continue busca el loop léxico correspondiente. Los casos
+dinámicos o discriminantes no representables no generan refinamientos.
+For-in/of se representa estructuralmente con protocolo opaco.
+Un bloque opaco puede saltar fuera de su constructo, por lo que su
+arista incierta invalida los destinos de control activos. Las
+excepciones y finally todavía no se modelan. Las decisiones siguen
+restringidas al checker compatible optativo.
+
 ## 3. Estructura del Repositorio
 
 ```text

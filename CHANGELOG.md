@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.5.C: CFG cíclico para while/do/for, punto fijo acotado con informe de convergencia, break/continue y etiquetas; switch con dispatch literal, default, fallthrough y discriminantes. Contadores locales simples, for-in/of estructurales con protocolo diferido y salidas opacas. Contraste TS 7.0.2, API, CLI y paquetes.
+
 - I.5.B: caminos disyuntivos acotados, cortocircuito lógico/coalescencia, negación/truthiness y ternario; actualización por asignación literal, discriminantes obligatorios de registros y unión de caminos. Contraste TS 7.0.2 y paquetes, diferimiento explícito de efectos y valores de expresiones no modelados.
 
 - I.5.A: grafos de flujo estructurados optativos por módulo/función, guardas primitivas de igualdad estricta y typeof, joins y salidas anticipadas; refinamientos por identidad léxica y diferimiento de construcciones no modeladas. API, CLI, comparación TS 7.0.2 y paquetes.

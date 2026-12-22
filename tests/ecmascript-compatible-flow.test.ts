@@ -53,12 +53,12 @@ it('I.5.A: identidades léxicas, shadowing de undefined y capturas aisladas',()=
   for(const name of ['captured','unresolved'])assert.equal(type(p,name).kind,'deferred',name);
   assert.deepEqual(p.diagnostics,[]);
 });
-it('I.5.A: escrituras literales actualizan; llamadas, expresiones complejas y bucles invalidan guardas',()=>{
+it('I.5.A: escrituras literales actualizan; las barreras de efectos persisten en bucles',()=>{
   const p=project('function touch(){}function f(x:number|string){if(typeof x==="number"){const before=x;x="s";const assigned=x;}if(typeof x==="number"){touch();const called=x;}if(typeof x==="number"){x && touch();const logical=x;}if(typeof x==="number"){while(false){}const loop=x;}}');
   keyword(p,'before','number');
   keyword(p,'assigned','string');
   for(const name of ['called','logical','loop'])assert.equal(type(p,name).kind,'deferred',name);
-  assert.deepEqual(p.diagnostics,[]);assert.ok(p.modules[0].flows.some(g=>!g.complete&&g.blocks.some(b=>b.kind==='opaque')));
+  assert.deepEqual(p.diagnostics,[]);assert.ok(p.modules[0].flows.some(g=>g.blocks.some(b=>b.kind==='loop')));
 });
 it('I.5.A: CFG inmutable, determinista, ramas, joins y salida abrupta',()=>{
   const p=project('function f(x:string|number){if(typeof x==="string"){return;}else{const other=x;}const after=x;}');
@@ -155,4 +155,95 @@ it('I.5.B: presupuesto de disyunciones y contradicciones no certifican never',()
   assert.equal(type(p,'bounded').kind,'deferred');assert.deepEqual(p.diagnostics,[]);
   const q=project('function f(x:1|2){if(x===1&&x===2){const impossible:string=x;}}');
   assert.deepEqual(q.diagnostics,[]);
+});
+
+it('I.5.C: contraste TS de bucles, salidas, switch, fallthrough y discriminantes',()=>{
+  const snippets=[
+    'function f(x:number|string){while(typeof x==="number"){const a:string=x;x="s";}const b:number=x;}',
+    'function f(x:number|string){while(typeof x==="number"){const a:string=x;continue;}const b:number=x;}',
+    'function f(x:number|string){do{x="s";continue;}while(typeof x==="number");const a:number=x;}',
+    'function f(x:number|string){for(;typeof x==="number";x="s"){const a:string=x;continue;}const b:number=x;}',
+    'function f(x:number|string){for(let i=0;i<3;i++){if(typeof x==="number"){const a:string=x;}else{const b:number=x;}}}',
+    'function f(x:1|2|3){switch(x){case 1:const a:2=x;break;case 2:const b:3=x;break;default:const c:1=x;}}',
+    'function f(x:1|2|3){switch(x){case 1:case 2:const a:3=x;break;default:const b:1=x;}}',
+    'function f(x:number|string|boolean){switch(typeof x){case "number":const a:string=x;break;case "string":const b:number=x;break;default:const c:number=x;}}',
+    'function f(x:{kind:"a",v:number}|{kind:"b",v:string}){switch(x.kind){case "a":const a:string=x.v;break;default:const b:number=x.v;}}',
+    'function f(x:1|2|3){outer:for(;;){switch(x){case 1:x=2;continue outer;default:break outer;}}const a:1=x;}',
+    'function f(x:1|2|3){switch(x){case 1:return;case 2:throw "stop";}const a:1=x;}',
+    'function f(x:1|2|3){switch(x){default:const a:1=x;break;case 1:const b:2=x;break;case 2:const c:3=x;}}',
+  ];
+  const dir=mkdtempSync(join(tmpdir(),'craft-i5c-'));
+  try{
+    const source=snippets.map((s,i)=>s.replace('function f','function f'+i)).join('\n');
+    const path=join(dir,'main.mts');writeFileSync(path,source);
+    const ts=spawnSync(process.execPath,[resolve('node_modules/typescript/bin/tsc'),'--ignoreConfig','--strict','--noEmit','--target','es2022','--module','nodenext','--pretty','false',path],{cwd:dir,encoding:'utf8',timeout:25000});
+    assert.ifError(ts.error);assert.equal(ts.status,1,ts.stdout+ts.stderr);
+    const lines=(ts.stdout+ts.stderr).split('\n').filter(l=>/error TS(2322|2345):/.test(l)).map(l=>Number(l.match(/\((\d+),/)?.[1]));
+    const p=project(source);
+    assert.deepEqual(errors(p).map(d=>d.line),lines,ts.stdout);
+    assert.equal(p.diagnostics.length,lines.length);
+    assert.ok(lines.length>=20);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+it('I.5.C: encabezado convergente, asignación en ciclo y contrato original',()=>{
+  const p=project('function f(x:number|string){while(typeof x==="number"){const inside=x;x="s";}const after=x;}');
+  keyword(p,'inside','number');keyword(p,'after','string');assert.equal(type(p,'x').kind,'union');
+  const g=p.modules[0].flows[1],l=g.loops[0];assert.equal(l.status,'converged');assert.ok(l.passes>1&&l.passes<=8);
+  assert.equal(g.blocks[l.header].kind,'loop');assert.ok(g.edges.some(e=>e.kind==='back'&&e.to===l.header));
+  assert.ok(Object.isFrozen(g.loops)&&Object.isFrozen(l));assert.equal(JSON.stringify(p),JSON.stringify(analyzeCompatibleTypes(p.semanticProject)));
+});
+it('I.5.C: break incluye caminos de salida y continue respeta test/update del bucle',()=>{
+  const p=project('function f(x:number|string){while(typeof x==="number"){break;}const broad=x;}function g(x:number|string){for(;typeof x==="number";x="s"){continue;}const after=x;}function h(x:number|string){do{x="s";continue;}while(typeof x==="number");const done=x;}');
+  assert.equal(type(p,'broad').kind,'deferred');keyword(p,'after','string');keyword(p,'done','string');
+  for(const g of p.modules[0].flows.filter(g=>g.ownerKind==='FunctionDeclaration')){
+    const repeat=g.edges.find(e=>e.kind==='continue');
+    if(repeat){assert.equal(g.blocks[repeat.from].kind,'continue');assert.ok(g.edges.some(e=>e.kind==='back'&&e.to===g.loops[0].header));}
+    else assert.ok(g.edges.some(e=>e.kind==='break'&&g.blocks[e.from].kind==='break'));
+  }
+});
+it('I.5.C: bucle for con contador numérico, sin simular sus valores',()=>{
+  const p=project('function f(x:string|number){for(let i=0;i<3;i++){if(typeof x==="number"){const num=x;}else{const text=x;}}const whole=x;}');
+  keyword(p,'num','number');keyword(p,'text','string');assert.equal(type(p,'whole').kind,'deferred');
+  const g=p.modules[0].flows[1];assert.equal(g.loops[0].status,'converged');assert.ok(g.complete);
+});
+it('I.5.C: switch evalúa dispatch en orden separado de fallthrough y default',()=>{
+  const p=project('function f(x:1|2|3){switch(x){default:const d=x;break;case 1:case 2:const pair=x;break;}}');
+  const d=type(p,'d');assert.equal(d.kind,'literal');if(d.kind==='literal')assert.equal(d.value,3);
+  const pair=type(p,'pair');assert.equal(pair.kind,'union');if(pair.kind==='union')assert.deepEqual(pair.members.map(id=>p.types[id]).map(t=>t.kind==='literal'?t.value:null).sort(),[1,2]);
+  const g=p.modules[0].flows[1];assert.equal(g.blocks.filter(b=>b.kind==='case').length,3);assert.equal(g.blocks.filter(b=>b.kind==='condition').length,2);
+  assert.equal(g.edges.filter(e=>e.kind==='break').length,2);
+});
+it('I.5.C: switch discriminado y exclusión por return/throw sin default',()=>{
+  const p=project('function f(x:{tag:"a",v:number}|{tag:"b",v:string}){switch(x.tag){case "a":const num=x.v;break;default:const text=x.v;}}function g(x:1|2|3){switch(x){case 1:return;case 2:throw "stop";}const remains=x;}');
+  keyword(p,'num','number');keyword(p,'text','string');const remains=type(p,'remains');assert.equal(remains.kind,'literal');if(remains.kind==='literal')assert.equal(remains.value,3);
+  assert.ok(p.modules[0].flows.some(g=>g.edges.some(e=>e.kind==='throw')));
+});
+it('I.5.C: destinos de etiquetas, switch anidado y bloque con break etiquetado',()=>{
+  const p=project('function f(x:1|2|3){outer:for(;;){switch(x){case 1:x=2;continue outer;default:break outer;}}const after=x;}function g(x:number|string){block:{if(typeof x==="number"){break block;}return;}const remains=x;}');
+  const after=type(p,'after');assert.equal(after.kind,'union');if(after.kind==='union')assert.deepEqual(after.members.map(id=>p.types[id]).map(t=>t.kind==='literal'?t.value:null).sort(),[2,3]);
+  keyword(p,'remains','number');
+  const g=p.modules[0].flows[1],header=g.loops[0].header;
+  const cont=g.edges.find(e=>e.kind==='continue')!,brk=g.edges.find(e=>e.kind==='break')!;
+  assert.ok(cont&&brk);assert.equal(g.blocks[cont.from].kind,'continue');assert.equal(g.blocks[brk.from].kind,'break');
+  assert.ok(g.edges.some(e=>e.from===cont.to&&e.kind==='back'&&e.to===header));
+  assert.ok(g.blocks[brk.to].range.start===g.blocks[header].range.start);
+  const nested=project('function f(x:1|2){for(;;){switch(x){case 1:x=2;continue;default:break;}break;}const after=x;}');
+  const ng=nested.modules[0].flows[1];
+  assert.ok(ng.edges.some(e=>e.kind==='continue'&&ng.edges.some(back=>back.kind==='back'&&back.from===e.to&&back.to===ng.loops[0].header)));
+  const switchBlock=ng.blocks.find(b=>b.kind==='switch')!;
+  assert.ok(ng.edges.some(e=>e.kind==='break'&&ng.blocks[e.to].range.start===switchBlock.range.start));
+
+});
+it('I.5.C: for-in/of y efectos opacos no certifican tipos ni saltos inexistentes',()=>{
+  const p=project('function f(x:number|string,arr:number[]){for(const i of arr){if(typeof x==="number"){const a=x;}continue;}const after=x;}function g(x:number|string){while(typeof x==="number"){try{break;}finally{}return;}const b=x;}function h(x:number|string,o:{a:number}){for(const k in o){break;}const c=x;}');
+  for(const name of ['a','after','b','c'])assert.equal(type(p,name).kind,'deferred');
+  const loops=p.modules[0].flows.flatMap(g=>g.loops);assert.equal(loops.filter(l=>l.reason==='iteration-protocol').length,2);
+  assert.ok(p.modules[0].flows.some(g=>!g.complete&&g.edges.some(e=>e.kind==='opaque')));
+  assert.deepEqual(p.diagnostics,[]);
+});
+it('I.5.C: presupuesto de convergencia y etiquetas dinámicas preservan diferimiento',()=>{
+  const p=project('function f(x:number|string,a:boolean,b:boolean,c:boolean,d:boolean,e:boolean,f:boolean){while(typeof x==="number"){if(a){}if(b){}if(c){}if(d){}if(e){}if(f){}}const bounded=x;}function g(x:1|2,k:1){switch(x){case k:const dynamic=x;break;default:const other=x;}}');
+  for(const name of ['bounded','dynamic','other'])assert.equal(type(p,name).kind,'deferred');
+  const l=p.modules[0].flows[1].loops[0];assert.equal(l.status,'deferred');assert.ok(l.passes<=8);assert.ok(l.reason);
+  assert.deepEqual(p.diagnostics,[]);
 });

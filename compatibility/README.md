@@ -416,7 +416,9 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
 - **I.5.B — Ampliación del análisis de flujo:** caminos disyuntivos
   acotados, cortocircuito, truthiness, ternarios, asignaciones literales
   y discriminantes obligatorios simples.
-- **I.5.C (siguiente propuesta) — Flujo de control estructurado ampliado:**
-  bucles, switch y salidas de control, con convergencia acotada y
-  diferimiento de efectos/excepciones aún no modelados. Genéricos,
-  sobrecargas e inferencia contextual general se planifican dentro de I.5.
+- **I.5.C — Flujo de control estructurado ampliado:** while, do/while,
+  for, switch, saltos etiquetados y convergencia acotada; protocolo
+  for-in/of, efectos y excepciones aún diferidos.
+- **I.5.D (siguiente propuesta) — Flujo de excepciones y salidas abruptas:**
+  try/catch/finally y propagación conservadora de caminos y estados.
+  Genéricos, sobrecargas e inferencia contextual general se planifican dentro de I.5.

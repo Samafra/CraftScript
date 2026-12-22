@@ -1524,6 +1524,23 @@ main();\n`);
   successful(run('check',i5bNegative),'check histórico instalado sin flujo avanzado optativo');
   assert.equal(successful(run('run',i5bMain),'ejemplo flujo avanzado instalado').trim(),'42\n42');
 
+  const i5cDir=join(workspace,'compatible-flow-structured');
+  mkdirSync(i5cDir);
+  for(const name of ['craftscript.json','main.csc','negativo.csc'])
+    writeFileSync(join(i5cDir,name),readFileSync(join(root,'examples','flujo-estructurado-compatible',name)));
+  const i5cMain=join(i5cDir,'main.csc'),i5cNegative=join(i5cDir,'negativo.csc');
+  const i5cChecked=JSON.parse(successful(run('check',i5cMain,'--types'),'flujo estructurado instalado'));
+  assert.deepEqual(i5cChecked.diagnostics,[]);
+  for(const name of ['numero','resultado'])
+    assert.equal(i5cChecked.types[i5cChecked.modules[0].symbols.find(s=>s.name===name).typeId].name,'number');
+  assert.ok(i5cChecked.modules[0].flows.some(g=>g.loops.some(l=>l.status==='converged'&&g.edges.some(e=>e.kind==='back'&&e.to===l.header))));
+  assert.ok(i5cChecked.modules[0].flows.some(g=>g.blocks.some(b=>b.kind==='switch')));
+  const i5cBad=run('check',i5cNegative,'--types');
+  assert.equal(i5cBad.status,1);
+  assert.deepEqual(JSON.parse(i5cBad.stdout).diagnostics.map(d=>d.code),Array(3).fill('COMPATIBLE_TYPE_NOT_ASSIGNABLE'));
+  successful(run('check',i5cNegative),'check histórico instalado sin flujo estructurado optativo');
+  assert.equal(successful(run('run',i5cMain),'ejemplo flujo estructurado instalado').trim(),'42\n42');
+
   return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 

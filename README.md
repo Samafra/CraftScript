@@ -1721,6 +1721,36 @@ general de ternarios frescos se difieren; se comprueban ternarios con brazos
 conocidos, y se infiere su unión cuando no requiere ensanchamiento.
 La API y CLI continúan siendo optativas.
 
+### Control de flujo estructurado ampliado (I.5.C)
+
+El grafo optativo incorpora `while`, `do/while` y `for` clásico:
+entrada, condición, cuerpo, actualización, arista `back` y salida.
+Se combinan los caminos de `break`, `continue`, `return` y `throw`,
+incluidos saltos etiquetados. El punto fijo de cada encabezado
+se consulta en `flows[].loops` con `header`, `status`, `passes`
+y, si procede, `reason`.
+
+`switch` evalúa el discriminante una sola vez, comprueba los casos
+en orden, preserva la caída al siguiente caso y resuelve default
+después de las comparaciones. Se refinan identificadores, typeof
+primitivo y discriminantes obligatorios de registros con casos literales.
+
+```bash
+npm run build
+node examples/flujo-estructurado-compatible/inspect.mjs
+node build/cli.js run examples/flujo-estructurado-compatible/main.csc
+```
+
+El análisis está acotado a ocho pasadas por bucle y 4096 pasos
+especulativos por propietario, además del presupuesto de caminos I.5.B.
+No simula valores de contadores ni el número de iteraciones de ejecución.
+Las comparaciones relacionales y ++/-- de contadores locales con
+contrato numérico simple conservan restricciones de otros símbolos.
+For-in/of representan destinos y ciclo, pero el protocolo de iteración,
+await y sus refinamientos permanecen diferidos. Try/catch/finally y
+los efectos opacos no certifican saltos: sus posibles salidas se
+representan con aristas opacas. No se activa el checker histórico.
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

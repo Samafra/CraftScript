@@ -97,7 +97,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
   const units=new Map<string,Unit>(project.modules.map(module=>[module.filePath,{module,visits:visits(module.ast),
     nodes:new Map(),declarations:new Map(),contexts:new Map(),declarationIndices:new Map(module.binding.symbols.flatMap(s=>s.declarations.map((d,i)=>[s.id+':'+d.range.start+':'+d.range.end,i] as const))),symbols:new Map(),imports:new Map(module.imports.map(i=>[i.symbolId,i.resolution])),positions:new Map(),flowOwners:new Set(),classes:new Map(),flow:null!}]));
 
-  // Sin CFG, no emitir conclusiones sobre una llamada posiblemente
+  // En flujo aún diferido, no emitir conclusiones sobre una llamada posiblemente
   // estrechada en ramas, bucles o encadenamientos opcionales.
   // Los miembros de un valor de clase son lecturas de propiedades, no
   // constantes léxicas. Una rama, escritura o assertion puede estrecharlos,

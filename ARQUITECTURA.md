@@ -1375,6 +1375,27 @@ revocan también las capturas y completaciones especulativas.
 No se certifican efectos runtime generales, tipos del valor lanzado,
 destructuración de catch ni la totalidad de excepciones implícitas.
 
+### 2.44 Contratos de predicado y guardas avanzadas (I.5.E)
+
+El nodo de firma contiene metadatos inmutables e internados del
+predicado (clase, índice de parámetro y tipo refinado si existe).
+Las dependencias del tipo y la relación de asignabilidad se
+resuelven antes de habilitar una prueba. La compatibilidad entre
+firmas con predicado como destino permanece diferida salvo identidad.
+
+El CFG obtiene contratos mediante referencias léxicas enlazadas,
+incluidos alias ESM, para funciones declaradas inequívocas y clases
+no genéricas. Una prueba con efecto evalúa operandos y registra
+la posible excepción; limita el estado posterior al binding objetivo
+sin reactivar hipótesis de otros bindings tras la barrera. Las
+afirmaciones se aplican solo en sentencias de llamada directa y
+continuación normal. Las capturas mutables, firmas indirectas y
+contratos no resolubles no certifican tipos. La prueba instanceof
+usa la jerarquía conocida; las relaciones estructurales ambiguas
+se difieren. In reconoce registros con claves literales y conserva
+propiedades opcionales en ambas ramas; no sintetiza intersecciones
+con propiedades desconocidas ni determina efectos de prototipos.
+
 ## 3. Estructura del Repositorio
 
 ```text

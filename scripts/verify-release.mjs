@@ -1559,6 +1559,23 @@ main();\n`);
   successful(run('check',i5dNegative),'check histórico instalado sin flujo de excepciones optativo');
   assert.equal(successful(run('run',i5dMain),'ejemplo excepciones instalado').trim(),'42\n42');
 
+  const i5eDir=join(workspace,'compatible-flow-guards');
+  mkdirSync(i5eDir);
+  for(const name of ['craftscript.json','main.csc','negativo.csc'])
+    writeFileSync(join(i5eDir,name),readFileSync(join(root,'examples','guardas-avanzadas-compatible',name)));
+  const i5eMain=join(i5eDir,'main.csc'),i5eNegative=join(i5eDir,'negativo.csc');
+  const i5eChecked=JSON.parse(successful(run('check',i5eMain,'--types'),'guardas avanzadas instaladas'));
+  assert.deepEqual(i5eChecked.diagnostics,[]);
+  for(const name of ['resultado','afirmado','campo','propiedad'])
+    assert.ok(i5eChecked.modules[0].symbols.some(s=>s.name===name&&i5eChecked.types[s.typeId].name==='number'));
+  for(const [name,kind] of [['esTexto','is'],['afirmarNumero','asserts-is']])
+    assert.equal(i5eChecked.types[i5eChecked.modules[0].symbols.find(s=>s.name===name).typeId].predicate.kind,kind);
+  const i5eBad=run('check',i5eNegative,'--types');
+  assert.equal(i5eBad.status,1);
+  assert.deepEqual(JSON.parse(i5eBad.stdout).diagnostics.map(d=>d.code),Array(4).fill('COMPATIBLE_TYPE_NOT_ASSIGNABLE'));
+  successful(run('check',i5eNegative),'check histórico instalado sin guardas avanzadas optativas');
+  assert.equal(successful(run('run',i5eMain),'ejemplo guardas avanzadas instalado').trim(),'42\n42\n42\n42');
+
   return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 

@@ -422,6 +422,10 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
 - **I.5.D — Flujo de excepciones y salidas abruptas:** try/catch/finally,
   manejo de completaciones y guardas sobre catch unknown/any; efectos
   y excepciones implícitas aproximados de forma conservadora.
-- **I.5.E (siguiente propuesta) — Predicados de tipo y guardas avanzadas:**
-  predicados de usuario, asserts, instanceof/in y refinamientos acotados.
-  Genéricos, sobrecargas e inferencia contextual general se planifican dentro de I.5.
+- **I.5.E — Predicados de tipo y guardas avanzadas:**
+  contratos explícitos is/ asserts, llamadas directas, instanceof de
+  clases conocidas e in de registros; límites conservadores y
+  contraste TS 7.0.2.
+- **I.5.F (siguiente propuesta) — Genéricos:** parámetros de tipo,
+  restricciones y sustitución inicial. Sobrecargas e inferencia contextual
+  general se planifican dentro de I.5.

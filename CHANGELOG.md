@@ -7,6 +7,7 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.5.E: contratos de predicado explícitos y asserts, guardas directas con identidad léxica, instanceof de clases conocidas, in de registros, aristas excepcionales y diferimiento conservador. Contraste TS 7.0.2, API, CLI y paquetes.
 - I.5.D: CFG de try/catch/finally, aristas excepcionales, catch unknown/any y guardas léxicas, completaciones normales y abruptas pendientes, sustitución por finally y combinación de hechos por AST. Presupuesto de expansión, contraste TS 7.0.2, API, CLI y paquetes.
 
 - I.5.C: CFG cíclico para while/do/for, punto fijo acotado con informe de convergencia, break/continue y etiquetas; switch con dispatch literal, default, fallthrough y discriminantes. Contadores locales simples, for-in/of estructurales con protocolo diferido y salidas opacas. Contraste TS 7.0.2, API, CLI y paquetes.

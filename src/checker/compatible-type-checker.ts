@@ -5,10 +5,10 @@ import type { SemanticModule, SemanticProject, SemanticResolution, SemanticUse }
 import type { CompatibleCompilerHost } from '../compiler/compatible-host.js';
 import type { EcmaNode, EcmaCatchClause, EcmaRange, EcmaLiteral, EcmaVariableDeclarator, EcmaVariableDeclaration,
   EcmaExpression, EcmaAssignment, EcmaParameter, EcmaExportDefaultDeclaration, EcmaArray, EcmaObject, EcmaMember, EcmaDefaultFunctionDeclaration, EcmaFunctionExpression, EcmaArrow, EcmaCall, EcmaNewExpression, EcmaReturn, EcmaDefaultClassDeclaration, EcmaClassExpression, EcmaMethodDefinition, EcmaPropertyDefinition } from '../parser/ecmascript-ast.js';
-import type { TsType, TsTypeAliasDeclaration, TsTypeAnnotation, TsAmbientVariable, TsSignatureParameter, TsSatisfiesExpression, TsInterfaceDeclaration, TsPropertyKey, TsSignature, TsConstructorType, TsAmbientFunctionDeclaration, TsMethodSignature, TsAmbientClassDeclaration, TsClassMethodSignature } from '../parser/typescript-ast.js';
+import type { TsType, TsTypeAliasDeclaration, TsTypeAnnotation, TsAmbientVariable, TsSignatureParameter, TsSatisfiesExpression, TsInterfaceDeclaration, TsPropertyKey, TsSignature, TsConstructorType, TsAmbientFunctionDeclaration, TsMethodSignature, TsAmbientClassDeclaration, TsClassMethodSignature, TsTypePredicate } from '../parser/typescript-ast.js';
 import type { CompatibleTypeProject, CompatibleTypedModule, CompatibleTypeFact, CompatibleNodeType, CompatibleSymbolType,
-  CompatibleTypeDiagnostic, CompatibleTypeOptions, CompatibleDeferredReason, CompatibleProperty, CompatibleCallDiagnostic, CompatibleSignatureType, CompatibleClassDiagnostic, CompatibleClassMember, CompatibleMemberVisibility, CompatibleSignatureParameter, CompatibleClassConstructorType } from './compatible-type-model.js';
-import { buildCompatibleFlow, refineCompatibleFlow } from './compatible-flow.js';
+  CompatibleTypeDiagnostic, CompatibleTypeOptions, CompatibleDeferredReason, CompatibleProperty, CompatibleCallDiagnostic, CompatibleSignatureType, CompatibleClassDiagnostic, CompatibleClassMember, CompatibleMemberVisibility, CompatibleSignatureParameter, CompatibleClassConstructorType, CompatiblePredicate } from './compatible-type-model.js';
+import { buildCompatibleFlow, refineCompatibleFlow, flowTargets, type FlowContract } from './compatible-flow.js';
 import { createCompatibleTypeTable, isUnmodeledPrototypeMember } from './compatible-types.js';
 
 type Space = Exclude<BinderSpace,'namespace'>;
@@ -112,7 +112,34 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     if(v.node.kind==='AssignmentExpression'||v.node.kind==='UpdateExpression')memberFlow.add(unit);
   }
 
-  for(const unit of units.values())unit.flow=buildCompatibleFlow(unit.module,unit.visits);
+  const flowContracts=new Map<string,Map<number,FlowContract>>();
+  for(const unit of units.values()){
+    const contracts=new Map<number,FlowContract>();flowContracts.set(unit.module.filePath,contracts);
+    for(const {node} of unit.visits){
+      if(node.kind==='FunctionDeclaration'||node.kind==='TsAmbientFunctionDeclaration'){
+        const n=cast<EcmaDefaultFunctionDeclaration|TsAmbientFunctionDeclaration>(node);
+        if(!n.id||n.typeParameters||'async' in n&&n.async||'generator' in n&&n.generator)continue;
+        const p=n.kind==='TsAmbientFunctionDeclaration'?n.returnType:n.returnType?.type;
+        if(p?.kind!=='TsTypePredicate')continue;
+        const entries=predicateParameters(n),index=predicateIndex(p,entries);
+        if(index<0)continue;
+        const id=unit.module.binding.symbolOfDeclaration(n.id);
+        if(id!==undefined)contracts.set(id,{kind:p.asserts?'assertion':'predicate',index,arity:entries.length});
+      }else if(node.kind==='ClassDeclaration'){
+        const n=cast<EcmaDefaultClassDeclaration>(node);
+        // No afirmar identidad runtime de clases genéricas o clases con
+        // claves computadas (incluido Symbol.hasInstance).
+        if(!n.id||n.typeParameters||n.body.body.some(e=>'computed' in e&&e.computed))continue;
+        const id=unit.module.binding.symbolOfDeclaration(n.id);
+        if(id!==undefined)contracts.set(id,{kind:'class'});
+      }
+    }
+  }
+  for(const unit of units.values())unit.flow=buildCompatibleFlow(unit.module,unit.visits,n=>{
+    const use=unit.module.referenceOf(n),t=use?.resolution.target;
+    return use?.resolution.status==='resolved'&&t?.kind==='symbol'&&t.valueDeclarationIndices.length===1&&use.declarationIndices.length===1?
+      flowContracts.get(t.filePath)?.get(t.symbolId):undefined;
+  });
 
   // Grafo de tareas de aridad arbitraria, no llamadas recursivas:
   // una arista hacia una tarea activa se difiere sin cancelar hermanos.
@@ -201,9 +228,10 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     unit.nodes.set(node,{task:t,role});return t;
   }
   function typePlan(unit:Unit,node:EcmaNode):Plan {
-    const n=cast<TsType|TsMethodSignature|TsAmbientFunctionDeclaration| (EcmaNode<'TsCallSignature'|'TsConstructSignature'>&TsSignature)>(node);
+    const n=cast<TsType|TsMethodSignature|TsAmbientFunctionDeclaration|TsTypePredicate| (EcmaNode<'TsCallSignature'|'TsConstructSignature'>&TsSignature)>(node);
     switch(n.kind) {
       case 'TsKeywordType':return keyword(n.name);
+      case 'TsTypePredicate':return keyword(n.asserts?'void':'boolean');
       case 'TsLiteralType':return literal(n.literal,n.negative);
       case 'TsParenthesizedType':return follow(nodeTask(unit,n.type,'type'),staticFact);
       case 'TsUnionType':case 'TsIntersectionType':
@@ -249,9 +277,43 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       default:return deferred('unsupported-syntax');
     }
   }
+  function predicateParameters(n:RuntimeFunction|TsAmbientFunctionDeclaration| (EcmaNode&TsSignature)) {
+    return n.params.map(p=>{
+      if(p.kind==='TsSignatureParameter')return p.binding.kind==='Identifier'&&p.typeAnnotation&&!p.optional&&!p.rest&&!p.receiver?
+        {name:p.binding.name,annotation:p.typeAnnotation}:null;
+      return p.kind==='Identifier'&&p.typeAnnotation&&!p.optional&&p.name!=='this'?{name:p.name,annotation:p.typeAnnotation}:null;
+    });
+  }
+  function predicateIndex(p:TsTypePredicate,entries:ReturnType<typeof predicateParameters>):number {
+    if(p.parameter.kind!=='Identifier'||entries.some(e=>!e)||!p.type&&!p.asserts)return -1;
+    return entries.findIndex(e=>e?.name===(p.parameter as {name:string}).name);
+  }
+  function predicatePlan(unit:Unit,n:RuntimeFunction|(EcmaNode&TsSignature),p:TsTypePredicate,method=false):Plan {
+    const entries=predicateParameters(n),index=predicateIndex(p,entries);
+    if(index<0)return deferred('unsupported-syntax');
+    const deps=entries.map(e=>nodeTask(unit,e!.annotation,'annotation'));
+    if(p.type)deps.push(nodeTask(unit,p.type,'type'));
+    return gather(deps,facts=>{
+      const target=p.type?facts[entries.length].typeId:undefined;
+      if(target!==undefined&&table.assignable(target,facts[index].typeId)!=='yes')return deferred('unsupported-syntax');
+      const predicate:CompatiblePredicate={kind:p.asserts?(p.type?'asserts-is':'asserts-truthy'):'is',parameterIndex:index,...(target===undefined?{}:{typeId:target})};
+      return table.fact(table.signature('function',entries.map((_,i)=>({typeId:facts[i].typeId,optional:false,rest:false})),
+        table.keyword(p.asserts?'void':'boolean'),method,false,predicate));
+    });
+  }
+  function flowPlan(unit:Unit,n:EcmaNode,binding:Task):Plan {
+    const state=unit.flow.uses.get(n),keys=flowTargets(state);
+    const targets=keys.map(key=>unit.flow.targets.get(key)!);
+    return gather([binding,...targets.map(t=>nodeTask(unit,t.node,'expression'))],facts=>{
+      const resolved=new Map(keys.map((key,i)=>[key,{contract:targets[i].kind,type:table.types[facts[i+1].typeId]}] as const));
+      return refineCompatibleFlow(table,readFact(facts[0]),state,key=>resolved.get(key));
+    });
+  }
   function signaturePlan(unit:Unit,n:EcmaNode&TsSignature):Plan {
     if(n.typeParameters)return deferred('generic');
-    if(!n.returnType||n.returnType.kind==='TsTypePredicate'||n.params.some(p=>p.receiver||p.binding.kind!=='Identifier'||!p.typeAnnotation))
+    if(n.returnType?.kind==='TsTypePredicate')return n.kind==='TsConstructorType'||n.kind==='TsConstructSignature'?deferred('unsupported-syntax'):
+      predicatePlan(unit,n,n.returnType,n.kind==='TsMethodSignature');
+    if(!n.returnType||n.params.some(p=>p.receiver||p.binding.kind!=='Identifier'||!p.typeAnnotation))
       return deferred('unsupported-syntax');
     const deps=[...n.params.map(p=>nodeTask(unit,p.typeAnnotation!,'annotation')),nodeTask(unit,n.returnType,'type')];
     const construct=n.kind==='TsConstructorType'||n.kind==='TsConstructSignature';
@@ -283,7 +345,9 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
   }
   function runtimePlan(unit:Unit,n:RuntimeFunction,contextual=false):Plan {
     if(n.typeParameters)return deferred('generic');
-    if(n.async||('generator' in n&&n.generator)||n.returnType?.type.kind==='TsTypePredicate')return deferred('unsupported-syntax');
+    if(n.async||('generator' in n&&n.generator))return deferred('unsupported-syntax');
+    if(n.returnType?.type.kind==='TsTypePredicate')return predicatePlan(unit,n,n.returnType.type,
+      ['ObjectMethod','MethodDefinition'].includes(unit.positions.get(n)?.parent?.kind??''));
     const params=n.params.map(p=>task(()=>parameterPlan(unit,p)));
     // Los retornos frescos conservan su forma literal durante una
     // asignación contextual; el hecho de expresión independiente ensancha.
@@ -523,12 +587,12 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
             (root.status==='resolved'||root.status==='deferred-alias')) {
             const s=unit.module.binding.symbols[root.symbolId];
             const binding=root.status==='deferred-alias'?symbolTask(unit,s,'value'):selected(unit,s,'value',root.declarationIndices);
-            return follow(binding,f=>refineCompatibleFlow(table,readFact(f),unit.flow.uses.get(n)));
+            return flowPlan(unit,n,binding);
           }
         }
         if(n.kind==='MemberExpression'&&(!use||use.resolution.status==='deferred-member'))return memberPlan(unit,n);
         const plan=reference(unit,use,'value');
-        return 'dependencies' in plan?follow(plan.dependencies[0],f=>refineCompatibleFlow(table,readFact(f),unit.flow.uses.get(n))):plan;
+        return 'dependencies' in plan?flowPlan(unit,n,plan.dependencies[0]):plan;
       }
       case 'ConditionalExpression':return gather([nodeTask(unit,n.consequent,'expression'),nodeTask(unit,n.alternate,'expression')],([a,b])=>{
         // Los brazos ya leen sus propios hechos de flujo. No ensanchar
@@ -823,7 +887,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     }
   }
   function checkReturn(unit:Unit,n:RuntimeFunction,source:EcmaExpression|undefined,at:EcmaRange):void {
-    if(!n.returnType||n.typeParameters||n.async||('generator' in n&&n.generator)||n.returnType.type.kind==='TsTypePredicate')return;
+    if(!n.returnType||n.typeParameters||n.async||('generator' in n&&n.generator))return;
     const target=evaluate(nodeTask(unit,n.returnType,'annotation'));
     const from=source?evaluate(contextTask(unit,source,'check')):keyword('undefined');
     compareFact(unit,at,source&&directParameter(unit,n,source)?staticFact(from):from,target,'return');
@@ -894,7 +958,16 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     }
   }
   for(const unit of units.values())for(const {node,owner,parent,key} of unit.visits) {
-    if(classes.has(node.kind))checkClass(unit,cast<ClassNode>(node));
+    if(node.kind==='TsTypePredicate'&&parent){
+      const predicate=cast<TsTypePredicate>(node);
+      const signature=parent.kind==='TsTypeAnnotation'?unit.positions.get(parent)?.parent:parent;
+      if(signature&&Array.isArray(signature.params)&&!signature.typeParameters&&predicate.type){
+        const entries=predicateParameters(cast<RuntimeFunction|(EcmaNode&TsSignature)>(signature)),index=predicateIndex(predicate,entries);
+        if(index>=0)compareFact(unit,predicate.type,evaluate(nodeTask(unit,predicate.type,'type')),
+          evaluate(nodeTask(unit,entries[index]!.annotation,'annotation')),'predicate');
+      }
+    }
+    else if(classes.has(node.kind))checkClass(unit,cast<ClassNode>(node));
     else if(node.kind==='PropertyDefinition') {
       const m=cast<EcmaPropertyDefinition>(node);
       if(m.typeAnnotation&&m.value)check(unit,m.value,nodeTask(unit,m.typeAnnotation,'annotation'),'initializer');

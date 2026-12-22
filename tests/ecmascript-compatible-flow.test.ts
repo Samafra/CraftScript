@@ -335,3 +335,72 @@ it('I.5.D: límite de copias de finally conserva estado opaco y destinos',()=>{
   assert.equal(type(p,'bounded').kind,'deferred');assert.deepEqual(p.diagnostics,[]);
   for(const e of g.edges)assert.ok(g.blocks[e.from]&&g.blocks[e.to]);
 });
+
+it('I.5.E: predicados, asserts, instanceof e in frente a TS 7.0.2',()=>{
+  const source=[
+    'function isText(v:unknown):v is string{return typeof v==="string";}',
+    'function f0(x:string|number){if(isText(x)){const bad:number=x;}else{const bad2:string=x;}}',
+    'declare function assertText(v:unknown):asserts v is string;',
+    'function f1(x:unknown){assertText(x);const bad:number=x;}',
+    'declare function assertPresent(v:unknown):asserts v;',
+    'function f2(x:string|null){assertPresent(x);const bad:number=x;}',
+    'class A{a:number=1;}class B{b:string="x";}',
+    'function f3(x:A|B){if(x instanceof A){const bad:string=x.a;}else{const bad:number=x.b;}}',
+    'function f4(x:unknown){if(x instanceof A){const bad:string=x.a;}}',
+    'function f5(x:{a:number}|{b:string}){if("a" in x){const bad:string=x.a;}else{const bad:number=x.b;}}',
+    'function invalid(x:number):x is string{return true;}',
+    'function wrong(x:unknown):x is string{return 1;}',
+  ].join('\n');
+  const dir=mkdtempSync(join(tmpdir(),'craft-i5e-'));
+  try{
+    const path=join(dir,'main.mts');writeFileSync(path,source);
+    const ts=spawnSync(process.execPath,[resolve('node_modules/typescript/bin/tsc'),'--ignoreConfig','--strict','--noEmit','--target','es2022','--module','nodenext','--pretty','false',path],{cwd:dir,encoding:'utf8',timeout:25000});
+    assert.ifError(ts.error);assert.equal(ts.status,1,ts.stdout+ts.stderr);
+    const lines=(ts.stdout+ts.stderr).split('\n').filter(l=>/error TS(2322|2677):/.test(l)).map(l=>Number(l.match(/\((\d+),/)?.[1]));
+    const p=project(source);
+    assert.deepEqual(errors(p).map(d=>d.line),lines,ts.stdout);
+    assert.equal(p.diagnostics.length,lines.length);assert.equal(lines.length,11);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+it('I.5.E: contrato canónico, índice de parámetro y retorno boolean/void',()=>{
+  const p=project('declare function test(n:number,x:unknown):x is string;declare function confirm(x:unknown):asserts x is string;declare function present(x:unknown):asserts x;function f(y:unknown){if(test(1,y)){const text=y;}}');
+  for(const [name,kind,index,ret] of [['test','is',1,'boolean'],['confirm','asserts-is',0,'void'],['present','asserts-truthy',0,'void']] as const){
+    const t=type(p,name);assert.equal(t.kind,'function');if(t.kind==='function'){
+      assert.equal(t.predicate?.kind,kind);assert.equal(t.predicate?.parameterIndex,index);
+      assert.ok(Object.isFrozen(t.predicate));assert.equal(p.types[t.returnTypeId].kind,'keyword');
+      assert.equal((p.types[t.returnTypeId] as {name?:string}).name,ret);
+    }
+  }
+  keyword(p,'text','string');assert.deepEqual(p.diagnostics,[]);
+  assert.equal(JSON.stringify(p),JSON.stringify(analyzeCompatibleTypes(p.semanticProject)));
+});
+it('I.5.E: negación, cortocircuito y salida anticipada',()=>{
+  const p=project('declare function isText(v:unknown):v is string;function f(v:string|number){if(!isText(v))return;const text=v;}function g(v:string|number){if(isText(v)&&typeof v==="string"){const both=v;}}');
+  keyword(p,'text','string');keyword(p,'both','string');
+  assert.deepEqual(p.diagnostics,[]);
+});
+it('I.5.E: assertion normal, catch opaco y efectos posteriores',()=>{
+  const p=project('declare function assertText(v:unknown):asserts v is string;function f(v:unknown){try{assertText(v);const text=v;}catch(e){const uncertain=v;}}function g(v:unknown){assertText(v);external();const later=v;}');
+  keyword(p,'text','string');for(const n of ['uncertain','later'])assert.equal(type(p,n).kind,'deferred');
+  assert.ok(p.modules[0].flows.some(g=>g.edges.some(e=>e.kind==='exception')));
+  assert.deepEqual(p.diagnostics,[]);
+});
+it('I.5.E: instanceof con herencia y unknown',()=>{
+  const p=project('class Base{a:number=1;}class Sub extends Base{b:string="x";}function f(v:Base){if(v instanceof Sub){const text=v.b;}}function g(v:unknown){if(v instanceof Base){const number=v.a;}}');
+  keyword(p,'text','string');keyword(p,'number','number');assert.deepEqual(p.diagnostics,[]);
+});
+it('I.5.E: guardas in con propiedades opcionales o no declaradas',()=>{
+  const p=project('function f(v:{a?:number}|{b:string}){if("a" in v){const present=v;}else{const absent=v;}}function g(v:{a:number}){if("notListed" in v){const uncertain=v;}}');
+  assert.equal(type(p,'present').kind,'object');assert.equal(type(p,'absent').kind,'deferred');assert.equal(type(p,'uncertain').kind,'deferred');assert.deepEqual(p.diagnostics,[]);
+});
+it('I.5.E: no se aplican contratos inválidos o llamadas indirectas',()=>{
+  const p=project('declare function invalid(v:number):v is string;function f(v:number){if(invalid(v)){const uncertain=v;}}function g(v:unknown,test:(x:unknown)=>x is string){if(test(v)){const indirect=v;}}');
+  for(const n of ['uncertain','indirect'])assert.equal(type(p,n).kind,'deferred');
+  assert.equal(errors(p).length,1);assert.equal(errors(p)[0].operation,'predicate');
+});
+it('I.5.E: identidad de contrato y clase a través de import ESM renombrado',()=>{
+  const dep=resolve('virtual','i5a','dep.csc');
+  const p=compiler.checkTypesProject(file,new Map([[file,'import {isText as test, assertText as ensure, A as Model} from "./dep.csc";function f(v:string|number){if(test(v)){const text=v;}}function g(v:unknown){ensure(v);const asserted=v;}function h(v:unknown){if(v instanceof Model){const member=v.a;}}'],[dep,'export declare function isText(v:unknown):v is string;export declare function assertText(v:unknown):asserts v is string;export class A{a:number=1;}']]));
+  for(const n of ['text','asserted'])keyword(p,n,'string');keyword(p,'member','number');
+  assert.deepEqual(p.diagnostics,[]);
+});

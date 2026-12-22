@@ -151,7 +151,14 @@ function assertClosed(p:CompatibleTypeProject,sourceMap:Record<string,string>) {
       case 'union':case 'intersection':assert.ok(Object.isFrozen(t.members));t.members.forEach(m=>edge(id,m));break;
       case 'array':edge(id,t.elementTypeId);break;
       case 'tuple':assert.ok(Object.isFrozen(t.elements));for(const e of t.elements){assert.ok(Object.isFrozen(e));edge(id,e.typeId);}break;
-      case 'function':case 'constructor':assert.ok(Object.isFrozen(t.parameters));for(const e of t.parameters){assert.ok(Object.isFrozen(e));edge(id,e.typeId);}edge(id,t.returnTypeId);break;
+      case 'function':case 'constructor':assert.ok(Object.isFrozen(t.parameters));for(const e of t.parameters){assert.ok(Object.isFrozen(e));edge(id,e.typeId);}edge(id,t.returnTypeId);
+        if(t.predicate){
+          assert.equal(t.kind,'function');assert.ok(Object.isFrozen(t.predicate));
+          assert.ok(t.parameters[t.predicate.parameterIndex]);
+          if(t.predicate.typeId!==undefined)edge(id,t.predicate.typeId);
+          else assert.equal(t.predicate.kind,'asserts-truthy');
+        }
+        break;
       case 'object':assert.ok(Object.isFrozen(t.properties));for(const e of t.properties){assert.ok(Object.isFrozen(e));edge(id,e.typeId);}
         if(t.callSignatureId!==undefined){edge(id,t.callSignatureId);assert.equal(p.types[t.callSignatureId].kind,'function');}
         if(t.constructSignatureId!==undefined){edge(id,t.constructSignatureId);assert.equal(p.types[t.constructSignatureId].kind,'constructor');}
@@ -236,4 +243,11 @@ it('I.4.I: paridad API/CLI JSON, orden y strict-local sin alterar el checker his
     }
     assert.equal(run().status,0);
   }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+it('I.5.E: grafo cerrado de firmas con predicado, aliases y afirmaciones',()=>{
+  const sources={'main.csc':'type Test=(v:unknown)=>v is string;declare function test(v:unknown):v is string;declare function confirm(v:unknown):asserts v is string;declare function present(v:unknown):asserts v;function f(v:unknown){if(test(v)){const text=v;}}'};
+  const p=project(sources);assert.deepEqual(p.diagnostics,[]);assertClosed(p,sources);
+  assert.equal(symbolId(p,'Test'),symbolId(p,'test','value'));
+  assert.equal(JSON.stringify(p),JSON.stringify(analyzeCompatibleTypes(p.semanticProject)));
 });

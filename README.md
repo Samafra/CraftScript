@@ -1778,6 +1778,29 @@ la destructuración de catch ni su validación de anotaciones generales.
 Se limitan las copias de finally a 64 por propietario, con diferimiento
 cuando se agota el presupuesto. El modo habitual sigue intacto.
 
+### Predicados de tipo y guardas avanzadas (I.5.E)
+
+El checker optativo conserva los contratos explícitos `v is T`,
+`asserts v is T` y `asserts v` en la firma. Comprueba que el tipo
+del predicado sea compatible con el parámetro y los retornos conocidos
+con boolean/void. Una llamada directa a una declaración inequívoca
+refina el argumento simple en las ramas del predicado o en la
+continuación normal de la afirmación. Las excepciones conservan su
+arista opaca. No se demuestra la veracidad del cuerpo del predicado.
+
+`instanceof` refina frente a clases conocidas no genéricas;
+`in` separa variantes de registros por propiedades literales
+declaradas, conservando las opcionales en ambos caminos. Los
+solapamientos ambiguos, propiedades no listadas, contratos indirectos,
+sobrecargas, genéricos, capturas mutables y efectos sin modelar
+se difieren. El modo habitual de compilación sigue intacto.
+
+```bash
+npm run build
+node examples/guardas-avanzadas-compatible/inspect.mjs
+node build/cli.js run examples/guardas-avanzadas-compatible/main.csc
+```
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

@@ -1,18 +1,26 @@
 import type { SemanticModule } from '../binder/semantic-model.js';
-import type { EcmaNode, EcmaExpression, EcmaStatement, EcmaRange, EcmaVariableDeclarator, EcmaWhile, EcmaDoWhile, EcmaFor, EcmaForIn, EcmaForOf, EcmaSwitch, EcmaParameter, EcmaTry, EcmaCatchClause } from '../parser/ecmascript-ast.js';
-import type { CompatibleFlowGraph, CompatibleFlowBlock, CompatibleFlowEdge, CompatibleFlowLoop, CompatibleTypeFact } from './compatible-type-model.js';
+import type { EcmaNode, EcmaExpression, EcmaStatement, EcmaRange, EcmaVariableDeclarator, EcmaWhile, EcmaDoWhile, EcmaFor, EcmaForIn, EcmaForOf, EcmaSwitch, EcmaParameter, EcmaTry, EcmaCatchClause, EcmaCall } from '../parser/ecmascript-ast.js';
+import type { CompatibleFlowGraph, CompatibleFlowBlock, CompatibleFlowEdge, CompatibleFlowLoop, CompatibleTypeFact, CompatibleType } from './compatible-type-model.js';
 import type { createCompatibleTypeTable } from './compatible-types.js';
 
 type Table=ReturnType<typeof createCompatibleTypeTable>;
 type Primitive='number'|'string'|'boolean'|'bigint'|'symbol'|'undefined';
 type LiteralValue={name:Primitive|'null';value?:string|number|boolean};
 type GuardValue={kind:'typeof';name:Primitive}|({kind:'literal'|'assignment'}&LiteralValue)|
-  ({kind:'discriminant';property:string}&LiteralValue)|{kind:'truthy'}|{kind:'barrier'}|{kind:'fresh'};
+  ({kind:'discriminant';property:string}&LiteralValue)|{kind:'truthy'}|{kind:'barrier'}|{kind:'fresh'}|{kind:'available'}|
+  {kind:'predicate';target:number}|{kind:'instanceof';target:number}|{kind:'in';property:string};
 interface Guard {symbol:number;value:GuardValue;positive:boolean}
 type Guards=readonly Guard[];
 /** Disyunción acotada de caminos: undefined es el estado opaco, no un
  * camino imposible. Cada fila es una conjunción ordenada de restricciones. */
 type State=readonly Guards[]|undefined;
+export type FlowContract={kind:'predicate'|'assertion';index:number;arity:number}|{kind:'class'};
+interface FlowTarget {kind:'predicate'|'instanceof';node:EcmaExpression}
+type ResolvedTarget={contract:FlowTarget['kind'];type:CompatibleType};
+export function flowTargets(state:State):number[]{
+  return [...new Set(state?.flatMap(row=>row.flatMap(g=>g.value.kind==='predicate'||g.value.kind==='instanceof'?[g.value.target]:[]))??[])];
+}
+
 const initial:State=[[]];
 const maxPaths=32,maxGuards=64;
 interface Path {block:number;state:State}
@@ -47,8 +55,8 @@ function constrain(state:State,guard:Guard,replace=false):State {
   const rows=state.map(row=>{
     // Catch starts a fresh lexical binding, not a fresh state for
     // mutable outer values whose effective types are unknown.
-    if(row.some(g=>g.value.kind==='barrier')&&!row.some(g=>g.symbol===guard.symbol&&g.value.kind==='fresh'))return row;
-    const prior=replace?row.filter(g=>g.symbol!==guard.symbol||g.value.kind==='fresh'):row;
+    if(row.some(g=>g.value.kind==='barrier')&&!row.some(g=>g.symbol===guard.symbol&&(g.value.kind==='fresh'||g.value.kind==='available')))return row;
+    const prior=replace?row.filter(g=>g.symbol!==guard.symbol||g.value.kind==='fresh'||g.value.kind==='available'):row;
     return prior.some(g=>g.symbol===guard.symbol&&g.positive===guard.positive&&JSON.stringify(g.value)===JSON.stringify(guard.value))?prior:[...prior,guard];
   });
   return rows.some(row=>row.length>maxGuards)?undefined:rows;
@@ -56,7 +64,7 @@ function constrain(state:State,guard:Guard,replace=false):State {
 
 /** CFG estructurado con evaluación por caminos, identidades léxicas y
  * barreras conservadoras para efectos y construcciones aún no modelados. */
-export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:EcmaNode;owner:EcmaNode;parent?:EcmaNode}[]) {
+export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:EcmaNode;owner:EcmaNode;parent?:EcmaNode}[],contractOf:(node:EcmaExpression)=>FlowContract|undefined) {
   const localOwners=new Map<number,EcmaNode>(),mutable=new Set<number>(),numeric=new Set<number>();
   for(const {node,owner,parent} of visits) {
     if(node.kind!=='Identifier')continue;
@@ -78,7 +86,18 @@ export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:
     localOwners.set(id,owner);
     if(d[0].kind!=='const')mutable.add(id);
   }
-  const uses=new WeakMap<EcmaNode,State>(),graphs:CompatibleFlowGraph[]=[];
+  const captured=new Set<number>();
+  for(const {node,owner} of visits)if(node.kind==='Identifier'){
+    const id=module.binding.referenceOf(node)?.symbolId;
+    if(id!==undefined&&id!==null&&mutable.has(id)&&localOwners.get(id)!==owner)captured.add(id);
+  }
+  const uses=new WeakMap<EcmaNode,State>(),graphs:CompatibleFlowGraph[]=[],targets=new Map<number,FlowTarget>();
+  const targetIds=new WeakMap<EcmaNode,number>();
+  function target(kind:FlowTarget['kind'],node:EcmaExpression):number {
+    const prior=targetIds.get(node);if(prior!==undefined)return prior;
+    const id=targets.size;targetIds.set(node,id);targets.set(id,{kind,node});return id;
+  }
+
   for(const {node} of visits) {
     if(node.kind!=='Program'&&!functions.has(node.kind))continue;
     const owner=node as RuntimeOwner;
@@ -161,8 +180,56 @@ export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:
       const id=symbol(target);
       if(id!==undefined)return {symbol:id,value,positive};
     }
+    function effectSymbol(n:EcmaExpression):number|undefined {
+      n=unwrap(n);const id=n.kind==='Identifier'?symbol(n):undefined;
+      return id!==undefined&&!captured.has(id)?id:undefined;
+    }
+    function callProof(n:EcmaCall,assertion:boolean):Guard|undefined {
+      if(n.optional||n.typeArguments||n.callee.kind!=='Identifier')return;
+      const contract=contractOf(n.callee);
+      if(!contract||contract.kind!==(assertion?'assertion':'predicate')||n.arguments.length!==contract.arity)return;
+      if(n.arguments.some(a=>a.kind!=='Identifier'&&a.kind!=='Literal'))return;
+      const a=n.arguments[contract.index];if(!a||a.kind==='SpreadElement')return;
+      const id=effectSymbol(a);if(id!==undefined)return {symbol:id,value:{kind:'predicate',target:target('predicate',n.callee)},positive:true};
+    }
+    function effectGuard(n:EcmaExpression):Guard|undefined {
+      if(n.kind==='CallExpression')return callProof(n,false);
+      if(n.kind!=='BinaryExpression')return;
+      if(n.operator==='instanceof'&&n.right.kind==='Identifier'&&contractOf(n.right)?.kind==='class'){
+        const id=effectSymbol(n.left);if(id!==undefined)return {symbol:id,value:{kind:'instanceof',target:target('instanceof',n.right)},positive:true};
+      }
+      if(n.operator==='in'&&n.left.kind==='Literal'&&n.left.literalKind==='string'){
+        const property=String(n.left.value),id=effectSymbol(n.right);
+        if(id!==undefined&&!['constructor','prototype','__proto__','toString','valueOf','toLocaleString','hasOwnProperty','isPrototypeOf','propertyIsEnumerable','__defineGetter__','__defineSetter__','__lookupGetter__','__lookupSetter__'].includes(property))
+          return {symbol:id,value:{kind:'in',property},positive:true};
+      }
+    }
+    function effectful(g:Guard|undefined):boolean {
+      return !!g&&['predicate','instanceof','in'].includes(g.value.kind);
+    }
+    function restrict(state:State,id:number):State {
+      // The contract is about this argument only. Do not recover
+      // facts for other bindings after a call/trap or opaque path.
+      return state?.map(row=>{
+        if(row.some(g=>g.value.kind==='barrier')&&!row.some(g=>g.symbol===id&&(g.value.kind==='fresh'||g.value.kind==='available')))return row;
+        return [...row.filter(g=>g.symbol===id&&g.value.kind!=='available'),{symbol:-1,value:{kind:'barrier'},positive:true},
+          {symbol:id,value:{kind:'available'},positive:true}];
+      });
+    }
+    function evaluateProof(n:EcmaExpression,p:Ingress,proof:Guard,depth:number):Path {
+      let current:Path=p;
+      if(n.kind==='CallExpression'){
+        current=expression(n.callee,p,depth+1);
+        for(const arg of n.arguments)if(arg.kind!=='SpreadElement')current=expression(arg,next(current),depth+1);
+      }else if(n.kind==='BinaryExpression'){
+        current=expression(n.left,p,depth+1);current=expression(n.right,next(current),depth+1);
+      }
+      const result=potential(n,current);
+      return {...result,state:restrict(result.state,proof.symbol)};
+    }
     function guard(n:EcmaExpression):Guard|undefined {
       n=unwrap(n);
+      const effect=effectGuard(n);if(effect)return effect;
       if(n.kind==='Identifier'){
         const id=symbol(n);return id===undefined?undefined:{symbol:id,value:{kind:'truthy'},positive:true};
       }
@@ -171,7 +238,7 @@ export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:
     }
     function record(n:EcmaNode,state:State):void {
       const id=symbol(n);if(dryDepth||id===undefined)return;
-      const rows=state?.map(row=>row.filter(g=>g.symbol===id&&g.value.kind!=='barrier'));
+      const rows=state?.map(row=>row.filter(g=>g.symbol===id&&g.value.kind!=='barrier'&&g.value.kind!=='available'));
       // Finally may be visited with several pending completions. A use
       // must be valid in all copies, including those with an opaque state.
       uses.set(n,uses.has(n)?merge([uses.get(n),rows]):rows);
@@ -224,7 +291,7 @@ export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:
       const proof=depth<128?guard(n):undefined;
       // Una comparación directa de discriminante no requiere tipar toda
       // la propiedad como expresión; la prueba se verifica sobre la unión.
-      const evaluated=proof?.value.kind==='discriminant'?potential(n,step(p,'expression',n)):expression(n,p,depth+1);
+      const evaluated=proof&&effectful(proof)?evaluateProof(n,p,proof,depth):proof?.value.kind==='discriminant'?potential(n,step(p,'expression',n)):expression(n,p,depth+1);
       const testBlock=step(next(evaluated),'condition',n);
       // Una lectura de propiedad no prueba nada sobre otros bindings
       // (puede ser un getter); conservar solo las restricciones del receptor.
@@ -521,9 +588,15 @@ export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:
             else current={...current,state:current.state?.map(row=>row.filter(g=>g.symbol!==id))};
           }
         }
-      } else if(n.kind==='ExpressionStatement')current=expression(n.expression,next(current));
+      } else if(n.kind==='ExpressionStatement'){
+        const e=unwrap(n.expression),proof=e.kind==='CallExpression'?callProof(e,true):undefined;
+        if(proof){
+          current=evaluateProof(e,next(current),proof,depth);
+          current={...current,state:constrain(current.state,proof)};
+        }else current=expression(n.expression,next(current));
+      }
       else if(n.kind==='ReturnStatement'||n.kind==='ThrowStatement') {if(n.argument)current=expression(n.argument,next(current));}
-      else if(!['EmptyStatement','FunctionDeclaration','TsTypeAliasDeclaration','TsInterfaceDeclaration','ImportDeclaration','ExportAllDeclaration','ExportNamedDeclaration','TsFunctionOverloadDeclaration'].includes(n.kind)) {
+      else if(!['EmptyStatement','FunctionDeclaration','TsTypeAliasDeclaration','TsInterfaceDeclaration','ImportDeclaration','ExportAllDeclaration','ExportNamedDeclaration','TsFunctionOverloadDeclaration','TsAmbientFunctionDeclaration','TsAmbientVariableDeclaration'].includes(n.kind)) {
         return opaque(n,next(current));
       }
       const block=step(next(current),kind,n);
@@ -539,13 +612,13 @@ export function buildCompatibleFlow(module:SemanticModule,visits:readonly {node:
     if(end)connect(end.block,exit,'next');
     graphs.push(Object.freeze({id:graphs.length,ownerKind:node.kind,range:range(node),entry,exit,complete,blocks:Object.freeze(blocks),edges:Object.freeze(edges),loops:Object.freeze(loops)}));
   }
-  return {graphs:Object.freeze(graphs),uses};
+  return {graphs:Object.freeze(graphs),uses,targets};
 }
 
 /** El refinamiento no altera la declaración. Si una alternativa o camino
  * no puede calcularse, conservar el hecho anterior. Descartar caminos
  * contradictorios solo si queda otro representable; nunca emitir never aquí. */
-export function refineCompatibleFlow(table:Table,fact:CompatibleTypeFact,state:State):CompatibleTypeFact {
+export function refineCompatibleFlow(table:Table,fact:CompatibleTypeFact,state:State,resolve:(key:number)=>ResolvedTarget|undefined=()=>undefined):CompatibleTypeFact {
   if(!state?.some(row=>row.length))return fact;
   // A fresh unknown catch variable with no intervening opaque path or
   // predicate really is unknown, not an unspecified effective type.
@@ -553,8 +626,72 @@ export function refineCompatibleFlow(table:Table,fact:CompatibleTypeFact,state:S
   if(declared.kind==='keyword'&&declared.name==='unknown'&&state.every(row=>row.length===1&&row[0].value.kind==='fresh'))
     return table.fact(fact.typeId);
   const literalId=(v:LiteralValue)=>v.name==='null'||v.name==='undefined'?table.keyword(v.name):table.literal(v.name as 'number'|'string'|'boolean'|'bigint',v.value!);
+  function primitiveName(t:CompatibleType):string|undefined {
+    if(t.kind==='literal')return t.literalKind;
+    if(t.kind==='keyword'&&['number','string','boolean','bigint','symbol','null','undefined'].includes(t.name))return t.name;
+  }
+  function disjoint(a:number,b:number):boolean {
+    const x=table.types[a],y=table.types[b],px=primitiveName(x),py=primitiveName(y);
+    if(px&&py)return px!==py||x.kind==='literal'&&y.kind==='literal'&&a!==b;
+    if(px&&(y.kind==='class-instance'||y.kind==='class-constructor'||y.kind==='array'||y.kind==='tuple'||y.kind==='function')||
+      py&&(x.kind==='class-instance'||x.kind==='class-constructor'||x.kind==='array'||x.kind==='tuple'||x.kind==='function'))return true;
+    if(px==='null'||px==='undefined')return ['object','class-instance','array','tuple','function','class-constructor'].includes(y.kind);
+    if(py==='null'||py==='undefined')return ['object','class-instance','array','tuple','function','class-constructor'].includes(x.kind);
+    if(x.kind==='object'&&y.kind==='object')return x.properties.some(p=>{
+      const q=y.properties.find(q=>q.name===p.name);
+      return !!q&&!p.optional&&!q.optional&&table.types[p.typeId].kind==='literal'&&table.types[q.typeId].kind==='literal'&&p.typeId!==q.typeId;
+    });
+    return false;
+  }
+  function typed(id:number,target:number,positive:boolean,instance:boolean):number|null|undefined {
+    const s=table.types[id],t=table.types[target];
+    if(s.kind==='deferred'||t.kind==='deferred'||s.kind==='intersection'||t.kind==='intersection'||
+      [s,t].some(x=>x.kind==='keyword'&&['any','void','never'].includes(x.name)))return;
+    if(s.kind==='keyword'&&s.name==='unknown')return positive?target:id;
+    const sources=s.kind==='union'?s.members:[id],destinations=t.kind==='union'?t.members:[target],out:number[]=[];
+    for(const a of sources){
+      const x=table.types[a],whole=table.assignable(a,target);
+      if(instance&&t.kind==='class-instance'){
+        if(x.kind==='class-instance'){
+          if(!table.derivesFrom(a,t.classId)&&!table.derivesFrom(target,x.classId)&&
+            (table.assignable(a,target)!=='no'||table.assignable(target,a)!=='no'))return;
+        }else if(!primitiveName(x)&&!(x.kind==='keyword'&&x.name==='object'))return;
+      }
+      if(!positive){
+        if(instance&&x.kind==='class-instance'&&t.kind==='class-instance'){
+          if(!table.derivesFrom(a,t.classId))out.push(a);
+        }else if(whole!=='yes')out.push(a);
+        continue;
+      }
+      for(const b of destinations){
+        const y=table.types[b];
+        if(instance&&x.kind==='class-instance'&&y.kind==='class-instance'){
+          if(table.derivesFrom(a,y.classId)){out.push(a);continue;}
+          if(table.derivesFrom(b,x.classId)){out.push(b);continue;}
+          // Unrelated nominal classes are filtered only in a union
+          // containing a known candidate, not when an intersection
+          // would be necessary.
+          if(s.kind==='union'&&s.members.some(m=>table.types[m].kind==='class-instance'&&table.derivesFrom(m,y.classId))&&
+            table.assignable(a,b)==='no'&&table.assignable(b,a)==='no')continue;
+          return;
+        }
+        if(table.assignable(a,b)==='yes'){out.push(a);continue;}
+        if(table.assignable(b,a)==='yes'){out.push(b);continue;}
+        if(!disjoint(a,b))return;
+      }
+    }
+    return out.length?table.union(out):null;
+  }
   function apply(id:number,g:Guard):number|null|undefined {
-    const v=g.value;if(v.kind==='barrier'||v.kind==='fresh')return id;
+    const v=g.value;if(v.kind==='barrier'||v.kind==='fresh'||v.kind==='available')return id;
+    if(v.kind==='predicate'||v.kind==='instanceof'){
+      const resolved=resolve(v.target);if(!resolved||resolved.contract!==v.kind)return;
+      const t=resolved.type;
+      if(v.kind==='instanceof')return t.kind==='class-constructor'?typed(id,t.instanceTypeId,g.positive,true):undefined;
+      if(t.kind!=='function'||!t.predicate)return;
+      if(t.predicate.kind==='asserts-truthy')return apply(id,{...g,value:{kind:'truthy'}});
+      return t.predicate.typeId===undefined?undefined:typed(id,t.predicate.typeId,g.positive,false);
+    }
     const t=table.types[id],members=t.kind==='union'?t.members:[id],out:number[]=[];
     for(const m of members) {
       const type=table.types[m];
@@ -571,6 +708,17 @@ export function refineCompatibleFlow(table:Table,fact:CompatibleTypeFact,state:S
           else if(['number','string','bigint','symbol'].includes(type.name))out.push(m);
           else return;
         }else return;
+        continue;
+      }
+      if(v.kind==='in'){
+        // If no variant lists the property, TS can introduce an
+        // intersection rather than an impossible positive branch.
+        if(!members.some(m=>{const t=table.types[m];return t.kind==='object'&&t.properties.some(p=>p.name===v.property);}))return;
+        // Unlisted-property intersections and prototype/accessor
+        // behavior are not inferred. Optional properties occur in both.
+        if(type.kind!=='object')return;
+        const p=type.properties.find(p=>p.name===v.property);
+        if(p?.optional||g.positive===!!p)out.push(m);
         continue;
       }
       const target=v.kind==='typeof'?table.keyword(v.name):literalId(v);

@@ -24,11 +24,18 @@ export interface CompatibleSignatureParameter {
   readonly optional: boolean;
   readonly rest: boolean;
 }
+/** Contrato explícito de un parámetro, no inferencia del cuerpo. */
+export interface CompatiblePredicate {
+  readonly kind: 'is' | 'asserts-is' | 'asserts-truthy';
+  readonly parameterIndex: number;
+  readonly typeId?: CompatibleTypeId;
+}
 export interface CompatibleSignatureType {
   readonly id: CompatibleTypeId;
   readonly kind: 'function' | 'constructor';
   readonly parameters: readonly CompatibleSignatureParameter[];
   readonly returnTypeId: CompatibleTypeId;
+  readonly predicate?: CompatiblePredicate;
   /** Los métodos usan la excepción de bivarianza de strictFunctionTypes. */
   readonly method: boolean;
   readonly abstract: boolean;
@@ -101,7 +108,7 @@ export interface CompatibleTypeDiagnostic extends CompilerDiagnostic {
   readonly range: Readonly<EcmaRange>;
   readonly sourceTypeId: CompatibleTypeId;
   readonly targetTypeId: CompatibleTypeId;
-  readonly operation: 'initializer' | 'assignment' | 'satisfies' | 'argument' | 'return' | 'parameter-default' | 'implements' | 'extends';
+  readonly operation: 'initializer' | 'assignment' | 'satisfies' | 'argument' | 'return' | 'parameter-default' | 'implements' | 'extends' | 'predicate';
 }
 export interface CompatibleCallDiagnostic extends CompilerDiagnostic {
   readonly code: 'COMPATIBLE_CALL_ARITY' | 'COMPATIBLE_CALL_KIND' | 'COMPATIBLE_ABSTRACT_CONSTRUCT' | 'COMPATIBLE_CONSTRUCTOR_ACCESS';
@@ -125,7 +132,7 @@ export interface CompatibleClassDiagnostic extends CompilerDiagnostic {
   readonly operation: 'member-access' | 'member-write' | 'member-implementation' | 'member-override';
 }
 export type CompatibleTypeOptions = SemanticProjectOptions;
-/** Grafo estructurado del subconjunto I.5.D; IDs locales a cada grafo. */
+/** Grafo estructurado del subconjunto I.5.E; IDs locales a cada grafo. */
 export interface CompatibleFlowBlock {
   readonly id: number;
   readonly kind: 'entry' | 'exit' | 'statement' | 'expression' | 'condition' | 'join' | 'loop' | 'switch' | 'case' | 'try' | 'catch' | 'finally' | 'break' | 'continue' | 'return' | 'throw' | 'opaque';

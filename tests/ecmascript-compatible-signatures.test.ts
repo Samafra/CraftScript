@@ -145,9 +145,13 @@ it('I.4.G: argumentos y retornos de literales estructurales contextualizados',()
   assert.deepEqual(ops(p),['argument']);
 });
 
-it('I.4.G: generic, overload, rest tupla, this y retorno predicado siguen diferidos',()=>{
+it('I.4.G/I.5.E: generic, overload, rest tupla y this siguen diferidos; predicado explícito reconocido',()=>{
   const p=project('type G=<T>(x:T)=>T;type R=(...args:[number,string])=>number;type T=(this:{x:number},n:number)=>number;type P=(x:unknown)=>x is number;interface O{(x:number):number;(x:string):string;}function f(x:number):number;function f(x:string):string;function f(x:any):any{return x;}const a=f(1);');
-  for(const n of ['G','R','T','P','O'])assert.equal(type(p,n).kind,'deferred',n);
+  for(const n of ['G','R','T','O'])assert.equal(type(p,n).kind,'deferred',n);
+  const pred=type(p,'P');assert.equal(pred.kind,'function');if(pred.kind==='function'){
+    assert.equal(pred.predicate?.kind,'is');assert.equal(pred.predicate?.parameterIndex,0);
+    assert.equal(pred.returnTypeId,p.types.find(t=>t.kind==='keyword'&&t.name==='boolean')?.id);
+  }
   assert.equal(type(p,'a','value').kind,'deferred');assert.deepEqual(p.diagnostics,[]);
 });
 

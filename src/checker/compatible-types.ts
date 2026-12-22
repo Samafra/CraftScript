@@ -1,6 +1,6 @@
 import type { TsKeyword } from '../parser/typescript-ast.js';
 import type { CompatibleType, CompatibleTypeId, CompatibleTypeFact, CompatibleDeferredReason, CompatibleAssignability,
-  CompatibleProperty, CompatibleTupleElement, CompatibleSignatureType, CompatibleSignatureParameter, CompatibleClassMember, CompatibleClassInstanceType, CompatibleClassConstructorType } from './compatible-type-model.js';
+  CompatibleProperty, CompatibleTupleElement, CompatiblePredicate, CompatibleSignatureType, CompatibleSignatureParameter, CompatibleClassMember, CompatibleClassInstanceType, CompatibleClassConstructorType } from './compatible-type-model.js';
 
 const keywords: readonly TsKeyword[] = ['any','unknown','never','void','undefined','null','boolean','number','string','bigint','symbol','object'];
 const primitive=new Set<TsKeyword>(['number','string','boolean','bigint','symbol','null','undefined','void']);
@@ -125,13 +125,14 @@ export function createCompatibleTypeTable() {
     return intern('tuple:'+JSON.stringify(frozen)+':'+readonly,id=>({id,kind:'tuple',elements:frozen,readonly}));
   }
   function signature(kind:CompatibleSignatureType['kind'],parameters:readonly CompatibleSignatureParameter[],
-    returnTypeId:number,method=false,abstract=false):number {
-    const unknown=firstDeferred([...parameters.map(p=>p.typeId),returnTypeId]);if(unknown!==undefined)return unknown;
+    returnTypeId:number,method=false,abstract=false,predicate?:CompatiblePredicate):number {
+    const unknown=firstDeferred([...parameters.map(p=>p.typeId),returnTypeId,...(predicate?.typeId===undefined?[]:[predicate.typeId])]);if(unknown!==undefined)return unknown;
     if(parameters.some((p,i)=>p.rest&&(i!==parameters.length-1||types[p.typeId].kind!=='array')))
       return deferred('unsupported-syntax');
     const frozen=Object.freeze(parameters.map(p=>Object.freeze({typeId:p.typeId,optional:p.optional,rest:p.rest})));
-    return intern(kind+':'+JSON.stringify(frozen)+':'+returnTypeId+':'+method+':'+abstract,
-      id=>({id,kind,parameters:frozen,returnTypeId,method,abstract}));
+    const contract=predicate?Object.freeze({...predicate}):undefined;
+    return intern(kind+':'+JSON.stringify(frozen)+':'+returnTypeId+':'+method+':'+abstract+(contract?':'+JSON.stringify(contract):''),
+      id=>({id,kind,parameters:frozen,returnTypeId,method,abstract,...(contract?{predicate:contract}:{})}));
   }
   /** undefined: no hay firma; null: intersección/sobrecarga no resuelta. */
   function signatureOf(id:number,kind:CompatibleSignatureType['kind']):CompatibleSignatureType|undefined|null {
@@ -255,6 +256,9 @@ export function createCompatibleTypeTable() {
         if(from===null)return 'deferred';
         if(!from)return 'no';
         if(from.abstract&&!to.abstract)return 'no';
+        // Comparación entre predicados no idénticos: aún no se certifica
+        // sustitución de contratos ni varianza del tipo estrechado.
+        if(to.predicate)return 'deferred';
         const a=arity(from),b=arity(to);
         // TS admite ignorar argumentos y algunos contratos opcionales;
         // los cruces de aridad opcional/rest se reservan al siguiente modelo.
@@ -437,7 +441,7 @@ export function createCompatibleTypeTable() {
         case 'union':case 'intersection':return '('+t.members.slice(0,20).map(sub).join(t.kind==='union'?' | ':' & ')+(t.members.length>20?' | …':'')+')';
         case 'array':return (t.readonly?'readonly ':'')+sub(t.elementTypeId)+'[]';
         case 'tuple':return (t.readonly?'readonly ':'')+'['+t.elements.slice(0,20).map(e=>sub(e.typeId)+(e.optional?'?':'')).join(', ')+(t.elements.length>20?', …':'')+']';
-        case 'function':case 'constructor':return (t.abstract?'abstract ':'')+(t.kind==='constructor'?'new ':'')+'('+t.parameters.slice(0,20).map((p,i)=>(p.rest?'...':'')+'p'+i+(p.optional?'?':'')+': '+sub(p.typeId)).join(', ')+(t.parameters.length>20?', …':'')+') => '+sub(t.returnTypeId);
+        case 'function':case 'constructor':return (t.abstract?'abstract ':'')+(t.kind==='constructor'?'new ':'')+'('+t.parameters.slice(0,20).map((p,i)=>(p.rest?'...':'')+'p'+i+(p.optional?'?':'')+': '+sub(p.typeId)).join(', ')+(t.parameters.length>20?', …':'')+') => '+(t.predicate?(t.predicate.kind==='is'?'':'asserts ')+'p'+t.predicate.parameterIndex+(t.predicate.typeId===undefined?'':' is '+sub(t.predicate.typeId)):sub(t.returnTypeId));
         case 'class-instance':return t.name;
         case 'class-constructor':return 'typeof '+t.name;
         case 'object':return '{ '+(t.callSignatureId===undefined?'':sub(t.callSignatureId)+'; ')+(t.constructSignatureId===undefined?'':sub(t.constructSignatureId)+'; ')+t.properties.slice(0,20).map(p=>(p.readonly?'readonly ':'')+JSON.stringify(p.name)+(p.optional?'?':'')+': '+sub(p.typeId)).join('; ')+(t.properties.length>20?'; …':'')+' }';

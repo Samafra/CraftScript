@@ -3,7 +3,7 @@ import type { BinderSpace, BinderSymbol } from '../binder/model.js';
 import { resolveCompatibleProject } from '../binder/compatible-project.js';
 import type { SemanticModule, SemanticProject, SemanticResolution, SemanticUse } from '../binder/semantic-model.js';
 import type { CompatibleCompilerHost } from '../compiler/compatible-host.js';
-import type { EcmaNode, EcmaRange, EcmaLiteral, EcmaVariableDeclarator, EcmaVariableDeclaration,
+import type { EcmaNode, EcmaCatchClause, EcmaRange, EcmaLiteral, EcmaVariableDeclarator, EcmaVariableDeclaration,
   EcmaExpression, EcmaAssignment, EcmaParameter, EcmaExportDefaultDeclaration, EcmaArray, EcmaObject, EcmaMember, EcmaDefaultFunctionDeclaration, EcmaFunctionExpression, EcmaArrow, EcmaCall, EcmaNewExpression, EcmaReturn, EcmaDefaultClassDeclaration, EcmaClassExpression, EcmaMethodDefinition, EcmaPropertyDefinition } from '../parser/ecmascript-ast.js';
 import type { TsType, TsTypeAliasDeclaration, TsTypeAnnotation, TsAmbientVariable, TsSignatureParameter, TsSatisfiesExpression, TsInterfaceDeclaration, TsPropertyKey, TsSignature, TsConstructorType, TsAmbientFunctionDeclaration, TsMethodSignature, TsAmbientClassDeclaration, TsClassMethodSignature } from '../parser/typescript-ast.js';
 import type { CompatibleTypeProject, CompatibleTypedModule, CompatibleTypeFact, CompatibleNodeType, CompatibleSymbolType,
@@ -723,7 +723,14 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
   for(const unit of units.values())for(const {node,parent,key} of unit.visits) {
     if(node.kind==='VariableDeclarator'&&parent?.kind==='VariableDeclaration')
       variable(unit,cast<EcmaVariableDeclarator>(node),cast<EcmaVariableDeclaration>(parent).declarationKind);
-    else if(node.kind==='TsTypeAliasDeclaration') {
+    else if(node.kind==='CatchClause') {
+      const n=cast<EcmaCatchClause>(node);
+      if(n.param?.kind==='Identifier')register(unit,n.param,()=>{
+        if(!n.typeAnnotation)return keyword('unknown');
+        const t=n.typeAnnotation.type;
+        return t.kind==='TsKeywordType'&&(t.name==='unknown'||t.name==='any')?keyword(t.name):deferred('unsupported-syntax');
+      });
+    } else if(node.kind==='TsTypeAliasDeclaration') {
       const n=cast<TsTypeAliasDeclaration>(node);
       register(unit,n.id,()=>n.typeParameters?deferred('generic'):follow(nodeTask(unit,n.type,'type'),staticFact));
     } else if(node.kind==='TsInterfaceDeclaration') {
@@ -909,7 +916,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       const use=expressionUse(unit,n.left),target=use?.resolution.target;
       if(use?.resolution.status!=='resolved'||target?.kind!=='symbol'||target.filePath!==unit.module.filePath)continue;
       const symbol=unit.module.binding.symbols[target.symbolId];
-      if(use.declarationIndices.length!==1||!['let','var','parameter'].includes(symbol.declarations[use.declarationIndices[0]].kind))continue;
+      if(use.declarationIndices.length!==1||!['let','var','parameter','catch-parameter'].includes(symbol.declarations[use.declarationIndices[0]].kind))continue;
       // No asignación a imports ni a propiedades: únicamente el binding
       // local mutable en su tipo declarado/inferido, sin narrowing.
       const lexical=unit.module.binding.referenceOf(n.left);

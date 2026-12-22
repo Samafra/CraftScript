@@ -419,6 +419,9 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
 - **I.5.C — Flujo de control estructurado ampliado:** while, do/while,
   for, switch, saltos etiquetados y convergencia acotada; protocolo
   for-in/of, efectos y excepciones aún diferidos.
-- **I.5.D (siguiente propuesta) — Flujo de excepciones y salidas abruptas:**
-  try/catch/finally y propagación conservadora de caminos y estados.
+- **I.5.D — Flujo de excepciones y salidas abruptas:** try/catch/finally,
+  manejo de completaciones y guardas sobre catch unknown/any; efectos
+  y excepciones implícitas aproximados de forma conservadora.
+- **I.5.E (siguiente propuesta) — Predicados de tipo y guardas avanzadas:**
+  predicados de usuario, asserts, instanceof/in y refinamientos acotados.
   Genéricos, sobrecargas e inferencia contextual general se planifican dentro de I.5.

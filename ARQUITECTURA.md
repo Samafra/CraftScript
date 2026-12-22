@@ -1354,6 +1354,27 @@ arista incierta invalida los destinos de control activos. Las
 excepciones y finally todavía no se modelan. Las decisiones siguen
 restringidas al checker compatible optativo.
 
+### 2.43 Regiones excepcionales y completaciones pendientes (I.5.D)
+
+El constructor mantiene una pila independiente de regiones try,
+capturas y finalizadores. La profundidad de la pila de destinos de
+control determina si un salto cruza una región o permanece en un bucle
+interno. Throw busca el catch activo antes de finalizar la región;
+return o un salto exterior se conserva como completación pendiente.
+Las operaciones con efectos en regiones protegidas añaden una arista
+exception de estado opaco. La captura introduce un binding fresco
+unknown/any sin recuperar hipótesis sobre bindings exteriores.
+
+Finally se evalúa por grupos de completación (normal, return, throw,
+break/continue y destino). La salida normal de cada copia reanuda
+su completación pendiente; una salida abrupta nueva la reemplaza.
+El mismo uso AST combina estados de todas las copias. Se limita la
+expansión a 64 copias por propietario; las posteriores se representan
+como opacas y anulan hechos que no son comunes. Las pasadas de bucles
+revocan también las capturas y completaciones especulativas.
+No se certifican efectos runtime generales, tipos del valor lanzado,
+destructuración de catch ni la totalidad de excepciones implícitas.
+
 ## 3. Estructura del Repositorio
 
 ```text

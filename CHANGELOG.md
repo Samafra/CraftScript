@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.5.D: CFG de try/catch/finally, aristas excepcionales, catch unknown/any y guardas léxicas, completaciones normales y abruptas pendientes, sustitución por finally y combinación de hechos por AST. Presupuesto de expansión, contraste TS 7.0.2, API, CLI y paquetes.
+
 - I.5.C: CFG cíclico para while/do/for, punto fijo acotado con informe de convergencia, break/continue y etiquetas; switch con dispatch literal, default, fallthrough y discriminantes. Contadores locales simples, for-in/of estructurales con protocolo diferido y salidas opacas. Contraste TS 7.0.2, API, CLI y paquetes.
 
 - I.5.B: caminos disyuntivos acotados, cortocircuito lógico/coalescencia, negación/truthiness y ternario; actualización por asignación literal, discriminantes obligatorios de registros y unión de caminos. Contraste TS 7.0.2 y paquetes, diferimiento explícito de efectos y valores de expresiones no modelados.

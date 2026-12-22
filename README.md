@@ -1751,6 +1751,33 @@ await y sus refinamientos permanecen diferidos. Try/catch/finally y
 los efectos opacos no certifican saltos: sus posibles salidas se
 representan con aristas opacas. No se activa el checker histórico.
 
+### Flujo de excepciones y salidas pendientes (I.5.D)
+
+El CFG optativo representa `try`, `catch` y `finally`, con aristas
+`throw` para lanzamientos explícitos y `exception` para excepciones
+potenciales dentro de regiones protegidas. La captura busca el
+catch léxico activo; un catch o finally no se captura a sí mismo.
+Los parámetros simples de catch tienen contrato unknown por defecto
+(o any/unknown explícito) y permiten las guardas ya soportadas.
+
+Return, throw y los saltos break/continue que salen de una región
+atraviesan su finally. Una salida abrupta del propio finally sustituye
+la pendiente. Los hechos por uso se combinan entre todas las entradas
+al mismo AST, sin elegir arbitrariamente la última.
+
+```bash
+npm run build
+node examples/flujo-excepciones-compatible/inspect.mjs
+node build/cli.js run examples/flujo-excepciones-compatible/main.csc
+```
+
+El estado exterior de catch se conserva opaco; no se infiere su
+parámetro a partir del valor lanzado. Las excepciones implícitas se
+aproximan conservadoramente, no se analizan todos los efectos runtime,
+la destructuración de catch ni su validación de anotaciones generales.
+Se limitan las copias de finally a 64 por propietario, con diferimiento
+cuando se agota el presupuesto. El modo habitual sigue intacto.
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

@@ -125,16 +125,16 @@ export interface CompatibleClassDiagnostic extends CompilerDiagnostic {
   readonly operation: 'member-access' | 'member-write' | 'member-implementation' | 'member-override';
 }
 export type CompatibleTypeOptions = SemanticProjectOptions;
-/** Grafo estructurado del subconjunto I.5.C; IDs locales a cada grafo. */
+/** Grafo estructurado del subconjunto I.5.D; IDs locales a cada grafo. */
 export interface CompatibleFlowBlock {
   readonly id: number;
-  readonly kind: 'entry' | 'exit' | 'statement' | 'expression' | 'condition' | 'join' | 'loop' | 'switch' | 'case' | 'break' | 'continue' | 'return' | 'throw' | 'opaque';
+  readonly kind: 'entry' | 'exit' | 'statement' | 'expression' | 'condition' | 'join' | 'loop' | 'switch' | 'case' | 'try' | 'catch' | 'finally' | 'break' | 'continue' | 'return' | 'throw' | 'opaque';
   readonly range: Readonly<EcmaRange>;
 }
 export interface CompatibleFlowEdge {
   readonly from: number;
   readonly to: number;
-  readonly kind: 'next' | 'true' | 'false' | 'back' | 'break' | 'continue' | 'return' | 'throw' | 'opaque';
+  readonly kind: 'next' | 'true' | 'false' | 'back' | 'break' | 'continue' | 'return' | 'throw' | 'exception' | 'opaque';
 }
 /** Resultado del punto fijo de un encabezado de bucle. No afirma cuántas
  * iteraciones ejecutará el programa. */

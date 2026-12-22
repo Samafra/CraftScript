@@ -238,7 +238,8 @@ it('I.5.C: for-in/of y efectos opacos no certifican tipos ni saltos inexistentes
   const p=project('function f(x:number|string,arr:number[]){for(const i of arr){if(typeof x==="number"){const a=x;}continue;}const after=x;}function g(x:number|string){while(typeof x==="number"){try{break;}finally{}return;}const b=x;}function h(x:number|string,o:{a:number}){for(const k in o){break;}const c=x;}');
   for(const name of ['a','after','b','c'])assert.equal(type(p,name).kind,'deferred');
   const loops=p.modules[0].flows.flatMap(g=>g.loops);assert.equal(loops.filter(l=>l.reason==='iteration-protocol').length,2);
-  assert.ok(p.modules[0].flows.some(g=>!g.complete&&g.edges.some(e=>e.kind==='opaque')));
+  assert.ok(p.modules[0].flows.some(g=>!g.complete));
+  assert.ok(p.modules[0].flows.some(g=>g.blocks.some(b=>b.kind==='finally')&&g.edges.some(e=>e.kind==='break')));
   assert.deepEqual(p.diagnostics,[]);
 });
 it('I.5.C: presupuesto de convergencia y etiquetas dinámicas preservan diferimiento',()=>{
@@ -246,4 +247,91 @@ it('I.5.C: presupuesto de convergencia y etiquetas dinámicas preservan diferimi
   for(const name of ['bounded','dynamic','other'])assert.equal(type(p,name).kind,'deferred');
   const l=p.modules[0].flows[1].loops[0];assert.equal(l.status,'deferred');assert.ok(l.passes<=8);assert.ok(l.reason);
   assert.deepEqual(p.diagnostics,[]);
+});
+
+it('I.5.D: contraste TS de catch unknown, finally y salidas abruptas',()=>{
+  const snippets=[
+    'function f(){try{throw "x";}catch(e){const bad:string=e;if(typeof e==="string"){const wrong:number=e;}}}',
+    'function f(){try{throw 1;}catch(e:unknown){if(typeof e==="number"){const bad:boolean=e;}}}',
+    'function f(x:number|string){try{x=1;}finally{x="s";}const bad:number=x;}',
+    'function f(x:number|string){try{if(typeof x==="number")return;}finally{}const bad:number=x;}',
+    'function f(x:number|string){try{if(typeof x==="number")return;}finally{const broad:number|string=x;}const bad:number=x;}',
+    'function f(x:number|string){outer:while(typeof x==="number"){try{break outer;}finally{x="s";}}const bad:number=x;}',
+    'function f(x:number|string){while(typeof x==="number"){try{continue;}finally{x="s";}}const bad:number=x;}',
+    'function f(){try{try{throw "x";}finally{throw 1;}}catch(e){if(typeof e==="number"){const bad:string=e;}}}',
+    'function f(){try{throw "x";}catch(e:any){const ok:number=e;}}',
+  ];
+  const dir=mkdtempSync(join(tmpdir(),'craft-i5d-'));
+  try{
+    const source=snippets.map((s,i)=>s.replace('function f','function f'+i)).join('\n');
+    const path=join(dir,'main.mts');writeFileSync(path,source);
+    const ts=spawnSync(process.execPath,[resolve('node_modules/typescript/bin/tsc'),'--ignoreConfig','--strict','--noEmit','--target','es2022','--module','nodenext','--pretty','false',path],{cwd:dir,encoding:'utf8',timeout:25000});
+    assert.ifError(ts.error);assert.equal(ts.status,1,ts.stdout+ts.stderr);
+    const lines=(ts.stdout+ts.stderr).split('\n').filter(l=>/error TS(2322|2345):/.test(l)).map(l=>Number(l.match(/\((\d+),/)?.[1]));
+    const p=project(source);
+    assert.deepEqual(errors(p).map(d=>d.line),lines,ts.stdout);
+    assert.equal(p.diagnostics.length,lines.length);assert.ok(lines.length>=9);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+it('I.5.D: catch fresco unknown, anotaciones y shadowing sin propagar el tipo lanzado',()=>{
+  const p=project('function f(e:number){try{throw 1;}catch(e){const raw=e;if(typeof e==="string"){const text=e;}}}function g(){try{throw "x";}catch(err:any){const broad=err;}}');
+  keyword(p,'raw','unknown');keyword(p,'text','string');keyword(p,'err','any');
+  assert.equal(type(p,'broad').kind,'deferred');
+  assert.deepEqual(p.diagnostics,[]);
+});
+it('I.5.D: throw explícito/implícito y captura lexical, no salida directa',()=>{
+  const p=project('function touch(){}function f(x:number|string){try{if(typeof x==="number"){throw "x";}touch();}catch(e){if(typeof e==="string"){const text=e;}}const after=x;}');
+  keyword(p,'text','string');assert.equal(type(p,'after').kind,'deferred');
+  const g=p.modules[0].flows.find(g=>g.blocks.some(b=>b.kind==='catch'))!;
+  assert.ok(g.edges.some(e=>e.kind==='throw'&&g.blocks[e.from].kind==='throw'&&e.to!==g.exit));
+  assert.ok(g.edges.some(e=>e.kind==='exception'&&e.to!==g.exit));
+  assert.ok(!g.edges.some(e=>e.kind==='throw'&&e.to===g.exit));
+});
+it('I.5.D: finally conserva salida normal y mezcla hechos de un mismo AST',()=>{
+  const p=project('function f(x:number|string){try{if(typeof x==="number")return;}finally{const shared=x;}const after=x;}');
+  assert.equal(type(p,'shared').kind,'deferred');keyword(p,'after','string');
+  const g=p.modules[0].flows[1];
+  assert.equal(g.blocks.filter(b=>b.kind==='finally').length,2);
+  assert.ok(g.edges.some(e=>e.kind==='return'&&e.to===g.exit));
+  assert.equal(JSON.stringify(p),JSON.stringify(analyzeCompatibleTypes(p.semanticProject)));
+});
+it('I.5.D: finally sustituye return por throw y throw por return',()=>{
+  const p=project('function f():number{try{return 1;}finally{throw "x";}}function g():number{try{throw "x";}finally{return 2;}}');
+  const [a,b]=p.modules[0].flows.filter(g=>g.ownerKind==='FunctionDeclaration');
+  assert.ok(a.edges.some(e=>e.to===a.exit&&e.kind==='throw'));assert.ok(!a.edges.some(e=>e.to===a.exit&&e.kind==='return'));
+  assert.ok(b.edges.some(e=>e.to===b.exit&&e.kind==='return'));assert.ok(!b.edges.some(e=>e.to===b.exit&&e.kind==='throw'));
+  assert.deepEqual(p.diagnostics,[]);
+});
+it('I.5.D: saltos pendientes, saltos internos y punto fijo con finally',()=>{
+  const p=project('function f(x:number|string){outer:while(typeof x==="number"){try{break outer;}finally{x="s";}}const after=x;}function g(x:number|string){while(typeof x==="number"){try{continue;}finally{x="s";}}const done=x;}function h(){try{while(true){break;}return;}finally{}}');
+  keyword(p,'after','string');keyword(p,'done','string');
+  const [a,b,c]=p.modules[0].flows.filter(g=>g.ownerKind==='FunctionDeclaration');
+  assert.ok(a.edges.some(e=>e.kind==='break'&&a.blocks[e.from].kind==='break'));
+  assert.ok(b.edges.some(e=>e.kind==='continue'&&b.blocks[e.from].kind==='continue'));
+  assert.ok(b.loops.some(l=>l.status==='converged')&&b.edges.some(e=>e.kind==='back'));
+  const breakEdge=c.edges.find(e=>e.kind==='break')!;
+  assert.ok(breakEdge);assert.equal(c.blocks[breakEdge.to].range.start,c.blocks[c.loops[0].header].range.start);
+  assert.equal(c.blocks.filter(b=>b.kind==='finally').length,1);
+});
+it('I.5.D: throws desde catch/finally buscan solo regiones exteriores',()=>{
+  const p=project('function f(){try{try{throw "x";}catch(e){throw 1;}finally{}}catch(outer){if(typeof outer==="number"){const n=outer;}}}function g(){try{return;}finally{external();}}');
+  keyword(p,'n','number');const [a,b]=p.modules[0].flows.filter(g=>g.ownerKind==='FunctionDeclaration');
+  assert.equal(a.blocks.filter(b=>b.kind==='catch').length,2);
+  assert.ok(!a.edges.some(e=>e.kind==='throw'&&e.to===a.exit));
+  assert.ok(b.edges.some(e=>e.kind==='exception'&&e.to===b.exit));
+  assert.ok(b.edges.some(e=>e.kind==='return'&&e.to===b.exit));
+});
+it('I.5.D: catch opaco no reactiva refinamientos de valores exteriores',()=>{
+  const p=project('function f(x:number|string){try{x=1;throw "x";}catch(e){if(typeof x==="string"){const uncertain=x;}if(typeof e==="number"){const after=e;}}}function g(x:number|string){try{external();}catch{if(typeof x==="number"){const no=x;}}}');
+  for(const name of ['uncertain','no'])assert.equal(type(p,name).kind,'deferred',name);
+  keyword(p,'after','number');
+  assert.deepEqual(p.diagnostics,[]);
+});
+
+it('I.5.D: límite de copias de finally conserva estado opaco y destinos',()=>{
+  const p=project('function f(x:number|string){'+Array.from({length:65},()=> 'try{}finally{}').join('')+'if(typeof x==="number"){const bounded=x;}}');
+  const g=p.modules[0].flows[1];
+  assert.ok(!g.complete&&g.blocks.some(b=>b.kind==='opaque'));
+  assert.equal(type(p,'bounded').kind,'deferred');assert.deepEqual(p.diagnostics,[]);
+  for(const e of g.edges)assert.ok(g.blocks[e.from]&&g.blocks[e.to]);
 });

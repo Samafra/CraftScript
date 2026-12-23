@@ -114,9 +114,9 @@ it('I.4.E: nodos/identidades del AST, rangos, consulta símbolo y resultado inmu
   assert.equal(JSON.stringify(p),JSON.stringify(checkCompatibleTypesProject(file(),noIO,overrides({'main.csc':'const a:42=42;const b=a;'}))));
 });
 
-it('I.4.E: firmas estructurales/genéricos, globales externos y operaciones diferidos sin falsos errores',()=>{
+it('I.4.E/I.5.F: alias genérico resuelto, firmas estructurales no soportadas y globales externos diferidos',()=>{
   const p=project('type A={[key:string]:number};type B<T>=T;type C=B<number>;const a:A={x:1};const z:number=a.x;const q:number=external();const r:number=external;const s:string=1+2;');
-  deferred(p,'A','unsupported-syntax','type');deferred(p,'B','generic','type');deferred(p,'C','generic','type');
+  deferred(p,'A','unsupported-syntax','type');assert.equal(type(p,'B','type').kind,'generic');kw(p,'C','number','type');
   assert.deepEqual(p.diagnostics,[]);
   assert.ok(p.moduleOf(file())!.nodes.some(n=>p.types[n.typeId].kind==='deferred'));
 });

@@ -148,6 +148,15 @@ function assertClosed(p:CompatibleTypeProject,sourceMap:Record<string,string>) {
   for(const [id,t] of p.types.entries()) {
     assert.equal(t.id,id);assert.ok(Object.isFrozen(t));
     switch(t.kind) {
+      case 'type-parameter':
+        if(t.constraintTypeId!==undefined)edge(id,t.constraintTypeId);
+        if(t.defaultTypeId!==undefined)edge(id,t.defaultTypeId);
+        break;
+      case 'generic':
+        assert.ok(Object.isFrozen(t.parameterTypeIds));for(const param of t.parameterTypeIds){
+          edge(id,param);assert.equal(p.types[param].kind,'type-parameter');
+        }
+        edge(id,t.bodyTypeId);break;
       case 'union':case 'intersection':assert.ok(Object.isFrozen(t.members));t.members.forEach(m=>edge(id,m));break;
       case 'array':edge(id,t.elementTypeId);break;
       case 'tuple':assert.ok(Object.isFrozen(t.elements));for(const e of t.elements){assert.ok(Object.isFrozen(e));edge(id,e.typeId);}break;
@@ -183,6 +192,7 @@ function assertClosed(p:CompatibleTypeProject,sourceMap:Record<string,string>) {
     assert.ok(Object.isFrozen(d)&&Object.isFrozen(d.range));
     const source=sourceMap[d.filePath!.split(/[\\/]/).at(-1)!];assert.ok(source!==undefined&&d.range.start>=0&&d.range.end<=source.length);
     if('sourceTypeId' in d){fact(d.sourceTypeId);fact(d.targetTypeId);}
+    if('genericTypeId' in d)fact(d.genericTypeId);
     if('calleeTypeId' in d)fact(d.calleeTypeId);
     if('receiverTypeId' in d)fact(d.receiverTypeId);
   }
@@ -249,5 +259,15 @@ it('I.5.E: grafo cerrado de firmas con predicado, aliases y afirmaciones',()=>{
   const sources={'main.csc':'type Test=(v:unknown)=>v is string;declare function test(v:unknown):v is string;declare function confirm(v:unknown):asserts v is string;declare function present(v:unknown):asserts v;function f(v:unknown){if(test(v)){const text=v;}}'};
   const p=project(sources);assert.deepEqual(p.diagnostics,[]);assertClosed(p,sources);
   assert.equal(symbolId(p,'Test'),symbolId(p,'test','value'));
+  assert.equal(JSON.stringify(p),JSON.stringify(analyzeCompatibleTypes(p.semanticProject)));
+});
+
+it('I.5.F: grafo cerrado, parámetros léxicos y canonicalización tras sustitución',()=>{
+  const sources={'main.csc':'type Box<T extends number=number>={v:T};type X=Box;type Y=Box<number>;type Other<T>={v:T};type Z=Other<number>;type Err=Box<string>;type Arity=Box<number,string>;function f<T>(x:T):T{return x;}const n=f<number>(42);'};
+  const p=project(sources);assertClosed(p,sources);
+  assert.equal(symbolId(p,'X'),symbolId(p,'Y'));assert.equal(symbolId(p,'X'),symbolId(p,'Z'));
+  const box=p.types[symbolId(p,'Box')],other=p.types[symbolId(p,'Other')];
+  assert.ok(box.kind==='generic'&&other.kind==='generic');
+  assert.notEqual(box.parameterTypeIds[0],other.parameterTypeIds[0]);
   assert.equal(JSON.stringify(p),JSON.stringify(analyzeCompatibleTypes(p.semanticProject)));
 });

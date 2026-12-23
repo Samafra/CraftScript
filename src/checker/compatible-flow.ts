@@ -645,7 +645,7 @@ export function refineCompatibleFlow(table:Table,fact:CompatibleTypeFact,state:S
   }
   function typed(id:number,target:number,positive:boolean,instance:boolean):number|null|undefined {
     const s=table.types[id],t=table.types[target];
-    if(s.kind==='deferred'||t.kind==='deferred'||s.kind==='intersection'||t.kind==='intersection'||
+    if(s.kind==='deferred'||t.kind==='deferred'||s.kind==='type-parameter'||t.kind==='type-parameter'||s.kind==='generic'||t.kind==='generic'||s.kind==='intersection'||t.kind==='intersection'||
       [s,t].some(x=>x.kind==='keyword'&&['any','void','never'].includes(x.name)))return;
     if(s.kind==='keyword'&&s.name==='unknown')return positive?target:id;
     const sources=s.kind==='union'?s.members:[id],destinations=t.kind==='union'?t.members:[target],out:number[]=[];
@@ -695,7 +695,7 @@ export function refineCompatibleFlow(table:Table,fact:CompatibleTypeFact,state:S
     const t=table.types[id],members=t.kind==='union'?t.members:[id],out:number[]=[];
     for(const m of members) {
       const type=table.types[m];
-      if(type.kind==='deferred'||type.kind==='intersection'||type.kind==='keyword'&&['any','void'].includes(type.name))return;
+      if(type.kind==='deferred'||type.kind==='type-parameter'||type.kind==='generic'||type.kind==='intersection'||type.kind==='keyword'&&['any','void'].includes(type.name))return;
       if(v.kind==='truthy') {
         // Sin representar "number distinto de cero" o "string no vacío":
         // conservar los primitivos amplios en ambas ramas.

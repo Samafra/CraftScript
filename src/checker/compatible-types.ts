@@ -1,6 +1,6 @@
 import type { TsKeyword } from '../parser/typescript-ast.js';
 import type { CompatibleType, CompatibleTypeId, CompatibleTypeFact, CompatibleDeferredReason, CompatibleAssignability,
-  CompatibleProperty, CompatibleTupleElement, CompatiblePredicate, CompatibleSignatureType, CompatibleSignatureParameter, CompatibleClassMember, CompatibleClassInstanceType, CompatibleClassConstructorType } from './compatible-type-model.js';
+  CompatibleProperty, CompatibleTupleElement, CompatiblePredicate, CompatibleSignatureType, CompatibleSignatureParameter, CompatibleClassMember, CompatibleClassInstanceType, CompatibleClassConstructorType, CompatibleTypeParameter, CompatibleGenericType } from './compatible-type-model.js';
 
 const keywords: readonly TsKeyword[] = ['any','unknown','never','void','undefined','null','boolean','number','string','bigint','symbol','object'];
 const primitive=new Set<TsKeyword>(['number','string','boolean','bigint','symbol','null','undefined','void']);
@@ -134,6 +134,61 @@ export function createCompatibleTypeTable() {
     return intern(kind+':'+JSON.stringify(frozen)+':'+returnTypeId+':'+method+':'+abstract+(contract?':'+JSON.stringify(contract):''),
       id=>({id,kind,parameters:frozen,returnTypeId,method,abstract,...(contract?{predicate:contract}:{})}));
   }
+  function typeParameter(data:Omit<CompatibleTypeParameter,'id'|'kind'>):number {
+    const unknown=firstDeferred([data.constraintTypeId,data.defaultTypeId].filter((v):v is number=>v!==undefined));
+    if(unknown!==undefined)return unknown;
+    return intern('type-parameter:'+data.declarationId,id=>({id,kind:'type-parameter',...data}));
+  }
+  function generic(category:CompatibleGenericType['category'],parameterTypeIds:readonly number[],bodyTypeId:number):number {
+    const unknown=firstDeferred([...parameterTypeIds,bodyTypeId]);if(unknown!==undefined)return unknown;
+    if(parameterTypeIds.some(id=>types[id].kind!=='type-parameter'))return deferred('generic');
+    const frozen=Object.freeze([...parameterTypeIds]);
+    return intern('generic:'+category+':'+frozen.join(',')+':'+bodyTypeId,id=>({id,kind:'generic',category,parameterTypeIds:frozen,bodyTypeId}));
+  }
+  /** Sustitución estructural de un DAG, sin mutar plantillas. El límite
+   * no convierte expansiones excesivas en incompatibilidades. */
+  function substitute(root:number,bindings:ReadonlyMap<number,number>):number {
+    const cache=new Map<number,number>();let budget=4096;
+    function walk(id:number,depth:number):number {
+      const bound=bindings.get(id);if(bound!==undefined)return bound;
+      const cached=cache.get(id);if(cached!==undefined)return cached;
+      if(depth>128||--budget<0)return deferred('generic');
+      const t=types[id],sub=(child:number)=>walk(child,depth+1);
+      let result=id;
+      switch(t.kind){
+        case 'generic':case 'class-instance':case 'class-constructor':result=deferred('generic');break; // no capturar parámetros de otra plantilla o clase
+        case 'union':result=union(t.members.map(sub));break;
+        case 'intersection':result=intersection(t.members.map(sub));break;
+        case 'array':result=array(sub(t.elementTypeId),t.readonly);break;
+        case 'tuple':result=tuple(t.elements.map(e=>({...e,typeId:sub(e.typeId)})),t.readonly);break;
+        case 'object':result=object(t.properties.map(p=>({...p,typeId:sub(p.typeId)})),
+          t.callSignatureId===undefined?undefined:sub(t.callSignatureId),t.constructSignatureId===undefined?undefined:sub(t.constructSignatureId));break;
+        case 'function':case 'constructor':result=signature(t.kind,t.parameters.map(p=>({...p,typeId:sub(p.typeId)})),
+          sub(t.returnTypeId),t.method,t.abstract,t.predicate?{...t.predicate,...(t.predicate.typeId===undefined?{}:{typeId:sub(t.predicate.typeId)})}:undefined);break;
+      }
+      cache.set(id,result);return result;
+    }
+    return walk(root,0);
+  }
+  /** Las restricciones se sustituyen de izquierda a derecha. Un resultado
+   * indecidible queda diferido; no se presume que satisface el contrato. */
+  function instantiate(template:CompatibleGenericType,args:readonly number[]) {
+    const params=template.parameterTypeIds.map(id=>types[id] as CompatibleTypeParameter);
+    const min=params.reduce((n,p,i)=>p.defaultTypeId===undefined?i+1:n,0),max=params.length;
+    if(args.length<min||args.length>max)return {typeId:deferred('generic'),arity:{min,max}};
+    const bindings=new Map<number,number>();
+    for(let i=0;i<params.length;i++){
+      const p=params[i],arg=args[i]??substitute(p.defaultTypeId!,bindings);
+      if(types[arg].kind==='deferred'||types[arg].kind==='generic')return {typeId:deferred('generic')};
+      if(p.constraintTypeId!==undefined){
+        const target=substitute(p.constraintTypeId,bindings),relation=assignable(arg,target);
+        if(relation==='no')return {typeId:deferred('generic'),mismatch:{index:i,source:arg,target}};
+        if(relation!=='yes')return {typeId:deferred('generic')};
+      }
+      bindings.set(p.id,arg);
+    }
+    return {typeId:substitute(template.bodyTypeId,bindings)};
+  }
   /** undefined: no hay firma; null: intersección/sobrecarga no resuelta. */
   function signatureOf(id:number,kind:CompatibleSignatureType['kind']):CompatibleSignatureType|undefined|null {
     const t=types[id];
@@ -146,7 +201,7 @@ export function createCompatibleTypeTable() {
       const slot=kind==='function'?t.callSignatureId:t.constructSignatureId;
       return slot===undefined?undefined:types[slot] as CompatibleSignatureType;
     }
-    if(t.kind==='intersection'||t.kind==='union'||t.kind==='deferred')return null;
+    if(t.kind==='intersection'||t.kind==='union'||t.kind==='deferred'||t.kind==='generic'||t.kind==='type-parameter')return null;
   }
   function arity(s:CompatibleSignatureType):{min:number;max:number|null} {
     let min=0;
@@ -159,6 +214,7 @@ export function createCompatibleTypeTable() {
   }
   function object(properties:Shape,callSignatureId?:number,constructSignatureId?:number):number {
     const unknown=firstDeferred([...properties.map(p=>p.typeId),...[callSignatureId,constructSignatureId].filter((v):v is number=>v!==undefined)]);if(unknown!==undefined)return unknown;
+    if(callSignatureId!==undefined&&types[callSignatureId].kind!=='function'||constructSignatureId!==undefined&&types[constructSignatureId].kind!=='constructor')return deferred('generic');
     const sorted=[...properties].sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
     if(sorted.some((p,i)=>i>0&&p.name===sorted[i-1].name))return deferred('unsupported-syntax');
     const frozen=Object.freeze(sorted.map(p=>Object.freeze({name:p.name,typeId:p.typeId,optional:p.optional,readonly:p.readonly})));
@@ -235,10 +291,13 @@ export function createCompatibleTypeTable() {
       };
       if(s.kind==='deferred'||t.kind==='deferred')return 'deferred';
       if(sid===tid)return 'yes';
+      if(s.kind==='generic'||t.kind==='generic')return 'deferred';
       if(isKw(sid,'never'))return 'yes';
       if(isKw(tid,'any')||isKw(tid,'unknown'))return 'yes';
-      if(isKw(tid,'never'))return s.kind==='intersection'?'deferred':'no';
+      if(isKw(tid,'never'))return s.kind==='type-parameter'?s.constraintTypeId!==undefined&&next(s.constraintTypeId,tid)==='yes'?'yes':'deferred':s.kind==='intersection'?'deferred':'no';
       if(isKw(sid,'any'))return 'yes';
+      if(t.kind==='type-parameter')return 'deferred';
+      if(s.kind==='type-parameter')return s.constraintTypeId!==undefined&&next(s.constraintTypeId,tid)==='yes'?'yes':'deferred';
       if(s.kind==='union')return all(s.members.map(m=>next(m,tid)));
       if(t.kind==='union') {
         const match=some(t.members.map(m=>next(sid,m)));
@@ -437,6 +496,8 @@ export function createCompatibleTypeTable() {
       switch(t.kind) {
         case 'keyword':return t.name;
         case 'deferred':return 'diferido';
+        case 'type-parameter':return t.name;
+        case 'generic':return '<'+t.parameterTypeIds.slice(0,20).map(sub).join(', ')+'> '+sub(t.bodyTypeId);
         case 'literal':return t.literalKind==='bigint'?t.value+'n':JSON.stringify(t.value);
         case 'union':case 'intersection':return '('+t.members.slice(0,20).map(sub).join(t.kind==='union'?' | ':' & ')+(t.members.length>20?' | …':'')+')';
         case 'array':return (t.readonly?'readonly ':'')+sub(t.elementTypeId)+'[]';
@@ -449,5 +510,5 @@ export function createCompatibleTypeTable() {
     }
     return render(id,0);
   }
-  return {types,keyword,literal,deferred,fact,widen,union,intersection,array,tuple,object,objectShape,classInstance,classConstructor,classSide,derivesFrom,signature,signatureOf,arity,assignable,display};
+  return {types,keyword,literal,deferred,fact,widen,union,intersection,array,tuple,object,objectShape,classInstance,classConstructor,classSide,derivesFrom,signature,signatureOf,arity,assignable,display,typeParameter,generic,substitute,instantiate};
 }

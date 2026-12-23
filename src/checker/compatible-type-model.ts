@@ -69,9 +69,26 @@ export interface CompatibleClassConstructorType extends CompatibleClassSide {
   readonly constructSignatureId: CompatibleTypeId;
   readonly constructorVisibility: Exclude<CompatibleMemberVisibility,'ecmascript-private'>;
 }
+/** Parámetro léxico: su restricción no sustituye al parámetro. */
+export interface CompatibleTypeParameter {
+  readonly id: CompatibleTypeId;
+  readonly kind: 'type-parameter';
+  readonly declarationId: string;
+  readonly name: string;
+  readonly constraintTypeId?: CompatibleTypeId;
+  readonly defaultTypeId?: CompatibleTypeId;
+}
+/** Plantilla cerrada sobre sus parámetros; no es una instancia concreta. */
+export interface CompatibleGenericType {
+  readonly id: CompatibleTypeId;
+  readonly kind: 'generic';
+  readonly category: 'type' | 'signature';
+  readonly parameterTypeIds: readonly CompatibleTypeId[];
+  readonly bodyTypeId: CompatibleTypeId;
+}
 export type CompatibleType =
   | CompatibleClassInstanceType | CompatibleClassConstructorType
-  | CompatibleSignatureType
+  | CompatibleSignatureType | CompatibleTypeParameter | CompatibleGenericType
   | { readonly id: CompatibleTypeId; readonly kind: 'keyword'; readonly name: TsKeyword }
   | { readonly id: CompatibleTypeId; readonly kind: 'literal'; readonly literalKind: 'number' | 'string' | 'boolean' | 'bigint';
       /** bigint se serializa como decimal exacto, sin perder precisión. */
@@ -108,7 +125,7 @@ export interface CompatibleTypeDiagnostic extends CompilerDiagnostic {
   readonly range: Readonly<EcmaRange>;
   readonly sourceTypeId: CompatibleTypeId;
   readonly targetTypeId: CompatibleTypeId;
-  readonly operation: 'initializer' | 'assignment' | 'satisfies' | 'argument' | 'return' | 'parameter-default' | 'implements' | 'extends' | 'predicate';
+  readonly operation: 'initializer' | 'assignment' | 'satisfies' | 'argument' | 'return' | 'parameter-default' | 'implements' | 'extends' | 'predicate' | 'type-argument' | 'type-parameter-default';
 }
 export interface CompatibleCallDiagnostic extends CompilerDiagnostic {
   readonly code: 'COMPATIBLE_CALL_ARITY' | 'COMPATIBLE_CALL_KIND' | 'COMPATIBLE_ABSTRACT_CONSTRUCT' | 'COMPATIBLE_CONSTRUCTOR_ACCESS';
@@ -119,6 +136,16 @@ export interface CompatibleCallDiagnostic extends CompilerDiagnostic {
   readonly range: Readonly<EcmaRange>;
   readonly calleeTypeId: CompatibleTypeId;
   readonly operation: 'call' | 'construct';
+}
+export interface CompatibleGenericDiagnostic extends CompilerDiagnostic {
+  readonly code: 'COMPATIBLE_TYPE_ARGUMENT_ARITY';
+  readonly phase: 'TypeChecker';
+  readonly filePath: string;
+  readonly line: number;
+  readonly column: number;
+  readonly range: Readonly<EcmaRange>;
+  readonly genericTypeId: CompatibleTypeId;
+  readonly operation: 'type-arguments';
 }
 export interface CompatibleClassDiagnostic extends CompilerDiagnostic {
   readonly code: 'COMPATIBLE_CLASS_MEMBER_ACCESS' | 'COMPATIBLE_CLASS_READONLY' | 'COMPATIBLE_CLASS_ABSTRACT_MEMBER' | 'COMPATIBLE_CLASS_INVALID_OVERRIDE';
@@ -177,7 +204,7 @@ export interface CompatibleTypeProject {
   readonly types: readonly CompatibleType[];
   readonly modules: readonly CompatibleTypedModule[];
   readonly semanticProject: SemanticProject;
-  readonly diagnostics: readonly (SemanticProject['diagnostics'][number] | CompatibleTypeDiagnostic | CompatibleCallDiagnostic | CompatibleClassDiagnostic)[];
+  readonly diagnostics: readonly (SemanticProject['diagnostics'][number] | CompatibleTypeDiagnostic | CompatibleCallDiagnostic | CompatibleClassDiagnostic | CompatibleGenericDiagnostic)[];
   moduleOf(filePath: string): CompatibleTypedModule | undefined;
   /** Relación estática del subconjunto; un tipo diferido nunca equivale a any. */
   isAssignable(source: CompatibleTypeId, target: CompatibleTypeId): CompatibleAssignability;

@@ -1396,6 +1396,30 @@ se difieren. In reconoce registros con claves literales y conserva
 propiedades opcionales en ambas ramas; no sintetiza intersecciones
 con propiedades desconocidas ni determina efectos de prototipos.
 
+### 2.45 Parámetros de tipo y plantillas genéricas (I.5.F)
+
+El DAG incorpora los nodos inmutables type-parameter (identidad
+filePath/rango, restricción y default) y generic (categoría
+type/signature, parámetros y cuerpo). Todas las aristas apuntan a
+tipos anteriores. Las referencias enlazadas del binder resuelven
+los parámetros por declaración, incluidos shadowing y alias ESM.
+El cuerpo se evalúa simbólicamente en el grafo de tareas existente.
+
+Una aplicación liga argumentos explícitos o defaults de izquierda a
+derecha, sustituye restricciones previas y comprueba su relación
+ternaria. Si es no, registra el argumento incompatible; si es
+indecidible, difiere. La aridad de una plantilla conocida tiene
+diagnóstico COMPATIBLE_TYPE_ARGUMENT_ARITY. La sustitución de DAG
+es memoizada, acotada a 128 niveles y 4096 nodos por recorrido;
+las plantillas admiten hasta 64 parámetros. Se reutilizan los
+interners de estructuras y firmas, sin mutar el grafo original.
+
+No se expanden plantillas anidadas en la sustitución ni caras de
+clase, no se infieren argumentos de llamadas ni se certifican la
+varianza polimórfica, restricciones complejas, cuerpos genéricos
+completos, genéricos recursivos, constructores o const/in/out.
+Los casos no decidibles retienen el contrato diferido.
+
 ## 3. Estructura del Repositorio
 
 ```text

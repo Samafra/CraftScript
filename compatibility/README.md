@@ -426,6 +426,9 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
   contratos explícitos is/ asserts, llamadas directas, instanceof de
   clases conocidas e in de registros; límites conservadores y
   contraste TS 7.0.2.
-- **I.5.F (siguiente propuesta) — Genéricos:** parámetros de tipo,
-  restricciones y sustitución inicial. Sobrecargas e inferencia contextual
-  general se planifican dentro de I.5.
+- **I.5.F — Genéricos:** parámetros léxicos, plantillas, sustitución
+  explícita de aliases, interfaces y firmas, defaults y restricciones
+  decidibles; inferencia y clases genéricas aún diferidas.
+- **I.5.G (siguiente propuesta) — Inferencia genérica inicial:** argumentos
+  de tipo a partir de llamadas y restricciones; sobrecargas e inferencia
+  contextual general se planifican dentro de I.5.

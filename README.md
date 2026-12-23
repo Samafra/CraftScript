@@ -1801,6 +1801,34 @@ node examples/guardas-avanzadas-compatible/inspect.mjs
 node build/cli.js run examples/guardas-avanzadas-compatible/main.csc
 ```
 
+### Parámetros de tipo y sustitución genérica inicial (I.5.F)
+
+El checker optativo representa parámetros de tipo ligados por
+identidad léxica y plantillas genéricas de aliases, interfaces y
+firmas de función explícitamente anotadas. Las referencias concretas
+(`Caja<number>`), llamadas explícitas (`identidad<number>(42)`) y
+especializaciones de funciones conocidas (`identidad<number>`)
+sustituyen tipos en registros, arrays, tuplas, uniones, intersecciones
+y firmas. Se validan restricciones extends decidibles, aridad de
+argumentos de tipo y defaults simples (incluidas referencias a
+parámetros anteriores). Los resultados se internan sin modificar
+la plantilla original.
+
+```bash
+npm run build
+node examples/genericos-compatible/inspect.mjs
+node build/cli.js run examples/genericos-compatible/main.csc
+```
+
+No se infieren argumentos de tipo omitidos en llamadas ni se
+certifica la asignabilidad polimórfica entre firmas distintas.
+Clases y constructores genéricos, predicados genéricos, parámetros
+const/in/out, retornos inferidos, restricciones indecidibles,
+recursión, tipos condicionales/mapeados y especializaciones con
+flujo desconocido se conservan diferidos. No se comprueba todavía
+el cuerpo genérico completo. La emisión y checker histórico no
+cambian.
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

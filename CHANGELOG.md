@@ -7,6 +7,7 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.5.G: inferencia inicial de argumentos genéricos, candidatos directos y estructurales, ensanchamiento, cotas y defaults, continuación acotada del grafo de tareas, contraste TS 7.0.2 y paquetes.
 - I.5.F: identidades de parámetros, plantillas de alias/interfaces/firmas, sustitución explícita, defaults y restricciones decidibles, diagnóstico de aridad de tipos, contraste TS 7.0.2 y paquetes.
 - I.5.E: contratos de predicado explícitos y asserts, guardas directas con identidad léxica, instanceof de clases conocidas, in de registros, aristas excepcionales y diferimiento conservador. Contraste TS 7.0.2, API, CLI y paquetes.
 - I.5.D: CFG de try/catch/finally, aristas excepcionales, catch unknown/any y guardas léxicas, completaciones normales y abruptas pendientes, sustitución por finally y combinación de hechos por AST. Presupuesto de expansión, contraste TS 7.0.2, API, CLI y paquetes.

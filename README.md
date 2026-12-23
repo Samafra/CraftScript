@@ -1829,6 +1829,32 @@ flujo desconocido se conservan diferidos. No se comprueba todavía
 el cuerpo genérico completo. La emisión y checker histórico no
 cambian.
 
+### Inferencia genérica inicial (I.5.G)
+
+Las llamadas a firmas genéricas conocidas ya pueden omitir los
+argumentos de tipo. Por ejemplo, `identidad(42)` conserva el literal
+en un const, pero lo ensancha en un let; `caja(42)` infiere
+`{valor: number}`. Se recogen candidatos de parámetros directos,
+arrays, tuplas, registros cerrados y rest de arrays. Las restricciones
+primitivas conservan literales y las cotas incompatibles permiten
+comprobar el argumento real. Se aplican defaults, restricciones o
+unknown a parámetros sin evidencia cuando la llamada tiene aridad
+suficiente, sin certificar una inferencia contextual.
+
+```bash
+npm run build
+node examples/inferencia-generica-compatible/inspect.mjs
+node build/cli.js run examples/inferencia-generica-compatible/main.csc
+```
+
+Se difieren las alternativas heterogéneas de candidatos, callbacks,
+uniones e intersecciones de patrones, formas abiertas, argumentos
+con flujo desconocido, spreads, tipos de retorno contextual y
+llamadas sin la aridad mínima simbólica. La inferencia se acota a
+256 argumentos, 128 niveles y 4096 pasos por recorrido.
+Las clases y los predicados genéricos siguen sin especialización.
+El modo explícito de I.5.F y el checker histórico no cambian.
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

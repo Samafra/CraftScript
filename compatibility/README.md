@@ -429,6 +429,8 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
 - **I.5.F — Genéricos:** parámetros léxicos, plantillas, sustitución
   explícita de aliases, interfaces y firmas, defaults y restricciones
   decidibles; inferencia y clases genéricas aún diferidas.
-- **I.5.G (siguiente propuesta) — Inferencia genérica inicial:** argumentos
-  de tipo a partir de llamadas y restricciones; sobrecargas e inferencia
-  contextual general se planifican dentro de I.5.
+- **I.5.G — Inferencia genérica inicial:** candidatos directos y
+  estructurales, literales, restricciones, defaults y diferimiento
+  de contextos o alternativas ambiguas.
+- **I.5.H (siguiente propuesta) — Sobrecargas:** selección inicial de
+  firma de llamada y construcción; inferencia contextual general pendiente.

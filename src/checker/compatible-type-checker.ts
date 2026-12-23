@@ -13,7 +13,7 @@ import { createCompatibleTypeTable, isUnmodeledPrototypeMember } from './compati
 
 type Space = Exclude<BinderSpace,'namespace'>;
 type Fields = EcmaNode & Record<string,unknown>;
-type WorkPlan = { dependencies: readonly Task[]; transform: (facts:readonly CompatibleTypeFact[])=>CompatibleTypeFact };
+type WorkPlan = { dependencies: readonly Task[]; transform: (facts:readonly CompatibleTypeFact[])=>Plan };
 type Plan = CompatibleTypeFact | WorkPlan;
 interface Task { plan:()=>Plan; result?:CompatibleTypeFact }
 interface Visit { node:Fields; parent?:Fields; key?:string; owner:Fields; chain:boolean }
@@ -156,7 +156,9 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       }
       const plan=current.plan;
       if(current.values.length===plan.dependencies.length) {
-        current.task.result=plan.transform(current.values);active.delete(current.task);stack.pop();continue;
+        const result=plan.transform(current.values);
+        if('dependencies' in result){current.plan=result;current.values=[];continue;}
+        current.task.result=result;active.delete(current.task);stack.pop();continue;
       }
       const child=plan.dependencies[current.values.length];
       if(child.result)current.values.push(child.result);
@@ -246,7 +248,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       const f=facts[0],t=table.types[f.typeId];
       if(t.kind!=='generic'||t.category!==category)return args?deferred('generic'):f;
       if(f.flowSensitive&&category==='signature')return deferred('flow-dependent');
-      // Las llamadas sin argumentos de tipo se reservan a inferencia.
+      // En las referencias de valor solo se aplica con argumentos explícitos.
       if(category==='signature'&&!args)return deferred('generic');
       const result=table.instantiate(t,facts.slice(1).map(a=>a.typeId));
       applications.set(node,{unit,args,template:t,result});
@@ -551,14 +553,42 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       current=unit.positions.get(current)?.parent;
     }
   }
+  /** La forma habitual conserva el ensanchamiento de arrays y objetos.
+   * Para un patrón de tupla, un literal de array cerrado puede aportar
+   * además sus posiciones, ensanchadas individualmente. */
+  function inferenceTuple(unit:Unit,n:EcmaExpression):Task {
+    while(n.kind==='ParenthesizedExpression')n=n.expression;
+    if(n.kind!=='ArrayExpression'||n.elements.some(e=>!e||e.kind==='SpreadElement'))return task(()=>deferred('generic'));
+    return task(()=>gather(n.elements.map(e=>nodeTask(unit,e!,'expression')),facts=>
+      facts.some(f=>!known(f)||f.flowSensitive)?deferred('flow-dependent'):
+        table.fact(table.tuple(facts.map(f=>({typeId:table.widen(f).typeId,optional:false}))))));
+  }
+  const inferredCalls=new WeakMap<EcmaNode,{contextSafe:boolean}>();
+  function inferredCallPlan(unit:Unit,n:EcmaCall,base:Task):Plan {
+    return gather([base],([callee])=>{
+      const template=table.types[callee.typeId];
+      if(template.kind!=='generic'||template.category!=='signature'||callee.flowSensitive)return callee;
+      const args=n.arguments as EcmaExpression[];
+      if(args.length>256)return deferred('generic');
+      const deps=args.map(a=>nodeTask(unit,a,'expression'));
+      return gather([...deps,...args.map(a=>inferenceTuple(unit,a)),...args.map(a=>contextTask(unit,a,'check'))],facts=>{
+        const result=table.inferCall(template,facts.slice(0,args.length).map((f,i)=>({
+          ...f,...(known(facts[args.length+i])?{tupleTypeId:facts[args.length+i].typeId}:{}),
+          ...(known(facts[args.length*2+i])&&!facts[args.length*2+i].flowSensitive?{narrowTypeId:facts[args.length*2+i].typeId}:{})
+        })));
+        if(!result)return deferred('generic');
+        inferredCalls.set(n,{contextSafe:result.contextSafe});
+        return result.fact;
+      });
+    });
+  }
   const specializedCalls=new WeakMap<EcmaNode,Task>();
   function callTarget(unit:Unit,n:EcmaCall|EcmaNewExpression):Task|undefined {
     if(n.arguments.some(a=>a.kind==='SpreadElement')||n.kind==='CallExpression'&&n.optional||
       unit.positions.get(n)?.chain||n.callee.kind==='Super')return;
     const base=nodeTask(unit,n.callee,'expression');
-    if(!n.typeArguments)return base;
-    if(n.kind==='NewExpression')return;
-    let t=specializedCalls.get(n);if(!t){t=task(()=>applicationPlan(unit,n,base,n.typeArguments,'signature'));specializedCalls.set(n,t);}
+    if(n.kind==='NewExpression')return n.typeArguments?undefined:base;
+    let t=specializedCalls.get(n);if(!t){t=task(()=>n.typeArguments?applicationPlan(unit,n,base,n.typeArguments,'signature'):inferredCallPlan(unit,n,base));specializedCalls.set(n,t);}
     return t;
   }
   function callSignature(unit:Unit,n:EcmaCall|EcmaNewExpression,f:CompatibleTypeFact):CompatibleSignatureType|undefined|null {
@@ -604,7 +634,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
         return follow(target,f=>{
           if(!known(f))return f;
           const signature=callSignature(unit,n,f);
-          return signature&&!signature.abstract?table.fact(signature.returnTypeId):deferred('flow-dependent');
+          return signature&&!signature.abstract?table.fact(signature.returnTypeId,!!inferredCalls.get(n)&&f.widening):deferred('flow-dependent');
         });
       }
       case 'TsInstantiationExpression':return applicationPlan(unit,n,nodeTask(unit,n.expression,'expression'),n.typeArguments,'signature');
@@ -731,6 +761,8 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       if(mode==='check'&&n.kind==='ConditionalExpression')return gather([contextTask(unit,n.consequent,mode),contextTask(unit,n.alternate,mode)],([a,b])=>
         known(a)&&known(b)&&!a.flowSensitive&&!b.flowSensitive?table.fact(table.union([a.typeId,b.typeId])):deferred('flow-dependent'));
       if(mode==='check'&&(n.kind==='FunctionExpression'||n.kind==='ArrowFunctionExpression'))return runtimePlan(unit,n,true);
+      if(mode==='check'&&n.kind==='CallExpression')return follow(nodeTask(unit,n,'expression'),f=>
+        inferredCalls.get(n)?.contextSafe===false?deferred('generic'):f);
       return follow(nodeTask(unit,n,'expression'));
     });
     cache.set(mode,value);return value;
@@ -857,7 +889,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       if(id)register(unit,id,()=>{
         const plan=parameterPlan(unit,n);
         return 'dependencies' in plan?gather(plan.dependencies,facts=>{
-          const f=plan.transform(facts);
+          const f=plan.transform(facts);if('dependencies' in f)return f;
           return known(f)?table.fact(n.optional?table.union([f.typeId,table.keyword('undefined')]):f.typeId,false,true):f;
         }):plan;
       });

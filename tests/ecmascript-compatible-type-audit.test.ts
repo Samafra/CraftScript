@@ -271,3 +271,12 @@ it('I.5.F: grafo cerrado, parámetros léxicos y canonicalización tras sustituc
   assert.notEqual(box.parameterTypeIds[0],other.parameterTypeIds[0]);
   assert.equal(JSON.stringify(p),JSON.stringify(analyzeCompatibleTypes(p.semanticProject)));
 });
+
+it('I.5.G: grafo cerrado, especialización canónica y evaluación determinista',()=>{
+  const sources={'main.csc':'declare function id<T>(v:T):T;declare function box<T extends number>(v:T):{v:T};const a=id(42);const b=id(id(42));const c=box(42);const bad:string=id(42);type Expected={v:42};'};
+  const p=project(sources);assertClosed(p,sources);
+  assert.equal(symbolId(p,'a','value'),symbolId(p,'b','value'));
+  assert.equal(symbolId(p,'c','value'),symbolId(p,'Expected'));
+  assert.equal(p.diagnostics.length,1);
+  assert.equal(JSON.stringify(p),JSON.stringify(analyzeCompatibleTypes(p.semanticProject)));
+});

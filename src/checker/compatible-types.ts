@@ -189,6 +189,126 @@ export function createCompatibleTypeTable() {
     }
     return {typeId:substitute(template.bodyTypeId,bindings)};
   }
+  /** Inferencia inicial covariante: evidencia de argumentos, no del
+   * contexto de retorno. Las coincidencias no modeladas no eligen un
+   * candidato arbitrario ni convierten un presupuesto en un error. */
+  function inferCall(template:CompatibleGenericType,args:readonly (CompatibleTypeFact&{tupleTypeId?:number;narrowTypeId?:number})[]):
+    {fact:CompatibleTypeFact;contextSafe:boolean}|undefined {
+    const sig=types[template.bodyTypeId];
+    if(template.category!=='signature'||sig.kind!=='function'||sig.predicate)return;
+    type Candidate=CompatibleTypeFact&{narrowTypeId?:number};
+    const params=new Set(template.parameterTypeIds),candidates=new Map<number,Candidate[]>();
+    const memo=new Map<number,boolean>();let budget=4096,exhausted=false;
+    function contains(id:number,depth=0):boolean {
+      if(params.has(id))return true;
+      const cached=memo.get(id);if(cached!==undefined)return cached;
+      if(depth>128||--budget<0){exhausted=true;return true;}
+      const t=types[id],sub=(child:number)=>contains(child,depth+1);
+      let result=false;
+      switch(t.kind){
+        case 'generic':case 'class-instance':case 'class-constructor':case 'type-parameter':result=true;break;
+        case 'union':case 'intersection':result=t.members.some(sub);break;
+        case 'array':result=sub(t.elementTypeId);break;
+        case 'tuple':result=t.elements.some(e=>sub(e.typeId));break;
+        case 'object':result=t.properties.some(p=>sub(p.typeId))||
+          t.callSignatureId!==undefined&&sub(t.callSignatureId)||t.constructSignatureId!==undefined&&sub(t.constructSignatureId);break;
+        case 'function':case 'constructor':result=t.parameters.some(p=>sub(p.typeId))||sub(t.returnTypeId);break;
+      }
+      memo.set(id,result);return result;
+    }
+    function collect(pattern:number,actual:Candidate,depth=0):boolean {
+      if(depth>128||--budget<0)return false;
+      if(!contains(pattern))return !exhausted;
+      const p=types[pattern],a=types[actual.typeId],narrow=actual.narrowTypeId===undefined?undefined:types[actual.narrowTypeId];
+      if(actual.flowSensitive||['deferred','generic','type-parameter'].includes(a.kind))return false;
+      if(params.has(pattern)){
+        const list=candidates.get(pattern)??[];list.push(actual);candidates.set(pattern,list);return true;
+      }
+      if(p.kind==='array'){
+        if(a.kind==='array'){
+          if(narrow?.kind==='tuple'&&narrow.elements.length&&!narrow.elements.some(e=>e.optional))
+            return narrow.elements.every(e=>collect(p.elementTypeId,{...fact(a.elementTypeId),narrowTypeId:e.typeId},depth+1));
+          return collect(p.elementTypeId,{...fact(a.elementTypeId),...(narrow?.kind==='array'?{narrowTypeId:narrow.elementTypeId}:{})},depth+1);
+        }
+        if(a.kind==='tuple'&&a.elements.length&&!a.elements.some(e=>e.optional))
+          return a.elements.every((e,i)=>collect(p.elementTypeId,{...fact(e.typeId),...(narrow?.kind==='tuple'&&narrow.elements[i]?{narrowTypeId:narrow.elements[i].typeId}:{})},depth+1));
+        return false;
+      }
+      if(p.kind==='tuple'&&a.kind==='tuple'){
+        if(a.elements.some(e=>e.optional)||a.elements.length>p.elements.length)return false;
+        return p.elements.every((e,i)=>a.elements[i]?collect(e.typeId,{...fact(a.elements[i].typeId),...(narrow?.kind==='tuple'&&narrow.elements[i]?{narrowTypeId:narrow.elements[i].typeId}:{})},depth+1):e.optional||!contains(e.typeId));
+      }
+      if(p.kind==='object'&&a.kind==='object'&&p.callSignatureId===undefined&&p.constructSignatureId===undefined){
+        return p.properties.every(prop=>{
+          if(!contains(prop.typeId))return true;
+          const value=a.properties.find(v=>v.name===prop.name);
+          const nested=narrow?.kind==='object'?narrow.properties.find(v=>v.name===prop.name):undefined;
+          return value&&!value.optional?collect(prop.typeId,{...fact(value.typeId),...(nested&&!nested.optional?{narrowTypeId:nested.typeId}:{})},depth+1):false;
+        });
+      }
+      // Uniones de patrones, callbacks, contravarianza e intersecciones
+      // requieren inferencia contextual y distribución posteriores.
+      return false;
+    }
+    // El exceso de argumentos sin rest no depende de la sustitución.
+    // La ausencia de argumentos puede depender de void/default: no
+    // rellenar parámetros sin evidencia simplemente con unknown.
+    if(args.length>256||args.length<arity(sig).min)return;
+    for(let i=0;i<args.length;i++){
+      const p=sig.parameters[Math.min(i,sig.parameters.length-1)];if(!p)break;
+      const pt=types[p.typeId],pattern=p.rest&&pt.kind==='array'?pt.elementTypeId:p.typeId;
+      const a=args[i],actual=types[pattern].kind==='tuple'&&a.tupleTypeId!==undefined?{...fact(a.tupleTypeId),...(a.narrowTypeId===undefined?{}:{narrowTypeId:a.narrowTypeId})}:a;
+      if(!collect(pattern,actual))return;
+    }
+    const bindings=new Map<number,number>(),inferred:number[]=[];
+    const primitiveConstraint=(id:number):boolean=>{
+      const t=types[id];
+      return t.kind==='union'?t.members.every(m=>primitiveKind(m)!==undefined):primitiveKind(id)!==undefined;
+    };
+    let wideningReturn=false,contextSafe=true;
+    for(const id of template.parameterTypeIds){
+      const p=types[id] as CompatibleTypeParameter,list=candidates.get(id);
+      const constraint=p.constraintTypeId===undefined?undefined:substitute(p.constraintTypeId,bindings);
+      // Sin evidencia, aplicar default o cota solo para el hecho
+      // independiente. El chequeo contextual puede inferir otro tipo.
+      if(!list?.length){
+        const selected=p.defaultTypeId===undefined?(constraint??keyword('unknown')):substitute(p.defaultTypeId,bindings);
+        if(['deferred','generic','type-parameter'].includes(types[selected].kind))return;
+        bindings.set(id,selected);inferred.push(selected);contextSafe=false;continue;
+      }
+      const constrained=constraint!==undefined&&primitiveConstraint(constraint);
+      const ids=[...new Set(list.map(f=>constrained?(f.narrowTypeId??f.typeId):f.typeId))],fresh=list.some(f=>f.widening);
+      let selected=ids[0];
+      if(ids.length>1){
+        const kinds=ids.map(primitiveKind),first=kinds[0];
+        // Las alternativas heterogéneas o formas de objeto distintas
+        // requieren selección de candidatos y contextualización completa.
+        if(!first||!kinds.every(k=>k===first))return;
+        selected=fresh&&!constrained?keyword(first):union(ids);
+      }else if(fresh&&!constrained&&sig.returnTypeId!==id)selected=widen(fact(selected,true)).typeId;
+      if(constraint!==undefined){
+        const relation=assignable(selected,constraint);
+        if(relation==='deferred')return;
+        // La restricción es el fallback del candidato incompatible.
+        // La comprobación de argumentos de la firma especializada
+        // emite el diagnóstico en el argumento real, no en un tipo ficticio.
+        if(relation==='no')selected=constraint;
+      }
+      bindings.set(id,selected);inferred.push(selected);
+      if(sig.returnTypeId===id&&types[selected].kind==='literal')wideningReturn=fresh&&!constrained&&list.every(f=>f.widening);
+      if(sig.returnTypeId===id){
+        const candidate=types[selected];
+        // Una llamada identidad con un primitivo tiene una evidencia
+        // suficiente aun si el llamador proporciona un tipo contextual.
+        contextSafe=contextSafe&&list.length===1&&sig.parameters.some(q=>q.typeId===id&&!q.rest)&&
+          (candidate.kind==='literal'||candidate.kind==='keyword'&&primitiveKind(selected)!==undefined);
+      }else if(contains(sig.returnTypeId))contextSafe=false;
+    }
+    if(exhausted)return;
+    const result=instantiate(template,inferred);
+    if(types[result.typeId].kind!=='function')return;
+    return {fact:fact(result.typeId,wideningReturn),contextSafe};
+  }
   /** undefined: no hay firma; null: intersección/sobrecarga no resuelta. */
   function signatureOf(id:number,kind:CompatibleSignatureType['kind']):CompatibleSignatureType|undefined|null {
     const t=types[id];
@@ -510,5 +630,5 @@ export function createCompatibleTypeTable() {
     }
     return render(id,0);
   }
-  return {types,keyword,literal,deferred,fact,widen,union,intersection,array,tuple,object,objectShape,classInstance,classConstructor,classSide,derivesFrom,signature,signatureOf,arity,assignable,display,typeParameter,generic,substitute,instantiate};
+  return {types,keyword,literal,deferred,fact,widen,union,intersection,array,tuple,object,objectShape,classInstance,classConstructor,classSide,derivesFrom,signature,signatureOf,arity,assignable,display,typeParameter,generic,substitute,instantiate,inferCall};
 }

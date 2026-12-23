@@ -1595,6 +1595,25 @@ main();\n`);
   successful(run('check',i5fNegative),'check histórico instalado sin comprobación genérica optativa');
   assert.equal(successful(run('run',i5fMain),'ejemplo genéricos explícitos instalado').trim(),'42\n42\n42\n42\n42');
 
+  const i5gDir=join(workspace,'compatible-generic-inference');
+  mkdirSync(i5gDir);
+  for(const name of ['craftscript.json','modelo.csc','main.csc','negativo.csc'])
+    writeFileSync(join(i5gDir,name),readFileSync(join(root,'examples','inferencia-generica-compatible',name)));
+  const i5gMain=join(i5gDir,'main.csc'),i5gNegative=join(i5gDir,'negativo.csc');
+  const i5gChecked=JSON.parse(successful(run('check',i5gMain,'--types'),'inferencia genérica instalada'));
+  assert.deepEqual(i5gChecked.diagnostics,[]);
+  const i5gModule=i5gChecked.modules.find(m=>m.filePath===i5gChecked.entryPath);
+  for(const name of ['literal','limitado'])
+    assert.ok(i5gModule.symbols.some(s=>s.name===name&&i5gChecked.types[s.typeId].value===42));
+  for(const name of ['ampliado','elemento'])
+    assert.ok(i5gModule.symbols.some(s=>s.name===name&&i5gChecked.types[s.typeId].name==='number'));
+  const i5gBad=run('check',i5gNegative,'--types');
+  assert.equal(i5gBad.status,1);
+  assert.deepEqual(JSON.parse(i5gBad.stdout).diagnostics.map(d=>d.code),[
+    'COMPATIBLE_TYPE_NOT_ASSIGNABLE','COMPATIBLE_TYPE_NOT_ASSIGNABLE','COMPATIBLE_CALL_ARITY']);
+  successful(run('check',i5gNegative),'check histórico instalado sin inferencia genérica optativa');
+  assert.equal(successful(run('run',i5gMain),'ejemplo inferencia genérica instalado').trim(),'42\n42\n42\n42\n42');
+
   return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 

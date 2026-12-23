@@ -1420,6 +1420,32 @@ varianza polimórfica, restricciones complejas, cuerpos genéricos
 completos, genéricos recursivos, constructores o const/in/out.
 Los casos no decidibles retienen el contrato diferido.
 
+### 2.46 Inferencia genérica inicial por evidencia (I.5.G)
+
+El grafo de tareas admite una continuación dependiente del resultado:
+primero se resuelve el callee; solo si es una plantilla de firma
+conocida se añaden tareas para los argumentos. La pila conserva el
+conjunto de tareas activas para detectar ciclos también en esta
+segunda etapa. Las llamadas ordinarias no evalúan nuevos argumentos
+para calcular su tipo de retorno.
+
+La inferencia covariante acotada reúne evidencia por ID de parámetro.
+Usa tipos ordinarios, posiciones de tuplas literales y evidencia
+literal contextual para restricciones primitivas. Candidatos
+homogéneos se canonizan; los literales frescos se ensanchan según
+su posición de retorno y restricción. Los no frescos permanecen
+exactos. Se sustituye la cota usando los parámetros anteriores,
+con fallback a la cota cuando una incompatibilidad es decidible.
+La firma especializada se comprueba por la ruta de argumentos y
+aridad existente. La tabla permanece inmutable al publicarse.
+
+Las inferencias independientes cuyo resultado pueda cambiar por
+contexto no se usan para rechazar una asignación contextual.
+No se resuelve inferencia contextual general, selección entre
+candidatos heterogéneos, contravarianza, callbacks, uniones de
+patrones, clases, predicados genéricos o spreads. Los presupuestos
+de colección son 256 argumentos, 128 niveles y 4096 pasos.
+
 ## 3. Estructura del Repositorio
 
 ```text

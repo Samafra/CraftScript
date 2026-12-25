@@ -1883,6 +1883,38 @@ Se conservan los controles de acceso y abstract existentes y
 se limitan las familias a 64 firmas y las llamadas a 256 argumentos.
 El checker histórico y la emisión no cambian.
 
+### Inferencia contextual inicial (I.5.I)
+
+El checker optativo obtiene el tipo de parámetros sin anotación de
+flechas y funciones de expresión a partir de un contrato de llamada
+único. Se propaga desde variables y campos anotados, asignaciones
+a bindings locales mutables, argumentos de llamadas y constructores
+no ambiguos, genéricos con argumentos explícitos, propiedades de
+objetos, elementos de arrays/tuplas, brazos de ternarios, retornos
+de funciones, defaults anotados, aserciones y satisfies.
+Las anotaciones propias prevalecen. Un parámetro opcional del
+destino incorpora undefined; el rest de array del contrato aporta
+su tipo de elemento a los parámetros simples.
+
+```bash
+npm run build
+node examples/contexto-compatible/inspect.mjs
+node build/cli.js run examples/contexto-compatible/main.csc
+```
+
+Por ejemplo, con `type Transformacion = (valor: number) => number`,
+la expresión `const f: Transformacion = valor => valor` obtiene
+number para valor sin necesidad de repetir la anotación. Los
+retornos directos y las lecturas simples de miembros declarados
+permiten comprobar incompatibilidades. Satisfies sobre una función
+conserva su propia firma, no la sustituye por el destino; los
+retornos literales contextuales conservan su precisión cuando
+procede. No se resuelven aún las familias ambiguas, la inferencia
+genérica dependiente de callbacks, patrones/defaults/rest propios
+sin anotación, async/generadores ni el widening completo del
+resultado de satisfies estructural. No se modifican la emisión,
+el LSP, Vite ni el checker histórico.
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

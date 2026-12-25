@@ -1632,6 +1632,22 @@ main();\n`);
   successful(run('check',i5hNegative),'check histórico instalado sin selección de sobrecargas optativa');
   assert.equal(successful(run('run',i5hMain),'ejemplo sobrecargas instalado').trim(),'42\n42\n42\n42\n42');
 
+  const i5iDir=join(workspace,'compatible-contextual-types');
+  mkdirSync(i5iDir);
+  for(const name of ['craftscript.json','modelo.csc','main.csc','negativo.csc'])
+    writeFileSync(join(i5iDir,name),readFileSync(join(root,'examples','contexto-compatible',name)));
+  const i5iMain=join(i5iDir,'main.csc'),i5iNegative=join(i5iDir,'negativo.csc');
+  const i5iChecked=JSON.parse(successful(run('check',i5iMain,'--types'),'inferencia contextual instalada'));
+  assert.deepEqual(i5iChecked.diagnostics,[]);
+  const i5iModule=i5iChecked.modules.find(m=>m.filePath===i5iChecked.entryPath);
+  for(const name of ['desdeVariable','desdeLlamada','desdeConstructor','desdeObjeto','desdeContrato','desdeTupla','directo'])
+    assert.ok(i5iModule.symbols.some(s=>s.name===name&&i5iChecked.types[s.typeId].name==='number'));
+  const i5iBad=run('check',i5iNegative,'--types');
+  assert.equal(i5iBad.status,1);
+  assert.deepEqual(JSON.parse(i5iBad.stdout).diagnostics.map(d=>d.code),Array(4).fill('COMPATIBLE_TYPE_NOT_ASSIGNABLE'));
+  successful(run('check',i5iNegative),'check histórico instalado sin inferencia contextual optativa');
+  assert.equal(successful(run('run',i5iMain),'ejemplo inferencia contextual instalado').trim(),'42\n42\n42\n42\n42\n42');
+
   return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 

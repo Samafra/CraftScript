@@ -390,19 +390,130 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     return n.kind==='Identifier'?n:n.kind==='AssignmentPattern'&&n.left.kind==='Identifier'?n.left:
       n.kind==='RestElement'&&n.argument.kind==='Identifier'?n.argument:undefined;
   }
+  // El contexto pertenece a la posición sintáctica, no al nombre del
+  // parámetro ni a un candidato de sobrecarga. Las tareas comparten el
+  // detector de ciclos del DAG y no mutan el AST ni el binder.
+  const expectedTypes=new WeakMap<EcmaNode,Task>();
+  function expectedType(unit:Unit,n:EcmaNode):Task {
+    const cached=expectedTypes.get(n);if(cached)return cached;
+    const value=task(()=>expectedPlan(unit,n));expectedTypes.set(n,value);return value;
+  }
+  const noContext=()=>deferred('no-annotation-or-initializer');
+  function callbackSignature(id:number):CompatibleSignatureType|undefined {
+    const t=table.types[id];
+    // Un destino opcional con una única alternativa invocable conserva
+    // el contrato. No fusionar uniones de firmas ni sobrecargas.
+    const candidates=t.kind==='union'?t.members.filter(m=>{
+      const a=table.types[m];return !(a.kind==='keyword'&&(a.name==='undefined'||a.name==='null'));
+    }):[id];
+    if(candidates.length!==1)return;
+    const sig=table.signatureOf(candidates[0],'function');
+    if(sig&&!sig.predicate)return sig;
+  }
+  function callbackReturn(unit:Unit,n:RuntimeFunction):Plan {
+    if(n.async||'generator' in n&&n.generator)return noContext();
+    if(n.returnType)return follow(nodeTask(unit,n.returnType,'annotation'),staticFact);
+    if(n.kind==='FunctionDeclaration'||n.typeParameters)return noContext();
+    return follow(expectedType(unit,n),f=>{
+      const sig=callbackSignature(f.typeId);return sig?table.fact(sig.returnTypeId):noContext();
+    });
+  }
+  function assignmentTarget(unit:Unit,n:EcmaAssignment):Task|undefined {
+    if(n.operator!=='='||n.left.kind!=='Identifier')return;
+    const use=expressionUse(unit,n.left),target=use?.resolution.target;
+    if(use?.resolution.status!=='resolved'||target?.kind!=='symbol'||target.filePath!==unit.module.filePath)return;
+    const symbol=unit.module.binding.symbols[target.symbolId];
+    if(use.declarationIndices.length!==1||!['let','var','parameter','catch-parameter'].includes(symbol.declarations[use.declarationIndices[0]].kind))return;
+    if(unit.module.binding.referenceOf(n.left)?.symbolId!==symbol.id)return;
+    return selected(unit,symbol,'value',use.declarationIndices);
+  }
+  function expectedPlan(unit:Unit,n:EcmaNode):Plan {
+    const visit=unit.positions.get(n),parent=visit?.parent,key=visit?.key;
+    if(!parent)return noContext();
+    if(parent.kind==='ParenthesizedExpression'||parent.kind==='ConditionalExpression'&&(key==='consequent'||key==='alternate'))
+      return follow(expectedType(unit,parent));
+    if((parent.kind==='VariableDeclarator'&&key==='init'||parent.kind==='PropertyDefinition'&&key==='value'||
+      parent.kind==='AssignmentPattern'&&key==='right')&&parent.typeAnnotation)
+      return follow(nodeTask(unit,cast<TsTypeAnnotation>(parent.typeAnnotation),'annotation'),staticFact);
+    if(['TsSatisfiesExpression','TsAsExpression','TsTypeAssertion'].includes(parent.kind)&&key==='expression'&&
+      cast<EcmaNode>(parent.type).kind!=='TsConstType')
+      return follow(nodeTask(unit,cast<TsSatisfiesExpression>(parent).type,'type'),staticFact);
+    if(parent.kind==='AssignmentExpression'&&key==='right'){
+      const target=assignmentTarget(unit,cast<EcmaAssignment>(parent));return target?follow(target,staticFact):noContext();
+    }
+    if(parent.kind==='ReturnStatement'&&key==='argument'&&visit&&functions.has(visit.owner.kind))
+      return callbackReturn(unit,cast<RuntimeFunction>(visit.owner));
+    if(parent.kind==='ArrowFunctionExpression'&&key==='body')return callbackReturn(unit,cast<EcmaArrow>(parent));
+    if((parent.kind==='Property'||parent.kind==='ObjectMethod')&&key==='value'&&!parent.computed){
+      const object=unit.positions.get(parent)?.parent;
+      const name=propertyName(cast<EcmaExpression>(parent.key));
+      if(object?.kind!=='ObjectExpression'||name===undefined||name==='__proto__'||parent.kind==='ObjectMethod'&&parent.methodKind!=='method')return noContext();
+      const properties=cast<EcmaObject>(object).properties;
+      if(properties.some(p=>p.kind==='SpreadElement'||p.computed)||properties.filter(p=>p.kind!=='SpreadElement'&&propertyName(p.key)===name).length!==1)return noContext();
+      return follow(expectedType(unit,object),f=>{
+        const prop=table.objectShape(f.typeId)?.find(p=>p.name===name);
+        return prop?table.fact(prop.typeId):noContext();
+      });
+    }
+    if(parent.kind==='ArrayExpression'&&key==='elements'){
+      const elements=cast<EcmaArray>(parent).elements,index=elements.indexOf(cast<EcmaExpression>(n));
+      if(index<0||elements.some(e=>!e||e.kind==='SpreadElement'))return noContext();
+      return follow(expectedType(unit,parent),f=>{
+        const t=table.types[f.typeId],id=t.kind==='array'?t.elementTypeId:t.kind==='tuple'?t.elements[index]?.typeId:undefined;
+        return id===undefined?noContext():table.fact(id);
+      });
+    }
+    if((parent.kind==='CallExpression'||parent.kind==='NewExpression')&&key==='arguments'){
+      const call=cast<EcmaCall|EcmaNewExpression>(parent),index=call.arguments.indexOf(cast<EcmaExpression>(n));
+      // Nunca pedir la firma inferida por los propios argumentos: los
+      // candidatos genéricos y sobrecargados no son un contexto único.
+      if(index<0||call.arguments.some(a=>a.kind==='SpreadElement')||call.callee.kind==='Super'||
+        call.kind==='CallExpression'&&call.optional||unit.positions.get(call)?.chain)return noContext();
+      const base=call.typeArguments?callTarget(unit,call):nodeTask(unit,call.callee,'expression');
+      if(!base)return noContext();
+      return follow(base,f=>{
+        const sig=callSignature(unit,call,f);
+        if(!sig||sig.abstract||sig.predicate)return noContext();
+        const p=sig.parameters[Math.min(index,sig.parameters.length-1)];
+        if(!p||index>=sig.parameters.length&&!p.rest)return noContext();
+        const t=table.types[p.typeId];
+        return p.rest?t.kind==='array'?table.fact(t.elementTypeId):noContext():table.fact(p.typeId);
+      });
+    }
+    return noContext();
+  }
   function parameterPlan(unit:Unit,n:EcmaParameter):Plan {
     if(!parameterId(n)||parameterId(n)!.name==='this')return deferred('unsupported-syntax');
     if(n.typeAnnotation)return follow(nodeTask(unit,n.typeAnnotation,'annotation'),staticFact);
-    if(n.kind==='AssignmentPattern')return follow(nodeTask(unit,n.right,'expression'),f=>f.flowSensitive?deferred('flow-dependent'):table.widen(f));
-    return deferred('no-annotation-or-initializer');
+    const parent=unit.positions.get(n)?.parent;
+    const fallback=():Plan=>n.kind==='AssignmentPattern'?follow(nodeTask(unit,n.right,'expression'),f=>f.flowSensitive?deferred('flow-dependent'):table.widen(f)):noContext();
+    if(!parent||!['ArrowFunctionExpression','FunctionExpression'].includes(parent.kind))return fallback();
+    const fn=cast<RuntimeFunction>(parent);
+    if(fn.typeParameters||fn.async||'generator' in fn&&fn.generator)return fallback();
+    return gather([expectedType(unit,fn)],([f])=>{
+      const sig=callbackSignature(f.typeId);
+      if(!sig)return fallback();
+      const index=fn.params.indexOf(n),p=sig.parameters[Math.min(index,sig.parameters.length-1)];
+      if(!p||index<0||index>=sig.parameters.length&&!p.rest)return noContext();
+      // Defaults, rest de la propia flecha y destructuring necesitan
+      // tratamiento de patrones y widening adicional.
+      if(n.kind!=='Identifier')return deferred('unsupported-syntax');
+      const t=table.types[p.typeId],id=p.rest&&t.kind==='array'?t.elementTypeId:p.typeId;
+      return table.fact(p.optional?table.union([id,table.keyword('undefined')]):id);
+    });
   }
   /** La lectura directa de un parámetro propio en un cuerpo formado
    * por un único retorno no depende de ramas ni de asignaciones previas.
    * No extender esta excepción a capturas, defaults con efectos o bloques. */
-  function directParameter(unit:Unit,n:RuntimeFunction,arg:EcmaExpression):boolean {
-    if(arg.kind!=='Identifier'||n.params.some(p=>p.kind==='AssignmentPattern'))return false;
+  function directParameter(unit:Unit,n:RuntimeFunction,arg:EcmaExpression,contextualMember=false):boolean {
+    if(n.params.some(p=>p.kind==='AssignmentPattern'))return false;
     if(n.body.kind==='BlockStatement'&&(n.body.body.length!==1||n.body.body[0].kind!=='ReturnStatement'||n.body.body[0].argument!==arg))return false;
     if(n.body.kind!=='BlockStatement'&&n.body!==arg)return false;
+    // En un retorno contextual simple también se conocen las lecturas
+    // de miembros declarados, sin calls, efectividad opcional ni escrituras.
+    if(contextualMember)while(arg.kind==='ParenthesizedExpression'||arg.kind==='MemberExpression'&&!arg.optional&&
+      (!arg.computed||arg.property.kind==='Literal'))arg=arg.kind==='ParenthesizedExpression'?arg.expression:arg.object;
+    if(arg.kind!=='Identifier')return false;
     const ref=unit.module.binding.referenceOf(arg);
     return ref?.symbolId!==null&&ref?.symbolId!==undefined&&n.params.some(p=>{
       const id=parameterId(p);return id!==undefined&&unit.module.binding.symbolOfDeclaration(id)===ref.symbolId;
@@ -417,8 +528,35 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     const params=n.params.map(p=>task(()=>parameterPlan(unit,p)));
     // Los retornos frescos conservan su forma literal durante una
     // asignación contextual; el hecho de expresión independiente ensancha.
-    const inferred=(arg:EcmaExpression)=>task(()=>follow(contextual?contextTask(unit,arg,'check'):nodeTask(unit,arg,'expression'),
-      f=>f.flowSensitive&&!directParameter(unit,n,arg)?deferred('flow-dependent'):contextual?staticFact(f):table.widen(f.flowSensitive?staticFact(f):f)));
+    const inferred=(arg:EcmaExpression)=>task(()=>gather([
+      contextual?contextTask(unit,arg,'check'):nodeTask(unit,arg,'expression'),task(()=>callbackReturn(unit,n))
+    ],([f,target])=>{
+      if(f.flowSensitive&&!directParameter(unit,n,arg,known(target)))return deferred('flow-dependent');
+      if(contextual)return staticFact(f);
+      const actual=staticFact(f),t=table.types[target.typeId],a=table.types[f.typeId];
+      // Una unión de literales o una anotación literal del destino
+      // conserva el retorno fresco; un contrato amplio no lo congela.
+      if(a.kind==='literal'&&f.widening){
+        const members=t.kind==='union'?t.members:[t.id];
+        if(members.some(id=>{
+          const m=table.types[id];return m.kind==='literal'&&m.literalKind===a.literalKind||
+            m.kind==='keyword'&&m.name==='boolean'&&a.literalKind==='boolean';
+        }))return actual;
+      }
+      // La forma contextual de un retorno compuesto puede diferir de
+      // su forma inferida habitual (tupla, literales de propiedades).
+      // No exponer ese widening como hecho de expresión de satisfies.
+      if(known(target)){
+        const pending:EcmaExpression[]=[arg];
+        while(pending.length){
+          const operand=pending.pop()!;
+          if(operand.kind==='ArrayExpression'||operand.kind==='ObjectExpression')return deferred('flow-dependent');
+          if(operand.kind==='ParenthesizedExpression')pending.push(operand.expression);
+          if(operand.kind==='ConditionalExpression')pending.push(operand.consequent,operand.alternate);
+        }
+      }
+      return table.widen(f.flowSensitive?actual:f);
+    }));
     let result:Task;
     if(n.returnType)result=nodeTask(unit,n.returnType,'annotation');
     else if(n.body.kind!=='BlockStatement')result=inferred(n.body);
@@ -769,8 +907,16 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
             table.types[f.typeId].kind==='literal'?staticFact(f):deferred('unsupported-syntax'));
         }
         return follow(nodeTask(unit,n.type,'type'),staticFact);
-      // El tipo contextual de satisfies, los operadores compuestos y
-      // el narrowing quedan pendientes; sí se comprueba su relación inicial.
+      case 'TsSatisfiesExpression': {
+        let operand=n.expression;
+        while(operand.kind==='ParenthesizedExpression')operand=operand.expression;
+        // La expresión satisface el contrato sin convertirse en él. La
+        // forma de arrays/objetos de satisfies aún requiere widening propio.
+        if(operand.kind==='ArrowFunctionExpression'||operand.kind==='FunctionExpression')
+          return follow(nodeTask(unit,n.expression,'expression'));
+        return deferred('unsupported-syntax');
+      }
+      // Los operadores compuestos siguen diferidos.
       default:return deferred('unsupported-syntax');
     }
   }
@@ -969,11 +1115,8 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     } else if(parent&&functions.has(parent.kind)&&key==='params') {
       const n=cast<EcmaParameter>(node),id=parameterId(n);
       if(id)register(unit,id,()=>{
-        const plan=parameterPlan(unit,n);
-        return 'dependencies' in plan?gather(plan.dependencies,facts=>{
-          const f=plan.transform(facts);if('dependencies' in f)return f;
-          return known(f)?table.fact(n.optional?table.union([f.typeId,table.keyword('undefined')]):f.typeId,false,true):f;
-        }):plan;
+        return follow(task(()=>parameterPlan(unit,n)),f=>
+          known(f)?table.fact(n.optional?table.union([f.typeId,table.keyword('undefined')]):f.typeId,false,true):f);
       });
     } else if(node.kind==='TsSignatureParameter') {
       const n=cast<TsSignatureParameter>(node);
@@ -1148,16 +1291,8 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       if(d.id.kind==='Identifier'&&d.init&&d.typeAnnotation)check(unit,d.init,nodeTask(unit,d.typeAnnotation,'annotation'),'initializer');
     } else if(node.kind==='AssignmentExpression') {
       const n=cast<EcmaAssignment>(node);
-      if(n.operator!=='='||n.left.kind!=='Identifier')continue;
-      const use=expressionUse(unit,n.left),target=use?.resolution.target;
-      if(use?.resolution.status!=='resolved'||target?.kind!=='symbol'||target.filePath!==unit.module.filePath)continue;
-      const symbol=unit.module.binding.symbols[target.symbolId];
-      if(use.declarationIndices.length!==1||!['let','var','parameter','catch-parameter'].includes(symbol.declarations[use.declarationIndices[0]].kind))continue;
-      // No asignación a imports ni a propiedades: únicamente el binding
-      // local mutable en su tipo declarado/inferido, sin narrowing.
-      const lexical=unit.module.binding.referenceOf(n.left);
-      if(lexical?.symbolId!==symbol.id)continue;
-      check(unit,n.right,selected(unit,symbol,'value',use.declarationIndices),'assignment');
+      const target=assignmentTarget(unit,n);
+      if(target)check(unit,n.right,target,'assignment');
     } else if(node.kind==='TsSatisfiesExpression') {
       const n=cast<TsSatisfiesExpression>(node);check(unit,n.expression,nodeTask(unit,n.type,'type'),'satisfies');
     }

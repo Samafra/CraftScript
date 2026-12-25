@@ -1469,6 +1469,37 @@ construcción abstracta/accesibilidad. La asignabilidad polimórfica,
 comprobación de implementación, fusión de familias independientes
 e inferencia contextual general no se certifican todavía.
 
+### 2.48 Inferencia contextual inicial (I.5.I)
+
+Se incorpora una tarea de destino esperado por nodo de expresión,
+memoizada por identidad AST en el grafo existente. Su origen se
+obtiene del padre y su posición, no de un nombre ni de una firma
+elegida por los propios argumentos. Las anotaciones, asignaciones
+léxicas locales, contratos de argumentos y retornos, slots de
+propiedades y posiciones de arrays/tuplas propagan un único tipo.
+Paréntesis y brazos condicionales heredan el destino. Las llamadas
+genéricas con tipos explícitos reutilizan la especialización; los
+candidatos de inferencia y overload permanecen sin contextualizar.
+
+Los parámetros simples de funciones de expresión obtienen el
+contrato posicional, con undefined para opcionales y el elemento
+de rest de array del destino. La tarea de declaración y la firma
+usan el mismo plan de parámetros; la identidad léxica y la
+sensibilidad al flujo se conservan. Se infieren retornos directos
+y lecturas de miembros declarados de un parámetro propio en un
+cuerpo de retorno único. El resultado de satisfies de una función
+se obtiene de su expresión real; los literales de retorno respetan
+el destino contextual, y los retornos de literales estructurales
+cuyo widening no se modela se difieren. El modo de comprobación
+conserva su forma estructural contextual anterior.
+
+Las tareas pasan por el evaluador iterativo y su detección de
+ciclos; no se mutan AST, binder, firmas ni candidatos. No se
+fusionan destinos de uniones de firmas o sobrecargas, ni se
+infiere async/generadores, patrones complejos o especialización
+genérica dependiente de callbacks. Las relaciones ternarias y
+los diagnósticos de I.4 mantienen el aislamiento optativo.
+
 ## 3. Estructura del Repositorio
 
 ```text

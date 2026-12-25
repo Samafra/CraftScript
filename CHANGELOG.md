@@ -7,6 +7,7 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.5.I: inferencia contextual inicial por posición AST, parámetros de callbacks en contratos únicos, llamadas/construcciones, destinos estructurales, retornos y satisfies de funciones; contraste TS 7.0.2 y paquetes.
 - I.5.H: familias de sobrecargas de funciones, objetos/interfaces, métodos y constructores; prioridad literal sintáctica, selección acotada, constructor heredado, diagnóstico de sobrecarga no aplicable, contraste TS 7.0.2 y paquetes.
 - I.5.G: inferencia inicial de argumentos genéricos, candidatos directos y estructurales, ensanchamiento, cotas y defaults, continuación acotada del grafo de tareas, contraste TS 7.0.2 y paquetes.
 - I.5.F: identidades de parámetros, plantillas de alias/interfaces/firmas, sustitución explícita, defaults y restricciones decidibles, diagnóstico de aridad de tipos, contraste TS 7.0.2 y paquetes.

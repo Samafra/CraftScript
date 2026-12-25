@@ -435,5 +435,9 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
 - **I.5.H — Sobrecargas:** familias de llamada y construcción,
   prioridad literal, selección acotada, constructores heredados y
   diagnóstico de sobrecarga no aplicable.
-- **I.5.I (siguiente propuesta) — Inferencia contextual inicial:**
-  parámetros de callbacks y expresiones con contrato de destino conocido.
+- **I.5.I — Inferencia contextual inicial:** parámetros de callbacks
+  con contrato único, propagación por posición sintáctica a objetos,
+  arrays/tuplas, llamadas y retornos; satisfies de funciones y
+  diagnósticos acotados frente a TS 7.0.2.
+- **I.5.J (siguiente propuesta) — Operadores de tipos avanzados iniciales:**
+  keyof y acceso indexado a tipos conocidos, con límites explícitos.

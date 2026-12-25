@@ -1,6 +1,6 @@
 import type { TsKeyword } from '../parser/typescript-ast.js';
 import type { CompatibleType, CompatibleTypeId, CompatibleTypeFact, CompatibleDeferredReason, CompatibleAssignability,
-  CompatibleProperty, CompatibleTupleElement, CompatiblePredicate, CompatibleSignatureType, CompatibleSignatureParameter, CompatibleClassMember, CompatibleClassInstanceType, CompatibleClassConstructorType, CompatibleTypeParameter, CompatibleGenericType } from './compatible-type-model.js';
+  CompatibleProperty, CompatibleTupleElement, CompatiblePredicate, CompatibleSignatureType, CompatibleSignatureParameter, CompatibleClassMember, CompatibleClassInstanceType, CompatibleClassConstructorType, CompatibleTypeParameter, CompatibleGenericType, CompatibleOverloadType } from './compatible-type-model.js';
 
 const keywords: readonly TsKeyword[] = ['any','unknown','never','void','undefined','null','boolean','number','string','bigint','symbol','object'];
 const primitive=new Set<TsKeyword>(['number','string','boolean','bigint','symbol','null','undefined','void']);
@@ -156,7 +156,7 @@ export function createCompatibleTypeTable() {
       const t=types[id],sub=(child:number)=>walk(child,depth+1);
       let result=id;
       switch(t.kind){
-        case 'generic':case 'class-instance':case 'class-constructor':result=deferred('generic');break; // no capturar parámetros de otra plantilla o clase
+        case 'generic':case 'overload':case 'class-instance':case 'class-constructor':result=deferred('generic');break; // no capturar parámetros de otra plantilla o clase
         case 'union':result=union(t.members.map(sub));break;
         case 'intersection':result=intersection(t.members.map(sub));break;
         case 'array':result=array(sub(t.elementTypeId),t.readonly);break;
@@ -206,7 +206,7 @@ export function createCompatibleTypeTable() {
       const t=types[id],sub=(child:number)=>contains(child,depth+1);
       let result=false;
       switch(t.kind){
-        case 'generic':case 'class-instance':case 'class-constructor':case 'type-parameter':result=true;break;
+        case 'generic':case 'overload':case 'class-instance':case 'class-constructor':case 'type-parameter':result=true;break;
         case 'union':case 'intersection':result=t.members.some(sub);break;
         case 'array':result=sub(t.elementTypeId);break;
         case 'tuple':result=t.elements.some(e=>sub(e.typeId));break;
@@ -309,6 +309,60 @@ export function createCompatibleTypeTable() {
     if(types[result.typeId].kind!=='function')return;
     return {fact:fact(result.typeId,wideningReturn),contextSafe};
   }
+  function overload(signatureKind:CompatibleSignatureType['kind'],signatureTypeIds:readonly number[],literalPriority:readonly boolean[]=signatureTypeIds.map(()=>false)):number {
+    if(!signatureTypeIds.length||signatureTypeIds.length>64||literalPriority.length!==signatureTypeIds.length)return deferred('multiple-declarations');
+    const invalid=signatureTypeIds.find(id=>types[id].kind!==signatureKind);
+    if(invalid!==undefined)return types[invalid].kind==='deferred'?invalid:deferred('generic');
+    if(signatureTypeIds.length===1)return signatureTypeIds[0];
+    const frozen=Object.freeze([...signatureTypeIds]),priority=Object.freeze([...literalPriority]);
+    return intern('overload:'+signatureKind+':'+frozen.join(',')+':'+priority.map(Number).join(''),id=>({id,kind:'overload',signatureKind,signatureTypeIds:frozen,literalPriority:priority}));
+  }
+  function overloadOf(id:number,kind:CompatibleSignatureType['kind']):CompatibleOverloadType|undefined {
+    const t=types[id],slot=t.kind==='object'?(kind==='function'?t.callSignatureId:t.constructSignatureId):
+      t.kind==='class-constructor'&&kind==='constructor'?t.constructSignatureId:id;
+    const family=slot===undefined?undefined:types[slot];
+    return family?.kind==='overload'&&family.signatureKind===kind?family:undefined;
+  }
+  /** Orden de declaración, con firmas de literal prioritarias. No se
+   * anticipa una firma posterior si una anterior pudiera ser aplicable. */
+  function selectOverload(family:CompatibleOverloadType,args:readonly CompatibleTypeFact[]):
+    {status:'selected';signature:CompatibleSignatureType}|{status:'none'|'deferred'} {
+    if(args.length>256)return {status:'deferred'};
+    const candidates=family.signatureTypeIds.map(id=>types[id] as CompatibleSignatureType);
+    // Las firmas de literal directo (incluido null, no undefined) se
+    // adelantan. Las uniones de literales conservan el orden ordinario.
+    const ordered=[...candidates.filter((_,i)=>family.literalPriority[i]),...candidates.filter((_,i)=>!family.literalPriority[i])];
+    const primitiveArgs=args.every(f=>{const t=types[f.typeId];return t.kind==='literal'||t.kind==='keyword'&&primitive.has(t.name);});
+    const matches:CompatibleSignatureType[]=[];let uncertain=false;
+    for(const sig of ordered){
+      const {min,max}=arity(sig);
+      if(args.length<min||max!==null&&args.length>max)continue;
+      if(sig.predicate||sig.abstract){uncertain=true;continue;}
+      let result:CompatibleAssignability='yes';
+      for(let i=0;i<args.length;i++){
+        const a=args[i],p=sig.parameters[Math.min(i,sig.parameters.length-1)];
+        if(!p){result='no';break;}
+        const t=types[p.typeId],actual=types[a.typeId];
+        const target=p.rest&&t.kind==='array'?t.elementTypeId:p.typeId;
+        const relation=a.flowSensitive||actual.kind==='deferred'||actual.kind==='generic'||actual.kind==='overload'||actual.kind==='function'||actual.kind==='constructor'||
+          actual.kind==='keyword'&&['any','never'].includes(actual.name)?'deferred':
+          assignable(a.typeId,p.optional?union([target,keyword('undefined')]):target);
+        if(relation==='no'){result='no';break;}
+        if(relation==='deferred')result='deferred';
+      }
+      if(result==='deferred'){uncertain=true;continue;}
+      if(result==='yes'){
+        if(uncertain)return {status:'deferred'};
+        if(primitiveArgs)return {status:'selected',signature:sig};
+        matches.push(sig);
+      }
+    }
+    // Para formas estructurales no simular el pase de subtipado, la
+    // contextualización o la elección entre firmas solapadas.
+    if(uncertain)return {status:'deferred'};
+    if(matches.length===1||matches.length>1&&matches.every(s=>s.returnTypeId===matches[0].returnTypeId))return {status:'selected',signature:matches[0]};
+    return {status:matches.length?'deferred':'none'};
+  }
   /** undefined: no hay firma; null: intersección/sobrecarga no resuelta. */
   function signatureOf(id:number,kind:CompatibleSignatureType['kind']):CompatibleSignatureType|undefined|null {
     const t=types[id];
@@ -319,9 +373,9 @@ export function createCompatibleTypeTable() {
     }
     if(t.kind==='object') {
       const slot=kind==='function'?t.callSignatureId:t.constructSignatureId;
-      return slot===undefined?undefined:types[slot] as CompatibleSignatureType;
+      return slot===undefined?undefined:types[slot].kind===kind?types[slot] as CompatibleSignatureType:null;
     }
-    if(t.kind==='intersection'||t.kind==='union'||t.kind==='deferred'||t.kind==='generic'||t.kind==='type-parameter')return null;
+    if(t.kind==='intersection'||t.kind==='union'||t.kind==='deferred'||t.kind==='generic'||t.kind==='type-parameter'||t.kind==='overload')return null;
   }
   function arity(s:CompatibleSignatureType):{min:number;max:number|null} {
     let min=0;
@@ -334,7 +388,8 @@ export function createCompatibleTypeTable() {
   }
   function object(properties:Shape,callSignatureId?:number,constructSignatureId?:number):number {
     const unknown=firstDeferred([...properties.map(p=>p.typeId),...[callSignatureId,constructSignatureId].filter((v):v is number=>v!==undefined)]);if(unknown!==undefined)return unknown;
-    if(callSignatureId!==undefined&&types[callSignatureId].kind!=='function'||constructSignatureId!==undefined&&types[constructSignatureId].kind!=='constructor')return deferred('generic');
+    const valid=(id:number|undefined,kind:CompatibleSignatureType['kind'])=>id===undefined||types[id].kind===kind||types[id].kind==='overload'&&(types[id] as CompatibleOverloadType).signatureKind===kind;
+    if(!valid(callSignatureId,'function')||!valid(constructSignatureId,'constructor'))return deferred('generic');
     const sorted=[...properties].sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
     if(sorted.some((p,i)=>i>0&&p.name===sorted[i-1].name))return deferred('unsupported-syntax');
     const frozen=Object.freeze(sorted.map(p=>Object.freeze({name:p.name,typeId:p.typeId,optional:p.optional,readonly:p.readonly})));
@@ -411,7 +466,7 @@ export function createCompatibleTypeTable() {
       };
       if(s.kind==='deferred'||t.kind==='deferred')return 'deferred';
       if(sid===tid)return 'yes';
-      if(s.kind==='generic'||t.kind==='generic')return 'deferred';
+      if(s.kind==='generic'||t.kind==='generic'||s.kind==='overload'||t.kind==='overload')return 'deferred';
       if(isKw(sid,'never'))return 'yes';
       if(isKw(tid,'any')||isKw(tid,'unknown'))return 'yes';
       if(isKw(tid,'never'))return s.kind==='type-parameter'?s.constraintTypeId!==undefined&&next(s.constraintTypeId,tid)==='yes'?'yes':'deferred':s.kind==='intersection'?'deferred':'no';
@@ -485,7 +540,7 @@ export function createCompatibleTypeTable() {
         m.name===name&&m.visibility!=='public'&&m.visibility!=='ecmascript-private');
       const hasDeclaredSignature=(id:number):boolean=>{
         const type=types[id];
-        const direct=(m:number)=>!!signatureOf(m,'function')||!!signatureOf(m,'constructor')||types[m].kind==='class-constructor';
+        const direct=(m:number)=>!!signatureOf(m,'function')||!!signatureOf(m,'constructor')||!!overloadOf(m,'function')||!!overloadOf(m,'constructor')||types[m].kind==='class-constructor';
         return type.kind==='intersection'?type.members.some(direct):direct(id);
       };
       const propertyRelation=(from:CompatibleProperty|undefined,want:CompatibleProperty):CompatibleAssignability=>{
@@ -519,7 +574,7 @@ export function createCompatibleTypeTable() {
             const component=types[id];
             if(component.kind!=='object')return 'deferred';
             for(const [kind,slot] of [['function',component.callSignatureId],['constructor',component.constructSignatureId]] as const) {
-              if(slot!==undefined)slots.push(signatures(signatureOf(sid,kind),types[slot] as CompatibleSignatureType));
+              if(slot!==undefined)slots.push(types[slot].kind==='overload'?'deferred':signatures(signatureOf(sid,kind),types[slot] as CompatibleSignatureType));
             }
           }
           if(!slots.length&&weakMismatch(actual,expected))return 'no';
@@ -559,7 +614,7 @@ export function createCompatibleTypeTable() {
       if(t.kind==='object'&&(t.callSignatureId!==undefined||t.constructSignatureId!==undefined)) {
         const slots:CompatibleAssignability[]=[];
         for(const [kind,id] of [['function',t.callSignatureId],['constructor',t.constructSignatureId]] as const) {
-          if(id!==undefined)slots.push(signatures(signatureOf(sid,kind),types[id] as CompatibleSignatureType));
+          if(id!==undefined)slots.push(types[id].kind==='overload'?'deferred':signatures(signatureOf(sid,kind),types[id] as CompatibleSignatureType));
         }
         if(!sourceShape)return all([...slots,t.properties.length?'deferred':'yes']);
         const map=new Map(sourceShape.map(p=>[p.name,p]));
@@ -617,6 +672,7 @@ export function createCompatibleTypeTable() {
         case 'keyword':return t.name;
         case 'deferred':return 'diferido';
         case 'type-parameter':return t.name;
+        case 'overload':return t.signatureTypeIds.slice(0,20).map(sub).join(' | ')+(t.signatureTypeIds.length>20?' | …':'');
         case 'generic':return '<'+t.parameterTypeIds.slice(0,20).map(sub).join(', ')+'> '+sub(t.bodyTypeId);
         case 'literal':return t.literalKind==='bigint'?t.value+'n':JSON.stringify(t.value);
         case 'union':case 'intersection':return '('+t.members.slice(0,20).map(sub).join(t.kind==='union'?' | ':' & ')+(t.members.length>20?' | …':'')+')';
@@ -630,5 +686,5 @@ export function createCompatibleTypeTable() {
     }
     return render(id,0);
   }
-  return {types,keyword,literal,deferred,fact,widen,union,intersection,array,tuple,object,objectShape,classInstance,classConstructor,classSide,derivesFrom,signature,signatureOf,arity,assignable,display,typeParameter,generic,substitute,instantiate,inferCall};
+  return {types,keyword,literal,deferred,fact,widen,union,intersection,array,tuple,object,objectShape,classInstance,classConstructor,classSide,derivesFrom,signature,signatureOf,arity,assignable,display,typeParameter,generic,substitute,instantiate,inferCall,overload,overloadOf,selectOverload};
 }

@@ -152,6 +152,11 @@ function assertClosed(p:CompatibleTypeProject,sourceMap:Record<string,string>) {
         if(t.constraintTypeId!==undefined)edge(id,t.constraintTypeId);
         if(t.defaultTypeId!==undefined)edge(id,t.defaultTypeId);
         break;
+      case 'overload':
+        assert.ok(Object.isFrozen(t.signatureTypeIds)&&Object.isFrozen(t.literalPriority));
+        assert.equal(t.signatureTypeIds.length,t.literalPriority.length);
+        for(const sig of t.signatureTypeIds){edge(id,sig);assert.equal(p.types[sig].kind,t.signatureKind);}
+        break;
       case 'generic':
         assert.ok(Object.isFrozen(t.parameterTypeIds));for(const param of t.parameterTypeIds){
           edge(id,param);assert.equal(p.types[param].kind,'type-parameter');
@@ -169,15 +174,15 @@ function assertClosed(p:CompatibleTypeProject,sourceMap:Record<string,string>) {
         }
         break;
       case 'object':assert.ok(Object.isFrozen(t.properties));for(const e of t.properties){assert.ok(Object.isFrozen(e));edge(id,e.typeId);}
-        if(t.callSignatureId!==undefined){edge(id,t.callSignatureId);assert.equal(p.types[t.callSignatureId].kind,'function');}
-        if(t.constructSignatureId!==undefined){edge(id,t.constructSignatureId);assert.equal(p.types[t.constructSignatureId].kind,'constructor');}
+        if(t.callSignatureId!==undefined){edge(id,t.callSignatureId);const sig=p.types[t.callSignatureId];assert.ok(sig.kind==='function'||sig.kind==='overload'&&sig.signatureKind==='function');}
+        if(t.constructSignatureId!==undefined){edge(id,t.constructSignatureId);const sig=p.types[t.constructSignatureId];assert.ok(sig.kind==='constructor'||sig.kind==='overload'&&sig.signatureKind==='constructor');}
         break;
       case 'class-instance':case 'class-constructor':
         assert.ok(Object.isFrozen(t.members));for(const m of t.members){assert.ok(Object.isFrozen(m));edge(id,m.typeId);}
         if(t.baseTypeId!==undefined){edge(id,t.baseTypeId);assert.equal(p.types[t.baseTypeId].kind,t.kind);}
         if(t.kind==='class-constructor'){edge(id,t.instanceTypeId);edge(id,t.constructSignatureId);const instance=p.types[t.instanceTypeId],sig=p.types[t.constructSignatureId];
           assert.ok(instance.kind==='class-instance'&&instance.classId===t.classId);
-          assert.ok(sig.kind==='deferred'||sig.kind==='constructor'&&sig.returnTypeId===t.instanceTypeId);}
+          assert.ok(sig.kind==='deferred'||sig.kind==='constructor'&&sig.returnTypeId===t.instanceTypeId||sig.kind==='overload'&&sig.signatureKind==='constructor'&&sig.signatureTypeIds.every(id=>{const s=p.types[id];return s.kind==='constructor'&&s.returnTypeId===t.instanceTypeId;}));}
         break;
     }
   }
@@ -277,6 +282,16 @@ it('I.5.G: grafo cerrado, especialización canónica y evaluación determinista'
   const p=project(sources);assertClosed(p,sources);
   assert.equal(symbolId(p,'a','value'),symbolId(p,'b','value'));
   assert.equal(symbolId(p,'c','value'),symbolId(p,'Expected'));
+  assert.equal(p.diagnostics.length,1);
+  assert.equal(JSON.stringify(p),JSON.stringify(analyzeCompatibleTypes(p.semanticProject)));
+});
+
+it('I.5.H: grafo cerrado de familias, orden, prioridades y constructores heredados',()=>{
+  const sources={'main.csc':'declare function f(x:string):string;declare function f(x:"a"):42;const n=f("a");interface Both{(x:number):number;(x:string):string;new(x:number):{n:number};new(x:string):{s:string};}declare const b:Both;const built=new b(1);class Base{constructor(x:number);constructor(x:string);constructor(x:any){}}class Child extends Base{extra:number=1;}const child=new Child(1);f(false);'};
+  const p=project(sources);assertClosed(p,sources);
+  assert.equal(symbolId(p,'child','value'),symbolId(p,'Child'));
+  const f=p.types[symbolId(p,'f','value')];assert.ok(f.kind==='overload');
+  assert.deepEqual(f.literalPriority,[false,true]);
   assert.equal(p.diagnostics.length,1);
   assert.equal(JSON.stringify(p),JSON.stringify(analyzeCompatibleTypes(p.semanticProject)));
 });

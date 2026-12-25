@@ -1614,6 +1614,24 @@ main();\n`);
   successful(run('check',i5gNegative),'check histórico instalado sin inferencia genérica optativa');
   assert.equal(successful(run('run',i5gMain),'ejemplo inferencia genérica instalado').trim(),'42\n42\n42\n42\n42');
 
+  const i5hDir=join(workspace,'compatible-overload-selection');
+  mkdirSync(i5hDir);
+  for(const name of ['craftscript.json','modelo.csc','main.csc','negativo.csc'])
+    writeFileSync(join(i5hDir,name),readFileSync(join(root,'examples','sobrecargas-compatible',name)));
+  const i5hMain=join(i5hDir,'main.csc'),i5hNegative=join(i5hDir,'negativo.csc');
+  const i5hChecked=JSON.parse(successful(run('check',i5hMain,'--types'),'selección de sobrecargas instalada'));
+  assert.deepEqual(i5hChecked.diagnostics,[]);
+  const i5hModule=i5hChecked.modules.find(m=>m.filePath===i5hChecked.entryPath);
+  for(const name of ['numero','especifico','metodo'])
+    assert.ok(i5hModule.symbols.some(s=>s.name===name&&i5hChecked.types[s.typeId].name==='number'));
+  assert.ok(i5hModule.symbols.some(s=>s.name==='texto'&&i5hChecked.types[s.typeId].name==='string'));
+  const i5hBad=run('check',i5hNegative,'--types');
+  assert.equal(i5hBad.status,1);
+  assert.deepEqual(JSON.parse(i5hBad.stdout).diagnostics.map(d=>d.code),[
+    ...Array(4).fill('COMPATIBLE_NO_MATCHING_OVERLOAD'),'COMPATIBLE_TYPE_NOT_ASSIGNABLE']);
+  successful(run('check',i5hNegative),'check histórico instalado sin selección de sobrecargas optativa');
+  assert.equal(successful(run('run',i5hMain),'ejemplo sobrecargas instalado').trim(),'42\n42\n42\n42\n42');
+
   return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 

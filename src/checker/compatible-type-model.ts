@@ -40,6 +40,15 @@ export interface CompatibleSignatureType {
   readonly method: boolean;
   readonly abstract: boolean;
 }
+/** Familia ordenada de contratos públicos, nunca la firma del cuerpo. */
+export interface CompatibleOverloadType {
+  readonly id: CompatibleTypeId;
+  readonly kind: 'overload';
+  readonly signatureKind: 'function' | 'constructor';
+  readonly signatureTypeIds: readonly CompatibleTypeId[];
+  /** Prioridad sintáctica de literal directo, paralela a las firmas. */
+  readonly literalPriority: readonly boolean[];
+}
 export type CompatibleMemberVisibility = 'public' | 'protected' | 'private' | 'ecmascript-private';
 /** El origen de un miembro no público se conserva a través de la herencia. */
 export interface CompatibleClassMember extends CompatibleProperty {
@@ -88,7 +97,7 @@ export interface CompatibleGenericType {
 }
 export type CompatibleType =
   | CompatibleClassInstanceType | CompatibleClassConstructorType
-  | CompatibleSignatureType | CompatibleTypeParameter | CompatibleGenericType
+  | CompatibleSignatureType | CompatibleTypeParameter | CompatibleGenericType | CompatibleOverloadType
   | { readonly id: CompatibleTypeId; readonly kind: 'keyword'; readonly name: TsKeyword }
   | { readonly id: CompatibleTypeId; readonly kind: 'literal'; readonly literalKind: 'number' | 'string' | 'boolean' | 'bigint';
       /** bigint se serializa como decimal exacto, sin perder precisión. */
@@ -128,7 +137,7 @@ export interface CompatibleTypeDiagnostic extends CompilerDiagnostic {
   readonly operation: 'initializer' | 'assignment' | 'satisfies' | 'argument' | 'return' | 'parameter-default' | 'implements' | 'extends' | 'predicate' | 'type-argument' | 'type-parameter-default';
 }
 export interface CompatibleCallDiagnostic extends CompilerDiagnostic {
-  readonly code: 'COMPATIBLE_CALL_ARITY' | 'COMPATIBLE_CALL_KIND' | 'COMPATIBLE_ABSTRACT_CONSTRUCT' | 'COMPATIBLE_CONSTRUCTOR_ACCESS';
+  readonly code: 'COMPATIBLE_NO_MATCHING_OVERLOAD' | 'COMPATIBLE_CALL_ARITY' | 'COMPATIBLE_CALL_KIND' | 'COMPATIBLE_ABSTRACT_CONSTRUCT' | 'COMPATIBLE_CONSTRUCTOR_ACCESS';
   readonly phase: 'TypeChecker';
   readonly filePath: string;
   readonly line: number;

@@ -1855,6 +1855,34 @@ llamadas sin la aridad mínima simbólica. La inferencia se acota a
 Las clases y los predicados genéricos siguen sin especialización.
 El modo explícito de I.5.F y el checker histórico no cambian.
 
+### Selección inicial de sobrecargas (I.5.H)
+
+El checker optativo agrupa las firmas públicas de funciones
+implementadas y ambientales, interfaces/objetos invocables y
+constructores estructurales, métodos y constructores de clases.
+La firma del cuerpo de implementación no es candidata pública.
+Las sobrecargas se conservan ordenadas; las anotaciones literales
+directas (no aliases ni tipos parentizados) tienen prioridad.
+La firma elegida determina el retorno y se heredan las firmas
+constructoras con el tipo de la instancia derivada.
+
+```bash
+npm run build
+node examples/sobrecargas-compatible/inspect.mjs
+node build/cli.js run examples/sobrecargas-compatible/main.csc
+```
+
+Si todas las firmas decidibles rechazan los argumentos, el checker
+emite COMPATIBLE_NO_MATCHING_OVERLOAD. La selección se difiere ante
+contexto desconocido, any, callbacks, familias genéricas, spreads,
+predicados y formas estructurales solapadas de retorno distinto.
+No se certifican relaciones de asignabilidad entre familias,
+la compatibilidad completa de implementación ni la combinación
+de sobrecargas de interfaces fusionadas/heredadas distintas.
+Se conservan los controles de acceso y abstract existentes y
+se limitan las familias a 64 firmas y las llamadas a 256 argumentos.
+El checker histórico y la emisión no cambian.
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

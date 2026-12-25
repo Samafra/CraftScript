@@ -1446,6 +1446,29 @@ candidatos heterogéneos, contravarianza, callbacks, uniones de
 patrones, clases, predicados genéricos o spreads. Los presupuestos
 de colección son 256 argumentos, 128 niveles y 4096 pasos.
 
+### 2.47 Familias de sobrecargas y selección inicial (I.5.H)
+
+El DAG incorpora overload, con categoría function/constructor,
+IDs de firmas ordenados y prioridad literal sintáctica paralela.
+Se agrupan contribuciones de la misma identidad léxica, firmas
+estructurales o métodos/constructores inequívocos. Se excluye la
+implementación; los nodos de firmas no se mutan. Los slots de
+llamada/construcción de objetos y clases pueden señalar una familia.
+Al heredar constructores se vuelven a internar sus firmas con
+el ID de instancia derivado y se preserva el orden/prioridad.
+
+El continuador de llamada reúne hechos contextuales de argumentos
+y prueba aridad y asignabilidad ternaria por firma. Primero evalúa
+literales directos, incluido null, después el orden declarado.
+No anticipa una firma posterior ante evidencia indecidible;
+formas estructurales con varios retornos posibles se difieren.
+Solo si todas las firmas son incompatibles se emite
+COMPATIBLE_NO_MATCHING_OVERLOAD en el rango de la llamada.
+La selección respeta barreras de flujo y los controles de
+construcción abstracta/accesibilidad. La asignabilidad polimórfica,
+comprobación de implementación, fusión de familias independientes
+e inferencia contextual general no se certifican todavía.
+
 ## 3. Estructura del Repositorio
 
 ```text

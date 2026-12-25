@@ -5,7 +5,7 @@ import type { SemanticModule, SemanticProject, SemanticResolution, SemanticUse }
 import type { CompatibleCompilerHost } from '../compiler/compatible-host.js';
 import type { EcmaNode, EcmaCatchClause, EcmaRange, EcmaLiteral, EcmaVariableDeclarator, EcmaVariableDeclaration,
   EcmaExpression, EcmaAssignment, EcmaParameter, EcmaExportDefaultDeclaration, EcmaArray, EcmaObject, EcmaMember, EcmaDefaultFunctionDeclaration, EcmaFunctionExpression, EcmaArrow, EcmaCall, EcmaNewExpression, EcmaReturn, EcmaDefaultClassDeclaration, EcmaClassExpression, EcmaMethodDefinition, EcmaPropertyDefinition } from '../parser/ecmascript-ast.js';
-import type { TsType, TsTypeAliasDeclaration, TsTypeAnnotation, TsAmbientVariable, TsSignatureParameter, TsSatisfiesExpression, TsInterfaceDeclaration, TsPropertyKey, TsSignature, TsConstructorType, TsAmbientFunctionDeclaration, TsMethodSignature, TsAmbientClassDeclaration, TsClassMethodSignature, TsTypePredicate, TsTypeParameter, TsTypeParameterList, TsTypeArgumentList } from '../parser/typescript-ast.js';
+import type { TsType, TsTypeAliasDeclaration, TsTypeAnnotation, TsAmbientVariable, TsSignatureParameter, TsSatisfiesExpression, TsInterfaceDeclaration, TsPropertyKey, TsSignature, TsConstructorType, TsAmbientFunctionDeclaration, TsMethodSignature, TsAmbientClassDeclaration, TsClassMethodSignature, TsTypePredicate, TsTypeParameter, TsTypeParameterList, TsTypeArgumentList, TsFunctionOverloadDeclaration, TsClassMethodOverload } from '../parser/typescript-ast.js';
 import type { CompatibleTypeProject, CompatibleTypedModule, CompatibleTypeFact, CompatibleNodeType, CompatibleSymbolType,
   CompatibleTypeDiagnostic, CompatibleTypeOptions, CompatibleDeferredReason, CompatibleProperty, CompatibleCallDiagnostic, CompatibleSignatureType, CompatibleClassDiagnostic, CompatibleClassMember, CompatibleMemberVisibility, CompatibleSignatureParameter, CompatibleClassConstructorType, CompatiblePredicate, CompatibleGenericDiagnostic, CompatibleGenericType } from './compatible-type-model.js';
 import { buildCompatibleFlow, refineCompatibleFlow, flowTargets, type FlowContract } from './compatible-flow.js';
@@ -42,7 +42,7 @@ const declarationKey=(id:number,index:number,space:Space)=>id+':'+index+':'+spac
 const symbolKey=(id:number,space:Space)=>id+':'+space;
 const typeKinds=new Set(['TsThisType','TsKeywordType','TsTypeReference','TsArrayType','TsParenthesizedType','TsUnionType','TsIntersectionType',
   'TsLiteralType','TsObjectType','TsTupleType','TsReadonlyType','TsFunctionType','TsConstructorType','TsIndexedAccessType','TsTypeOperator',
-  'TsCallSignature','TsConstructSignature','TsMethodSignature','TsAmbientFunctionDeclaration','TsTypeQuery','TsImportType','TsConditionalType','TsInferType','TsTemplateLiteralType','TsMappedType','TsConstType','TsTypePredicate']);
+  'TsCallSignature','TsConstructSignature','TsMethodSignature','TsAmbientFunctionDeclaration','TsFunctionOverloadDeclaration','TsTypeQuery','TsImportType','TsConditionalType','TsInferType','TsTemplateLiteralType','TsMappedType','TsConstType','TsTypePredicate']);
 const expressionKinds=new Set(['Identifier','Literal','ThisExpression','ParenthesizedExpression','ArrayExpression','ObjectExpression',
   'TemplateLiteral','TaggedTemplateExpression','MemberExpression','CallExpression','ChainExpression','UnaryExpression','UpdateExpression',
   'BinaryExpression','LogicalExpression','ConditionalExpression','AssignmentExpression','SequenceExpression','FunctionExpression',
@@ -199,9 +199,31 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     if(!dest)return deferred('unresolved-symbol');
     return follow(selected(dest,dest.module.binding.symbols[target.symbolId],space,use.declarationIndices));
   }
+  const signaturePriorities=new WeakMap<Task,boolean>();
+  function literalPriority(n:EcmaNode):boolean {
+    // TS clasifica por el nodo de anotación, no el tipo ya expandido:
+    // AliasLiteral o ("a") no adelantan la firma.
+    return cast<EcmaNode&TsSignature>(n).params.some(p=>!p.rest&&
+      (p.typeAnnotation?.type.kind==='TsLiteralType'||
+        p.typeAnnotation?.type.kind==='TsKeywordType'&&p.typeAnnotation.type.name==='null'));
+  }
   function selected(unit:Unit,symbol:BinderSymbol,space:Space,indices:readonly number[]):Task {
     const matches=indices.filter(i=>symbol.declarations[i]?.spaces.includes(space));
-    if(matches.length!==1)return task(()=>deferred(matches.length?'multiple-declarations':'unresolved-symbol'));
+    if(matches.length!==1){
+      // Las contribuciones de la misma identidad léxica se agrupan en
+      // orden textual. Nunca exponer la implementación como sobrecarga.
+      const ordered=[...matches].sort((a,b)=>symbol.declarations[a].range.start-symbol.declarations[b].range.start);
+      const declarations=ordered.map(i=>symbol.declarations[i]);
+      const signatures=ordered.filter(i=>symbol.declarations[i].kind==='overload');
+      const ambient=declarations.length>1&&declarations.every(d=>d.kind==='function'&&d.ambient);
+      const implemented=signatures.length>0&&declarations.filter(d=>d.kind==='function'&&!d.ambient).length===1&&
+        declarations.every(d=>d.kind==='overload'||d.kind==='function'&&!d.ambient)&&declarations.at(-1)?.kind==='function';
+      if(space==='value'&&(ambient||implemented)){
+        const deps=(ambient?ordered:signatures).map(i=>unit.declarations.get(declarationKey(symbol.id,i,space)));
+        if(deps.every((d):d is Task=>!!d))return task(()=>gather(deps,facts=>table.fact(table.overload('function',facts.map(f=>f.typeId),deps.map(d=>!!signaturePriorities.get(d))))));
+      }
+      return task(()=>deferred(matches.length?'multiple-declarations':'unresolved-symbol'));
+    }
     return unit.declarations.get(declarationKey(symbol.id,matches[0],space))??task(()=>deferred('unsupported-syntax'));
   }
   function symbolTask(unit:Unit,symbol:BinderSymbol,space:Space):Task {
@@ -256,7 +278,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     });
   }
   function typePlan(unit:Unit,node:EcmaNode):Plan {
-    const n=cast<TsType|TsMethodSignature|TsAmbientFunctionDeclaration|TsTypePredicate| (EcmaNode<'TsCallSignature'|'TsConstructSignature'>&TsSignature)>(node);
+    const n=cast<TsType|TsMethodSignature|TsAmbientFunctionDeclaration|TsFunctionOverloadDeclaration|TsTypePredicate| (EcmaNode<'TsCallSignature'|'TsConstructSignature'>&TsSignature)>(node);
     switch(n.kind) {
       case 'TsKeywordType':return keyword(n.name);
       case 'TsTypePredicate':return keyword(n.asserts?'void':'boolean');
@@ -276,23 +298,34 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
         return t.kind==='array'?table.fact(table.array(t.elementTypeId,true)):
           t.kind==='tuple'?table.fact(table.tuple(t.elements,true)):f;
       });
-      case 'TsFunctionType':case 'TsConstructorType':case 'TsMethodSignature':case 'TsCallSignature':case 'TsConstructSignature':case 'TsAmbientFunctionDeclaration':
+      case 'TsFunctionType':case 'TsConstructorType':case 'TsMethodSignature':case 'TsCallSignature':case 'TsConstructSignature':case 'TsAmbientFunctionDeclaration':case 'TsFunctionOverloadDeclaration':
         return signaturePlan(unit,n);
       case 'TsObjectType': {
-        const properties:{name:string;optional:boolean;readonly:boolean;type:EcmaNode}[]=[];
-        let call:EcmaNode|undefined,construct:EcmaNode|undefined;
+        const properties:{name:string;optional:boolean;readonly:boolean;nodes:EcmaNode[];method:boolean}[]=[];
+        const calls:EcmaNode[]=[],constructs:EcmaNode[]=[];
+        const byName=new Map<string,(typeof properties)[number]>();
         for(const m of n.members) {
-          if(m.kind==='TsCallSignature'){if(call)return deferred('multiple-declarations');call=m;continue;}
-          if(m.kind==='TsConstructSignature'){if(construct)return deferred('multiple-declarations');construct=m;continue;}
+          if(m.kind==='TsCallSignature'){calls.push(m);continue;}
+          if(m.kind==='TsConstructSignature'){constructs.push(m);continue;}
           if(m.kind!=='TsPropertySignature'&&m.kind!=='TsMethodSignature')return deferred('unsupported-syntax');
           const name=propertyName(m.key);
           if(name===undefined)return deferred('unsupported-syntax');
-          properties.push({name,optional:m.optional,readonly:m.kind==='TsPropertySignature'&&m.readonly,type:m.kind==='TsPropertySignature'?m.type:m});
+          const prior=byName.get(name);
+          if(prior){
+            if(!prior.method||m.kind!=='TsMethodSignature'||m.optional!==prior.optional)return deferred('unsupported-syntax');
+            prior.nodes.push(m);continue;
+          }
+          const prop={name,optional:m.optional,readonly:m.kind==='TsPropertySignature'&&m.readonly,
+            nodes:[m.kind==='TsPropertySignature'?m.type:m],method:m.kind==='TsMethodSignature'};
+          properties.push(prop);byName.set(name,prop);
         }
-        const deps=[...properties.map(p=>p.type),...(call?[call]:[]),...(construct?[construct]:[])];
-        return gather(deps.map(p=>nodeTask(unit,p,'type')),facts=>table.fact(table.object(
+        const family=(nodes:EcmaNode[],kind:CompatibleSignatureType['kind'])=>task(()=>gather(
+          nodes.map(p=>nodeTask(unit,p,'type')),facts=>table.fact(table.overload(kind,facts.map(f=>f.typeId),nodes.map(literalPriority)))));
+        const deps=[...properties.map(p=>p.nodes.length===1?nodeTask(unit,p.nodes[0],'type'):family(p.nodes,'function')),
+          ...(calls.length?[family(calls,'function')]:[]),...(constructs.length?[family(constructs,'constructor')]:[])];
+        return gather(deps,facts=>table.fact(table.object(
           properties.map((p,i)=>({name:p.name,optional:p.optional,readonly:p.readonly,typeId:facts[i].typeId})),
-          call?facts[properties.length].typeId:undefined,construct?facts[properties.length+(call?1:0)].typeId:undefined)));
+          calls.length?facts[properties.length].typeId:undefined,constructs.length?facts[properties.length+(calls.length?1:0)].typeId:undefined)));
       }
       case 'TsTypeReference':case 'TsTypeQuery': {
         const plan=reference(unit,unit.module.referenceOf(n.name[0]),n.kind==='TsTypeQuery'?'value':'type');
@@ -340,6 +373,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     });
   }
   function signaturePlan(unit:Unit,n:EcmaNode&TsSignature,body=false):Plan {
+    if('async' in n&&n.async)return deferred('unsupported-syntax');
     if(n.typeParameters&&!body)return n.kind==='TsConstructorType'||n.kind==='TsConstructSignature'||n.returnType?.kind==='TsTypePredicate'?deferred('generic'):
       genericPlan(unit,n.typeParameters,'signature',()=>signaturePlan(unit,n,true));
     if(n.returnType?.kind==='TsTypePredicate')return n.kind==='TsConstructorType'||n.kind==='TsConstructSignature'?deferred('unsupported-syntax'):
@@ -350,7 +384,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     const construct=n.kind==='TsConstructorType'||n.kind==='TsConstructSignature';
     return gather(deps,facts=>table.fact(table.signature(construct?'constructor':'function',
       n.params.map((p,i)=>({typeId:facts[i].typeId,optional:p.optional,rest:p.rest})),facts[facts.length-1].typeId,
-      (n.kind==='TsMethodSignature'||n.kind==='TsClassMethodSignature'),n.kind==='TsConstructorType'&&cast<TsConstructorType>(n).abstract)));
+      (n.kind==='TsMethodSignature'||n.kind==='TsClassMethodSignature'||n.kind==='TsClassMethodOverload'),n.kind==='TsConstructorType'&&cast<TsConstructorType>(n).abstract)));
   }
   function parameterId(n:EcmaParameter) {
     return n.kind==='Identifier'?n:n.kind==='AssignmentPattern'&&n.left.kind==='Identifier'?n.left:
@@ -425,7 +459,15 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     const base=heritage(unit,n),classId=classIdentity(unit,n);
     const members:{name:string;task:Task;meta:Omit<CompatibleClassMember,'typeId'|'name'>}[]=[];
     const constructors: (EcmaMethodDefinition|TsClassMethodSignature)[]=[];
-    let overloadConstructor=false;
+    const constructorOverloads:TsClassMethodOverload[]=[];
+    type Method=EcmaMethodDefinition|TsClassMethodSignature|TsClassMethodOverload;
+    const methodGroups=new Map<string,Method[]>();
+    for(const m of n.body.body){
+      if((m.kind!=='MethodDefinition'&&m.kind!=='TsClassMethodSignature'&&m.kind!=='TsClassMethodOverload')||
+        m.methodKind!=='method'||m.static!==statics||m.computed&&m.key.kind!=='Literal')continue;
+      const name=classMemberName(m.key);if(name===undefined)continue;
+      const group=methodGroups.get(name)??[];group.push(m);methodGroups.set(name,group);
+    }
     const ownNames=new Set<string>();
     function add(name:string,dependency:Task,modifiers:readonly string[]|undefined,optional:boolean,kind:CompatibleClassMember['memberKind'],privateName=false) {
       if(ownNames.has(name))return false;
@@ -437,7 +479,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     for(const m of n.body.body) {
       if(m.kind==='StaticBlock')continue;
       if('methodKind' in m&&m.methodKind==='constructor') {
-        if(m.kind==='TsClassMethodOverload')overloadConstructor=true;
+        if(m.kind==='TsClassMethodOverload')constructorOverloads.push(m);
         else if(m.kind==='MethodDefinition'||m.kind==='TsClassMethodSignature')constructors.push(m);
         if(!statics&&m.kind==='MethodDefinition')for(const p of m.value.params) {
           if(!p.parameterProperty)continue;
@@ -464,9 +506,21 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
           return m.modifiers?.includes('readonly')?staticFact(f):table.widen(f);
         }));
         else dependency=task(()=>deferred('no-annotation-or-initializer'));
-      } else if(m.kind==='MethodDefinition')dependency=nodeTask(unit,m.value,'expression');
-      else if(m.kind==='TsClassMethodSignature')dependency=task(()=>signaturePlan(unit,m));
-      else dependency=task(()=>deferred('multiple-declarations'));
+      } else {
+        const group=methodGroups.get(name);
+        if(group&&group.length>1){
+          if(group[0]!==m)continue;
+          const visible=group.filter(g=>g.kind!=='MethodDefinition');
+          const valid=(group.every(g=>g.kind==='TsClassMethodSignature')||
+            group.at(-1)?.kind==='MethodDefinition'&&group.slice(0,-1).every(g=>g.kind==='TsClassMethodOverload'))&&
+            group.every(g=>visibility(g.modifiers,g.key.kind==='PrivateIdentifier')===visibility(m.modifiers,m.key.kind==='PrivateIdentifier')&&
+              !!g.optional===!!m.optional&&!!g.modifiers?.includes('abstract')===!!m.modifiers?.includes('abstract'));
+          dependency=valid?task(()=>gather(visible.map(g=>task(()=>signaturePlan(unit,cast<TsClassMethodSignature|TsClassMethodOverload>(g)))),
+            facts=>table.fact(table.overload('function',facts.map(f=>f.typeId),visible.map(literalPriority))))):task(()=>deferred('multiple-declarations'));
+        }else if(m.kind==='MethodDefinition')dependency=nodeTask(unit,m.value,'expression');
+        else if(m.kind==='TsClassMethodSignature')dependency=task(()=>signaturePlan(unit,m));
+        else dependency=task(()=>deferred('multiple-declarations'));
+      }
       if(ownNames.has(name)) {
         // No elegir una implementación o sobrecarga por orden textual.
         if(m.kind==='TsClassMethodOverload'||m.kind==='MethodDefinition'||m.kind==='TsClassMethodSignature') {
@@ -478,12 +532,18 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       }
       if(!add(name,dependency,m.modifiers,!!m.optional,kind,m.key.kind==='PrivateIdentifier'))return deferred('unsupported-syntax');
     }
-    let params:readonly (EcmaParameter|TsSignatureParameter)[]=[];
-    const ctor=constructors.length===1&&!overloadConstructor?constructors[0]:undefined;
-    if(ctor)params=ctor.kind==='MethodDefinition'?ctor.value.params:ctor.params;
-    const paramTasks=statics&&ctor?params.map(p=>task(()=>p.kind==='TsSignatureParameter'?
+    const ctor=constructors.length===1?constructors[0]:undefined;
+    const constructorGroup=constructorOverloads.length?constructorOverloads:
+      constructors.length>1&&constructors.every(m=>m.kind==='TsClassMethodSignature')?constructors:[];
+    const ctorMeta=ctor??constructors[0]??constructorOverloads[0];
+    const constructorGroupValid=constructorGroup.length>0&&(!constructorOverloads.length||ctor?.kind==='MethodDefinition')&&
+      constructorGroup.every(m=>visibility(m.modifiers)===visibility(ctorMeta?.modifiers)&&
+        !('typeParameters' in m&&m.typeParameters)&&!('async' in m&&m.async));
+    const specs=constructorGroup.length?(constructorGroupValid?constructorGroup:[]):ctor?[ctor]:[];
+    const paramLists=specs.map(m=>m.kind==='MethodDefinition'?m.value.params:m.params);
+    const paramTasks=statics?paramLists.flatMap(params=>params.map(p=>task(()=>p.kind==='TsSignatureParameter'?
       p.receiver||p.binding.kind!=='Identifier'||!p.typeAnnotation?deferred('unsupported-syntax'):follow(nodeTask(unit,p.typeAnnotation,'annotation'),staticFact):
-      parameterPlan(unit,p))):[];
+      parameterPlan(unit,p)))):[];
     const deps=[...(base?[base]:[]),...(statics?[classTasks(unit,n).instance]:[]),...members.map(m=>m.task),...paramTasks];
     return gather(deps,facts=>{
       let offset=0;
@@ -506,24 +566,24 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       const data={classId,name:className(n),abstract:abstractClass(n),members:[...merged.values()],
         ...(inherited?{baseTypeId:inherited.id}:{})};
       if(!statics)return table.fact(table.classInstance(data));
-      let constructorVisibility:CompatibleClassConstructorType['constructorVisibility']='public';
-      let parameters:readonly CompatibleSignatureParameter[]=[];
+      let constructorVisibility:CompatibleClassConstructorType['constructorVisibility']=ctorMeta?
+        visibility(ctorMeta.modifiers) as CompatibleClassConstructorType['constructorVisibility']:'public';
+      const make=(parameters:readonly CompatibleSignatureParameter[])=>table.signature('constructor',parameters,instance!.typeId,false,abstractClass(n));
       let signatureId:number;
-      if(overloadConstructor||constructors.length>1)signatureId=table.deferred('multiple-declarations');
-      else {
-        if(ctor) {
-          constructorVisibility=visibility(ctor.modifiers) as CompatibleClassConstructorType['constructorVisibility'];
-          parameters=params.map((p,i)=>({typeId:facts[offset+i].typeId,
-            optional:p.kind==='TsSignatureParameter'?p.optional:!!p.optional||p.kind==='AssignmentPattern',
-            rest:p.kind==='TsSignatureParameter'?p.rest:p.kind==='RestElement'}));
-        } else if(baseType) {
-          constructorVisibility=baseType.constructorVisibility;
-          const inheritedSig=table.types[baseType.constructSignatureId];
-          if(inheritedSig.kind!=='constructor')return table.fact(table.classConstructor({...data,instanceTypeId:instance!.typeId,constructSignatureId:baseType.constructSignatureId,constructorVisibility}));
-          parameters=inheritedSig.parameters;
-        }
-        signatureId=table.signature('constructor',parameters,instance!.typeId,false,abstractClass(n));
-      }
+      if(constructorGroup.length&&!constructorGroupValid||constructors.length>1&&!constructorGroup.length)signatureId=table.deferred('multiple-declarations');
+      else if(paramLists.length){
+        const ids=paramLists.map(params=>make(params.map(p=>({typeId:facts[offset++].typeId,
+          optional:p.kind==='TsSignatureParameter'?p.optional:!!p.optional||p.kind==='AssignmentPattern',
+          rest:p.kind==='TsSignatureParameter'?p.rest:p.kind==='RestElement'}))));
+        signatureId=table.overload('constructor',ids,specs.map(m=>m.kind!=='MethodDefinition'&&literalPriority(m)));
+      }else if(baseType){
+        constructorVisibility=baseType.constructorVisibility;
+        const inheritedSig=table.types[baseType.constructSignatureId];
+        signatureId=inheritedSig.kind==='constructor'?make(inheritedSig.parameters):
+          inheritedSig.kind==='overload'&&inheritedSig.signatureKind==='constructor'?
+            table.overload('constructor',inheritedSig.signatureTypeIds.map(id=>make((table.types[id] as CompatibleSignatureType).parameters)),inheritedSig.literalPriority):
+            baseType.constructSignatureId;
+      }else signatureId=make([]);
       return table.fact(table.classConstructor({...data,instanceTypeId:instance!.typeId,constructSignatureId:signatureId,constructorVisibility}));
     });
   }
@@ -563,9 +623,26 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       facts.some(f=>!known(f)||f.flowSensitive)?deferred('flow-dependent'):
         table.fact(table.tuple(facts.map(f=>({typeId:table.widen(f).typeId,optional:false}))))));
   }
+  const overloadCalls=new WeakMap<EcmaNode,{callee:CompatibleTypeFact;status:'selected'|'none'|'deferred'}>();
+  function overloadCallPlan(unit:Unit,n:EcmaCall|EcmaNewExpression,callee:CompatibleTypeFact):Plan|undefined {
+    const kind=n.kind==='CallExpression'?'function':'constructor';
+    const family=table.overloadOf(callee.typeId,kind);if(!family)return;
+    const owner=unit.positions.get(n)?.owner,t=table.types[callee.typeId];
+    // Conservar las comprobaciones de accesibilidad y abstract del
+    // constructor original; una firma elegida no las puede ocultar.
+    if(t.kind==='class-constructor'&&(t.constructorVisibility!=='public'||t.abstract))return callee;
+    if(callee.flowSensitive&&(hasAssertions||owner&&unit.flowOwners.has(owner)))return callee;
+    if(n.arguments.length>256)return deferred('multiple-declarations');
+    return gather((n.arguments as EcmaExpression[]).map(a=>contextTask(unit,a,'check')),facts=>{
+      const selected=table.selectOverload(family,facts);
+      overloadCalls.set(n,{callee,status:selected.status});
+      return selected.status==='selected'?table.fact(selected.signature.id):deferred('multiple-declarations');
+    });
+  }
   const inferredCalls=new WeakMap<EcmaNode,{contextSafe:boolean}>();
   function inferredCallPlan(unit:Unit,n:EcmaCall,base:Task):Plan {
     return gather([base],([callee])=>{
+      const overload=overloadCallPlan(unit,n,callee);if(overload)return overload;
       const template=table.types[callee.typeId];
       if(template.kind!=='generic'||template.category!=='signature'||callee.flowSensitive)return callee;
       const args=n.arguments as EcmaExpression[];
@@ -587,7 +664,11 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     if(n.arguments.some(a=>a.kind==='SpreadElement')||n.kind==='CallExpression'&&n.optional||
       unit.positions.get(n)?.chain||n.callee.kind==='Super')return;
     const base=nodeTask(unit,n.callee,'expression');
-    if(n.kind==='NewExpression')return n.typeArguments?undefined:base;
+    if(n.kind==='NewExpression'){
+      if(n.typeArguments)return;
+      let t=specializedCalls.get(n);if(!t){t=task(()=>gather([base],([callee])=>overloadCallPlan(unit,n,callee)??callee));specializedCalls.set(n,t);}
+      return t;
+    }
     let t=specializedCalls.get(n);if(!t){t=task(()=>n.typeArguments?applicationPlan(unit,n,base,n.typeArguments,'signature'):inferredCallPlan(unit,n,base));specializedCalls.set(n,t);}
     return t;
   }
@@ -881,9 +962,10 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       const n=cast<RuntimeFunction>(node);
       if(n.kind!=='ArrowFunctionExpression'&&(n.id||n.kind==='FunctionDeclaration'))
         register(unit,n.id??n,()=>runtimePlan(unit,n));
-    } else if(node.kind==='TsAmbientFunctionDeclaration') {
-      const n=cast<TsAmbientFunctionDeclaration>(node);
+    } else if(node.kind==='TsAmbientFunctionDeclaration'||node.kind==='TsFunctionOverloadDeclaration') {
+      const n=cast<TsAmbientFunctionDeclaration|TsFunctionOverloadDeclaration>(node);
       register(unit,n.id,()=>signaturePlan(unit,n));
+      const registered=unit.nodes.get(n.id)?.task;if(registered)signaturePriorities.set(registered,literalPriority(n));
     } else if(parent&&functions.has(parent.kind)&&key==='params') {
       const n=cast<EcmaParameter>(node),id=parameterId(n);
       if(id)register(unit,id,()=>{
@@ -920,8 +1002,16 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
   }
   function checkCall(unit:Unit,n:EcmaCall|EcmaNewExpression):void {
     const target=callTarget(unit,n);if(!target)return;
-    const fact=evaluate(target);if(!known(fact))return;
-    const sig=callSignature(unit,n,fact),operation=n.kind==='CallExpression'?'call':'construct';
+    const fact=evaluate(target),selection=overloadCalls.get(n);
+    const operation=n.kind==='CallExpression'?'call':'construct';
+    if(selection?.status==='none'){
+      diagnostics.push(Object.freeze({code:'COMPATIBLE_NO_MATCHING_OVERLOAD',phase:'TypeChecker',severity:'error',
+        message:'Ninguna sobrecarga acepta estos argumentos',filePath:unit.module.filePath,line:n.line,column:n.column,
+        range:range(n),calleeTypeId:selection.callee.typeId,operation}));
+      return;
+    }
+    if(!known(fact))return;
+    const sig=callSignature(unit,n,fact);
     const emit=(code:CompatibleCallDiagnostic['code'],message:string)=>diagnostics.push(Object.freeze({
       code,phase:'TypeChecker',severity:'error',message,filePath:unit.module.filePath,line:n.line,column:n.column,
       range:range(n),calleeTypeId:fact.typeId,operation}));

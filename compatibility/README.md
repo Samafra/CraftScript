@@ -432,5 +432,8 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
 - **I.5.G — Inferencia genérica inicial:** candidatos directos y
   estructurales, literales, restricciones, defaults y diferimiento
   de contextos o alternativas ambiguas.
-- **I.5.H (siguiente propuesta) — Sobrecargas:** selección inicial de
-  firma de llamada y construcción; inferencia contextual general pendiente.
+- **I.5.H — Sobrecargas:** familias de llamada y construcción,
+  prioridad literal, selección acotada, constructores heredados y
+  diagnóstico de sobrecarga no aplicable.
+- **I.5.I (siguiente propuesta) — Inferencia contextual inicial:**
+  parámetros de callbacks y expresiones con contrato de destino conocido.

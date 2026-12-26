@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { createCompatibleCompiler } from '../../build/index.js';
+
+const path=name=>fileURLToPath(new URL(name,import.meta.url));
+const compiler=createCompatibleCompiler();
+const p=compiler.checkTypesProject(path('./main.csc'));
+assert.deepEqual(p.diagnostics,[]);
+const module=p.moduleOf(path('./main.csc'));
+const type=name=>p.types[module.symbols.find(s=>s.name===name&&s.space==='type').typeId];
+const flags=name=>type(name).properties.map(prop=>[prop.name,prop.readonly,prop.optional]);
+assert.deepEqual(flags('Vista'),[['id',true,false]]);
+assert.deepEqual(flags('Opcional'),[['etiqueta',false,true],['id',true,true]]);
+assert.deepEqual(flags('Obligatorio'),[['etiqueta',false,false],['id',true,false]]);
+assert.deepEqual(flags('Lectura'),[['etiqueta',true,true],['id',true,false]]);
+assert.deepEqual(flags('Pares'),[['a',false,false],['b',false,false]]);
+assert.ok(p.types.some(t=>t.kind==='mapped'));
+const bad=compiler.checkTypesProject(path('./negativo.csc'));
+assert.deepEqual(bad.diagnostics.map(d=>d.code),Array(4).fill('COMPATIBLE_TYPE_NOT_ASSIGNABLE'));
+assert.deepEqual(bad.diagnostics.map(d=>d.operation),['initializer','initializer','initializer','type-argument']);
+assert.equal(compiler.checkProject(path('./negativo.csc')).modules.size,1);
+console.log('I.5.L: mapas finitos, modificadores y cuatro incompatibilidades verificados.');

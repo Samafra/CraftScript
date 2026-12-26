@@ -445,6 +445,8 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
 - **I.5.K — Operadores dependientes de genéricos:** nodos canónicos
   keyof T y T[K], restricciones/defaults dependientes, especialización
   y composición de plantillas; inferencia directa acotada y contraste TS.
-- **I.5.L (siguiente propuesta) — Tipos mapeados iniciales:**
-  proyección sobre conjuntos finitos de claves y modificadores
-  optional/readonly, con especialización acotada.
+- **I.5.L — Tipos mapeados iniciales:** proyección sobre conjuntos
+  finitos de claves, modificadores optional/readonly, especialización
+  acotada de registros, grafo inmutable y contraste TS 7.0.2.
+- **I.5.M (siguiente propuesta) — Tipos mapeados con remapeo de claves:**
+  transformación finita de nombres y filtrado por never.

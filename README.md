@@ -1996,8 +1996,43 @@ que un acceso es válido, no cuál será su resultado concreto.
 Se mantienen diferidos los accesos genéricos cuya validez no se
 puede demostrar, las restricciones adelantadas no resueltas,
 la inferencia contextual de retorno dependiente, las librerías
-aún no modeladas y la semántica de tipos mapeados/condicionales.
+aún no modeladas y los tipos condicionales. I.5.L añade tipos mapeados finitos.
 No se cambia el checker histórico ni la emisión.
+
+### Tipos mapeados iniciales (I.5.L)
+
+El checker optativo proyecta registros sobre claves literales de
+texto o número (hasta 256), incluyendo la unión vacía `never`.
+El parámetro local se sustituye por cada clave, incluso en mapas
+anidados, sin capturar parámetros de otro ámbito.
+
+```typescript
+type Parcial<T> = { [K in keyof T]?: T[K] };
+type Completo<T> = { [K in keyof T]-?: T[K] };
+type Seleccion<T, K extends keyof T> = { [P in K]: T[P] };
+type Diccionario<K extends string | number, V> = { [P in K]: V };
+type SoloLectura<T> = { readonly [K in keyof T]: T[K] };
+```
+
+Los modificadores ausentes conservan los del registro de origen
+cuando se proyecta mediante keyof o la cota dependiente de Pick.
+Los signos + y - añaden o quitan readonly y ?. Con la semántica
+actual sin exactOptionalPropertyTypes, -? quita undefined de la
+propiedad opcional original, no de una obligatoria. Se conservan
+los tipos simbólicos durante la composición de aliases genéricos.
+
+```bash
+npm run build
+node examples/tipos-mapeados-compatible/inspect.mjs
+node build/cli.js run examples/tipos-mapeados-compatible/main.csc
+```
+
+Quedan pendientes dominios abiertos, remapeo as, símbolos únicos,
+colisiones de claves numéricas/textuales, transformaciones
+homomórficas de arrays, tuplas, uniones, clases y otras formas
+no cerradas, e inferencia inversa de parámetros desde un mapa.
+Readonly describe el contrato estructural, no añade una nueva
+comprobación de escritura. Sin cambios en emisión ni checker histórico.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

@@ -97,9 +97,21 @@ export interface CompatibleGenericType {
   readonly parameterTypeIds: readonly CompatibleTypeId[];
   readonly bodyTypeId: CompatibleTypeId;
 }
+/** Plantilla de proyección finita con parámetro local ligado por identidad. */
+export type CompatibleMappedModifier = 'preserve' | 'add' | 'remove';
+export interface CompatibleMappedType {
+  readonly id: CompatibleTypeId;
+  readonly kind: 'mapped';
+  readonly parameterTypeId: CompatibleTypeId;
+  readonly constraintTypeId: CompatibleTypeId;
+  readonly valueTypeId: CompatibleTypeId;
+  readonly sourceTypeId?: CompatibleTypeId;
+  readonly readonlyModifier: CompatibleMappedModifier;
+  readonly optionalModifier: CompatibleMappedModifier;
+}
 export type CompatibleType =
   | CompatibleClassInstanceType | CompatibleClassConstructorType
-  | CompatibleSignatureType | CompatibleTypeParameter | CompatibleGenericType | CompatibleOverloadType
+  | CompatibleSignatureType | CompatibleTypeParameter | CompatibleGenericType | CompatibleOverloadType | CompatibleMappedType
   /** Operadores dependientes: aristas del DAG, no valores ni any. */
   | { readonly id: CompatibleTypeId; readonly kind: 'keyof'; readonly operandTypeId: CompatibleTypeId }
   | { readonly id: CompatibleTypeId; readonly kind: 'indexed-access'; readonly objectTypeId: CompatibleTypeId; readonly indexTypeId: CompatibleTypeId }

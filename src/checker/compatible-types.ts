@@ -1,6 +1,6 @@
 import type { TsKeyword } from '../parser/typescript-ast.js';
 import type { CompatibleType, CompatibleTypeId, CompatibleTypeFact, CompatibleDeferredReason, CompatibleAssignability,
-  CompatibleProperty, CompatibleTupleElement, CompatiblePredicate, CompatibleSignatureType, CompatibleSignatureParameter, CompatibleClassMember, CompatibleClassInstanceType, CompatibleClassConstructorType, CompatibleTypeParameter, CompatibleGenericType, CompatibleOverloadType } from './compatible-type-model.js';
+  CompatibleProperty, CompatibleTupleElement, CompatiblePredicate, CompatibleSignatureType, CompatibleSignatureParameter, CompatibleClassMember, CompatibleClassInstanceType, CompatibleClassConstructorType, CompatibleTypeParameter, CompatibleGenericType, CompatibleOverloadType, CompatibleMappedType } from './compatible-type-model.js';
 
 const keywords: readonly TsKeyword[] = ['any','unknown','never','void','undefined','null','boolean','number','string','bigint','symbol','object'];
 const primitive=new Set<TsKeyword>(['number','string','boolean','bigint','symbol','null','undefined','void']);
@@ -145,7 +145,7 @@ export function createCompatibleTypeTable() {
     const frozen=Object.freeze([...parameterTypeIds]);
     return intern('generic:'+category+':'+frozen.join(',')+':'+bodyTypeId,id=>({id,kind:'generic',category,parameterTypeIds:frozen,bodyTypeId}));
   }
-  const symbolic=(t:CompatibleType)=>t.kind==='keyof'||t.kind==='indexed-access';
+  const symbolic=(t:CompatibleType)=>t.kind==='keyof'||t.kind==='indexed-access'||t.kind==='mapped';
   /** Solo operadores que aún dependen de identidades léxicas necesitan
    * representación simbólica. No convertir una biblioteca ausente ni
    * una forma concreta indecidible en un operador resuelto. */
@@ -175,18 +175,20 @@ export function createCompatibleTypeTable() {
   }
   /** Sustitución estructural de un DAG, sin mutar plantillas. El límite
    * no convierte expansiones excesivas en incompatibilidades. */
-  function substitute(root:number,bindings:ReadonlyMap<number,number>):number {
-    const cache=new Map<number,number>();let budget=4096;
+  function substitute(root:number,bindings:ReadonlyMap<number,number>,budget={remaining:4096},startDepth=0):number {
+    const cache=new Map<number,number>();
     function walk(id:number,depth:number):number {
       const bound=bindings.get(id);if(bound!==undefined)return bound;
       const cached=cache.get(id);if(cached!==undefined)return cached;
-      if(depth>128||--budget<0)return deferred('generic');
+      if(depth>128||--budget.remaining<0)return deferred('generic');
       const t=types[id],sub=(child:number)=>walk(child,depth+1);
       let result=id;
       switch(t.kind){
         case 'generic':case 'overload':case 'class-instance':case 'class-constructor':result=deferred('generic');break; // no capturar parámetros de otra plantilla o clase
         case 'keyof':result=keyof(sub(t.operandTypeId));break;
         case 'indexed-access':result=indexedAccess(sub(t.objectTypeId),sub(t.indexTypeId)).typeId;break;
+        case 'mapped':result=mapped({...t,constraintTypeId:sub(t.constraintTypeId),
+          sourceTypeId:t.sourceTypeId===undefined?undefined:sub(t.sourceTypeId)},bindings,budget,depth+1,t.sourceTypeId);break;
         case 'union':result=union(t.members.map(sub));break;
         case 'intersection':result=intersection(t.members.map(sub));break;
         case 'array':result=array(sub(t.elementTypeId),t.readonly);break;
@@ -198,7 +200,82 @@ export function createCompatibleTypeTable() {
       }
       cache.set(id,result);return result;
     }
-    return walk(root,0);
+    return walk(root,startDepth);
+  }
+  /** Resuelve únicamente dominios de literales finitos. La variable K
+   * se sustituye por separado por cada clave, también en mapas anidados.
+   * Las formas homomórficas especiales quedan pendientes, nunca se
+   * aproximan perdiendo propiedades o modificadores. */
+  function mapped(data:Omit<CompatibleMappedType,'id'|'kind'>,
+    bindings:ReadonlyMap<number,number>=new Map(),budget={remaining:4096},depth=0,
+    originalSourceId=data.sourceTypeId):number {
+    if(depth>128||--budget.remaining<0)return deferred('generic');
+    const {constraintTypeId,sourceTypeId,readonlyModifier,optionalModifier}=data;
+    let {parameterTypeId,valueTypeId}=data;
+    const constraint=types[constraintTypeId],source=sourceTypeId===undefined?undefined:types[sourceTypeId];
+    const param=types[parameterTypeId];
+    if(param.kind!=='type-parameter'||constraint.kind==='deferred'||source?.kind==='deferred'||types[valueTypeId].kind==='deferred')
+      return deferred('unsupported-syntax');
+    const keys=constraint.kind==='union'?constraint.members:isKw(constraintTypeId,'never')?[]:[constraintTypeId];
+    const finite=keys.every(id=>{const t=types[id];return t.kind==='literal'&&(t.literalKind==='string'||t.literalKind==='number');});
+    const closed=source===undefined||source.kind==='object';
+    function residual():number {
+      // Al reenviar un alias genérico, volver a ligar K a su nueva cota.
+      // No capturar el K de otro mapa, ni reutilizar una cota obsoleta.
+      if(bindings.size){
+        if(param.kind!=='type-parameter')return deferred('generic');
+        if(param.constraintTypeId!==constraintTypeId)
+          parameterTypeId=typeParameter({declarationId:param.declarationId+':mapped:'+constraintTypeId,
+            name:param.name,constraintTypeId});
+        const local=new Map(bindings);local.set(param.id,parameterTypeId);
+        valueTypeId=substitute(valueTypeId,local,budget,depth+1);
+        if(types[valueTypeId].kind==='deferred')return valueTypeId;
+      }
+      const node={parameterTypeId,constraintTypeId,valueTypeId,readonlyModifier,optionalModifier,
+        ...(sourceTypeId===undefined?{}:{sourceTypeId})};
+      return intern('mapped:'+JSON.stringify(node),id=>({id,kind:'mapped',...node}));
+    }
+    if(!finite||!closed){
+      if(!finite&&!dependsOnParameter(constraintTypeId)||!closed&&!dependsOnParameter(sourceTypeId!))
+        return deferred('unsupported-syntax');
+      return residual();
+    }
+    if(keys.length>256||source?.kind==='object'&&source.properties.length>256)return deferred('unsupported-syntax');
+    const properties:CompatibleProperty[]=[],names=new Set<string>();
+    const sourceProperties=new Map(source?.kind==='object'?source.properties.map(p=>[p.name,p]):[]);
+    const original=types[valueTypeId];
+    const direct=original.kind==='indexed-access'&&original.objectTypeId===originalSourceId&&original.indexTypeId===parameterTypeId;
+    for(const key of keys){
+      if(--budget.remaining<0)return deferred('generic');
+      const k=types[key];if(k.kind!=='literal')return deferred('unsupported-syntax');
+      const name=String(k.value);if(names.has(name))return deferred('unsupported-syntax');names.add(name);
+      const prior=sourceProperties.get(name);
+      if(source&&!prior)return deferred('unsupported-syntax');
+      const local=new Map(bindings);local.set(parameterTypeId,key);
+      let typeId=direct&&prior?prior.typeId:substitute(valueTypeId,local,budget,depth+1);
+      // Con strictNullChecks y sin exactOptionalPropertyTypes, -? quita
+      // undefined de propiedades opcionales del origen, no de obligatorias.
+      if(optionalModifier==='remove'&&prior?.optional){
+        if(dependsOnParameter(typeId))return residual();
+        const value=types[typeId];
+        if(value.kind==='union')typeId=union(value.members.filter(id=>!isKw(id,'undefined')));
+        else if(isKw(typeId,'undefined'))typeId=keyword('never');
+      }
+      properties.push({name,...(k.literalKind==='number'?{numericKey:true as const}:{}),typeId,
+        readonly:readonlyModifier==='add'||readonlyModifier==='preserve'&&!!prior?.readonly,
+        optional:optionalModifier==='add'||optionalModifier==='preserve'&&!!prior?.optional});
+    }
+    return object(properties);
+  }
+  /** keyof simbólico en la cota de K (Pick<T,K extends keyof T>). */
+  function mappedSource(constraintId:number):number|undefined {
+    let id=constraintId;
+    for(let i=0;i<64;i++){
+      const t=types[id];
+      if(t.kind==='keyof')return t.operandTypeId;
+      if(t.kind!=='type-parameter'||t.constraintTypeId===undefined)return;
+      id=t.constraintTypeId;
+    }
   }
   /** Las restricciones se sustituyen de izquierda a derecha. Un resultado
    * indecidible queda diferido; no se presume que satisface el contrato. */
@@ -236,7 +313,7 @@ export function createCompatibleTypeTable() {
       const t=types[id],sub=(child:number)=>contains(child,depth+1);
       let result=false;
       switch(t.kind){
-        case 'generic':case 'overload':case 'class-instance':case 'class-constructor':case 'type-parameter':case 'keyof':case 'indexed-access':result=true;break;
+        case 'generic':case 'overload':case 'class-instance':case 'class-constructor':case 'type-parameter':case 'keyof':case 'indexed-access':case 'mapped':result=true;break;
         case 'union':case 'intersection':result=t.members.some(sub);break;
         case 'array':result=sub(t.elementTypeId);break;
         case 'tuple':result=t.elements.some(e=>sub(e.typeId));break;
@@ -875,6 +952,8 @@ export function createCompatibleTypeTable() {
         case 'type-parameter':return t.name;
         case 'keyof':return 'keyof '+sub(t.operandTypeId);
         case 'indexed-access':return sub(t.objectTypeId)+'['+sub(t.indexTypeId)+']';
+        case 'mapped':return '{ '+(t.readonlyModifier==='add'?'readonly ':t.readonlyModifier==='remove'?'-readonly ':'')+
+          '['+sub(t.parameterTypeId)+' in '+sub(t.constraintTypeId)+']'+(t.optionalModifier==='add'?'?':t.optionalModifier==='remove'?'-?':'')+': '+sub(t.valueTypeId)+' }';
         case 'overload':return t.signatureTypeIds.slice(0,20).map(sub).join(' | ')+(t.signatureTypeIds.length>20?' | …':'');
         case 'generic':return '<'+t.parameterTypeIds.slice(0,20).map(sub).join(', ')+'> '+sub(t.bodyTypeId);
         case 'literal':return t.literalKind==='bigint'?t.value+'n':JSON.stringify(t.value);
@@ -889,5 +968,5 @@ export function createCompatibleTypeTable() {
     }
     return render(id,0);
   }
-  return {types,keyword,literal,deferred,fact,widen,union,intersection,array,tuple,object,objectShape,keyof,indexedAccess,classInstance,classConstructor,classSide,derivesFrom,signature,signatureOf,arity,assignable,display,typeParameter,generic,substitute,instantiate,inferCall,overload,overloadOf,selectOverload};
+  return {types,keyword,literal,deferred,fact,widen,union,intersection,array,tuple,object,objectShape,keyof,indexedAccess,mapped,mappedSource,classInstance,classConstructor,classSide,derivesFrom,signature,signatureOf,arity,assignable,display,typeParameter,generic,substitute,instantiate,inferCall,overload,overloadOf,selectOverload};
 }

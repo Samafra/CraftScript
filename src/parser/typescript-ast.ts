@@ -110,7 +110,7 @@ export interface TsTemplateLiteralType extends EcmaNode<'TsTemplateLiteralType'>
   types: TsType[];
 }
 /** Una ausencia conserva el modificador de origen al mapear; plain,
- * + y - preservan la grafía explícita sin aplicar todavía semántica. */
+ * + y - preservan la grafía explícita para el checker. */
 export type TsMappedModifier = 'plain' | '+' | '-' | null;
 export interface TsMappedType extends EcmaNode<'TsMappedType'> {
   parameter: EcmaIdentifier;

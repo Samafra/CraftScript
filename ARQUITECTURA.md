@@ -1562,6 +1562,30 @@ conservan COMPATIBLE_TYPE_NOT_ASSIGNABLE. Se conservan los presupuestos
 de sustitución y operadores, con búsqueda de cotas acotada a 64 niveles
 y 256 pasos. Sin cambios en emisión ni en el checker histórico.
 
+### 2.51 Tipos mapeados iniciales (I.5.L)
+
+El binder registra el parámetro local del mapa; el checker conserva
+un nodo mapped con aristas a la identidad del parámetro, dominio,
+valor y origen opcional de modificadores. El dominio se resuelve
+antes de ligar la variable local. Un origen keyof o cota dependiente
+de un parámetro (Pick) permite preservar readonly y optional.
+La especialización reevalúa el dominio, proyecta las claves
+literales y sustituye el valor por clave con un presupuesto
+compartido de 4096 pasos y 128 niveles, hasta 256 propiedades.
+Las identidades numéricas se conservan; una colisión se difiere.
+El reenvío de plantillas liga el parámetro local a la nueva cota,
+sin mutar el DAG ni capturar nombres. Si eliminar undefined depende
+de otra variable, el mapa espera su especialización.
+
+Los mapas cerrados son objetos canónicos; las relaciones de mapas
+no resueltos siguen siendo ternarias y el flujo no presume su forma.
+Se diferencian modificadores preserve/add/remove, con semántica
+strict sin exactOptionalPropertyTypes. No se resuelven dominios
+abiertos, remapeos as o formas homomórficas especiales ni inferencia
+inversa. El contrato readonly no introduce diagnósticos de escritura
+nuevos. El oráculo TS 7.0.2, la clausura del grafo y las comprobaciones
+del CLI instalado cubren los casos iniciales. Sin cambio en emisión.
+
 ## 3. Estructura del Repositorio
 
 ```text

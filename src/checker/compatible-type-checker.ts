@@ -292,6 +292,17 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
         follow(nodeTask(unit,n.type,'type'),f=>table.fact(table.keyof(f.typeId))):deferred('unsupported-syntax');
       case 'TsIndexedAccessType':return gather([nodeTask(unit,n.objectType,'type'),nodeTask(unit,n.indexType,'type')],([object,index])=>
         table.fact(table.indexedAccess(object.typeId,index.typeId).typeId));
+      case 'TsMappedType': {
+        if(n.nameType||!n.type)return deferred('unsupported-syntax');
+        let domain=n.constraint;while(domain.kind==='TsParenthesizedType')domain=domain.type;
+        const source=domain.kind==='TsTypeOperator'&&domain.operator==='keyof'?domain.type:undefined;
+        const modifier=(m:typeof n.readonlyModifier)=>m===null?'preserve':m==='-'?'remove':'add';
+        return gather([nodeTask(unit,n.parameter,'declaration'),nodeTask(unit,n.constraint,'type'),nodeTask(unit,n.type,'type'),
+          ...(source?[nodeTask(unit,source,'type')]:[])],([parameter,constraint,value,origin])=>table.fact(table.mapped({
+            parameterTypeId:parameter.typeId,constraintTypeId:constraint.typeId,valueTypeId:value.typeId,
+            sourceTypeId:origin?.typeId??table.mappedSource(constraint.typeId),
+            readonlyModifier:modifier(n.readonlyModifier),optionalModifier:modifier(n.optionalModifier)})));
+      }
       case 'TsArrayType':return follow(nodeTask(unit,n.elementType,'type'),f=>table.fact(table.array(f.typeId)));
       case 'TsTupleType': {
         if(n.elements.some(e=>e.rest))return deferred('unsupported-syntax');
@@ -1125,6 +1136,10 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     } else if(node.kind==='TsTypeAliasDeclaration') {
       const n=cast<TsTypeAliasDeclaration>(node);
       register(unit,n.id,()=>n.typeParameters?genericPlan(unit,n.typeParameters,'type',()=>follow(nodeTask(unit,n.type,'type'),staticFact)):follow(nodeTask(unit,n.type,'type'),staticFact));
+    } else if(node.kind==='TsMappedType') {
+      const n=cast<Extract<TsType,{kind:'TsMappedType'}>>(node);
+      register(unit,n.parameter,()=>follow(nodeTask(unit,n.constraint,'type'),f=>table.fact(table.typeParameter({
+        declarationId:unit.module.filePath+':'+n.parameter.start,name:n.parameter.name,constraintTypeId:f.typeId}))));
     } else if(node.kind==='TsTypeParameter') {
       const n=cast<TsTypeParameter>(node);register(unit,n.id,()=>typeParameterPlan(unit,n));
     } else if(node.kind==='TsInterfaceDeclaration') {

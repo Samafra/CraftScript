@@ -1685,6 +1685,26 @@ main();\n`);
   successful(run('check',i5kNegative),'check histórico instalado sin operadores dependientes optativos');
   assert.equal(successful(run('run',i5kMain),'ejemplo operadores dependientes instalado').trim(),'42\n42\n42\n42\n42\n42');
 
+  const i5lDir=join(workspace,'compatible-mapped-types');
+  mkdirSync(i5lDir);
+  for(const name of ['craftscript.json','modelo.csc','main.csc','negativo.csc'])
+    writeFileSync(join(i5lDir,name),readFileSync(join(root,'examples','tipos-mapeados-compatible',name)));
+  const i5lMain=join(i5lDir,'main.csc'),i5lNegative=join(i5lDir,'negativo.csc');
+  const i5lChecked=JSON.parse(successful(run('check',i5lMain,'--types'),'tipos mapeados instalados'));
+  assert.deepEqual(i5lChecked.diagnostics,[]);
+  assert.ok(i5lChecked.types.some(t=>t.kind==='mapped'));
+  const i5lModule=i5lChecked.modules.find(m=>m.filePath===i5lChecked.entryPath);
+  const i5lProps=name=>i5lChecked.types[i5lModule.symbols.find(s=>s.name===name&&s.space==='type').typeId].properties;
+  assert.deepEqual(i5lProps('Vista').map(p=>[p.name,p.readonly,p.optional]),[['id',true,false]]);
+  assert.ok(i5lProps('Opcional').every(p=>p.optional));
+  assert.ok(i5lProps('Obligatorio').every(p=>!p.optional));
+  assert.ok(i5lProps('Lectura').every(p=>p.readonly));
+  const i5lBad=run('check',i5lNegative,'--types');
+  assert.equal(i5lBad.status,1);
+  assert.deepEqual(JSON.parse(i5lBad.stdout).diagnostics.map(d=>d.code),Array(4).fill('COMPATIBLE_TYPE_NOT_ASSIGNABLE'));
+  successful(run('check',i5lNegative),'check histórico instalado sin mapas optativos');
+  assert.equal(successful(run('run',i5lMain),'ejemplo tipos mapeados instalado').trim(),'42\nCraft\n42');
+
   return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 

@@ -145,6 +145,34 @@ export function createCompatibleTypeTable() {
     const frozen=Object.freeze([...parameterTypeIds]);
     return intern('generic:'+category+':'+frozen.join(',')+':'+bodyTypeId,id=>({id,kind:'generic',category,parameterTypeIds:frozen,bodyTypeId}));
   }
+  const symbolic=(t:CompatibleType)=>t.kind==='keyof'||t.kind==='indexed-access';
+  /** Solo operadores que aún dependen de identidades léxicas necesitan
+   * representación simbólica. No convertir una biblioteca ausente ni
+   * una forma concreta indecidible en un operador resuelto. */
+  function dependsOnParameter(root:number):boolean {
+    const seen=new Set<number>(),pending=[root];let budget=4096;
+    while(pending.length){
+      if(--budget<0)return false;
+      const id=pending.pop()!;if(seen.has(id))continue;seen.add(id);
+      const t=types[id];
+      if(t.kind==='type-parameter'||symbolic(t))return true;
+      switch(t.kind){
+        case 'union':case 'intersection':for(const m of t.members)pending.push(m);break;
+        case 'array':pending.push(t.elementTypeId);break;
+        case 'tuple':for(const e of t.elements)pending.push(e.typeId);break;
+        case 'object':
+          for(const p of t.properties)pending.push(p.typeId);
+          if(t.callSignatureId!==undefined)pending.push(t.callSignatureId);
+          if(t.constructSignatureId!==undefined)pending.push(t.constructSignatureId);
+          break;
+        case 'function':case 'constructor':
+          for(const p of t.parameters)pending.push(p.typeId);pending.push(t.returnTypeId);
+          if(t.predicate?.typeId!==undefined)pending.push(t.predicate.typeId);
+          break;
+      }
+    }
+    return false;
+  }
   /** Sustitución estructural de un DAG, sin mutar plantillas. El límite
    * no convierte expansiones excesivas en incompatibilidades. */
   function substitute(root:number,bindings:ReadonlyMap<number,number>):number {
@@ -157,6 +185,8 @@ export function createCompatibleTypeTable() {
       let result=id;
       switch(t.kind){
         case 'generic':case 'overload':case 'class-instance':case 'class-constructor':result=deferred('generic');break; // no capturar parámetros de otra plantilla o clase
+        case 'keyof':result=keyof(sub(t.operandTypeId));break;
+        case 'indexed-access':result=indexedAccess(sub(t.objectTypeId),sub(t.indexTypeId)).typeId;break;
         case 'union':result=union(t.members.map(sub));break;
         case 'intersection':result=intersection(t.members.map(sub));break;
         case 'array':result=array(sub(t.elementTypeId),t.readonly);break;
@@ -198,7 +228,7 @@ export function createCompatibleTypeTable() {
     if(template.category!=='signature'||sig.kind!=='function'||sig.predicate)return;
     type Candidate=CompatibleTypeFact&{narrowTypeId?:number};
     const params=new Set(template.parameterTypeIds),candidates=new Map<number,Candidate[]>();
-    const memo=new Map<number,boolean>();let budget=4096,exhausted=false;
+    const memo=new Map<number,boolean>();let budget=4096,exhausted=false,keyofPattern=false;
     function contains(id:number,depth=0):boolean {
       if(params.has(id))return true;
       const cached=memo.get(id);if(cached!==undefined)return cached;
@@ -206,7 +236,7 @@ export function createCompatibleTypeTable() {
       const t=types[id],sub=(child:number)=>contains(child,depth+1);
       let result=false;
       switch(t.kind){
-        case 'generic':case 'overload':case 'class-instance':case 'class-constructor':case 'type-parameter':result=true;break;
+        case 'generic':case 'overload':case 'class-instance':case 'class-constructor':case 'type-parameter':case 'keyof':case 'indexed-access':result=true;break;
         case 'union':case 'intersection':result=t.members.some(sub);break;
         case 'array':result=sub(t.elementTypeId);break;
         case 'tuple':result=t.elements.some(e=>sub(e.typeId));break;
@@ -220,9 +250,15 @@ export function createCompatibleTypeTable() {
       if(depth>128||--budget<0)return false;
       if(!contains(pattern))return !exhausted;
       const p=types[pattern],a=types[actual.typeId],narrow=actual.narrowTypeId===undefined?undefined:types[actual.narrowTypeId];
-      if(actual.flowSensitive||['deferred','generic','type-parameter'].includes(a.kind))return false;
+      if(actual.flowSensitive||symbolic(a)||['deferred','generic','type-parameter'].includes(a.kind))return false;
       if(params.has(pattern)){
         const list=candidates.get(pattern)??[];list.push(actual);candidates.set(pattern,list);return true;
+      }
+      if(p.kind==='keyof'){
+        // La clave no permite reconstruir T. Si todos los parámetros
+        // reciben evidencia independiente, validar esta posición tras
+        // la especialización; nunca inferir hacia atrás desde keyof.
+        keyofPattern=true;return true;
       }
       if(p.kind==='array'){
         if(a.kind==='array'){
@@ -260,6 +296,7 @@ export function createCompatibleTypeTable() {
       const a=args[i],actual=types[pattern].kind==='tuple'&&a.tupleTypeId!==undefined?{...fact(a.tupleTypeId),...(a.narrowTypeId===undefined?{}:{narrowTypeId:a.narrowTypeId})}:a;
       if(!collect(pattern,actual))return;
     }
+    if(keyofPattern&&template.parameterTypeIds.some(id=>!candidates.get(id)?.length))return;
     const bindings=new Map<number,number>(),inferred:number[]=[];
     const primitiveConstraint=(id:number):boolean=>{
       const t=types[id];
@@ -273,7 +310,7 @@ export function createCompatibleTypeTable() {
       // independiente. El chequeo contextual puede inferir otro tipo.
       if(!list?.length){
         const selected=p.defaultTypeId===undefined?(constraint??keyword('unknown')):substitute(p.defaultTypeId,bindings);
-        if(['deferred','generic','type-parameter'].includes(types[selected].kind))return;
+        if(symbolic(types[selected])||['deferred','generic','type-parameter'].includes(types[selected].kind))return;
         bindings.set(id,selected);inferred.push(selected);contextSafe=false;continue;
       }
       const constrained=constraint!==undefined&&primitiveConstraint(constraint);
@@ -344,7 +381,7 @@ export function createCompatibleTypeTable() {
         if(!p){result='no';break;}
         const t=types[p.typeId],actual=types[a.typeId];
         const target=p.rest&&t.kind==='array'?t.elementTypeId:p.typeId;
-        const relation=a.flowSensitive||actual.kind==='deferred'||actual.kind==='generic'||actual.kind==='overload'||actual.kind==='function'||actual.kind==='constructor'||
+        const relation=a.flowSensitive||symbolic(actual)||actual.kind==='deferred'||actual.kind==='generic'||actual.kind==='overload'||actual.kind==='function'||actual.kind==='constructor'||
           actual.kind==='keyword'&&['any','never'].includes(actual.name)?'deferred':
           assignable(a.typeId,p.optional?union([target,keyword('undefined')]):target);
         if(relation==='no'){result='no';break;}
@@ -375,7 +412,7 @@ export function createCompatibleTypeTable() {
       const slot=kind==='function'?t.callSignatureId:t.constructSignatureId;
       return slot===undefined?undefined:types[slot].kind===kind?types[slot] as CompatibleSignatureType:null;
     }
-    if(t.kind==='intersection'||t.kind==='union'||t.kind==='deferred'||t.kind==='generic'||t.kind==='type-parameter'||t.kind==='overload')return null;
+    if(symbolic(t)||t.kind==='intersection'||t.kind==='union'||t.kind==='deferred'||t.kind==='generic'||t.kind==='type-parameter'||t.kind==='overload')return null;
   }
   function arity(s:CompatibleSignatureType):{min:number;max:number|null} {
     let min=0;
@@ -478,7 +515,10 @@ export function createCompatibleTypeTable() {
     const t=types[id];
     if(t.kind==='deferred')return id;
     if(isKw(id,'any')||isKw(id,'never'))return allKeys();
-    const result=keys(id,0);return result===undefined?deferred('unsupported-syntax'):union(result);
+    const result=keys(id,0);
+    if(result!==undefined)return union(result);
+    return dependsOnParameter(id)?intern('keyof:'+id,typeId=>({id:typeId,kind:'keyof',operandTypeId:id})):
+      deferred('unsupported-syntax');
   }
   /** Acceso T[K] estático, separado de la lectura de valor y del CFG.
    * Un rechazo confirmado no equivale a una forma aún no modelada. */
@@ -505,7 +545,7 @@ export function createCompatibleTypeTable() {
     }
     function compute(oid:number,kid:number,depth:number):Result {
       const o=types[oid],k=types[kid];
-      if(o.kind==='deferred'||k.kind==='deferred'||o.kind==='generic'||k.kind==='generic'||
+      if(symbolic(o)||symbolic(k)||o.kind==='deferred'||k.kind==='deferred'||o.kind==='generic'||k.kind==='generic'||
         o.kind==='type-parameter'||k.kind==='type-parameter'||k.kind==='intersection')return unknown();
       if(k.kind==='union')return k.members.length>256?unknown():join(k.members.map(m=>access(oid,m,depth+1)));
       if(o.kind==='union')return o.members.length>256?unknown():join(o.members.map(m=>access(m,kid,depth+1)));
@@ -556,7 +596,40 @@ export function createCompatibleTypeTable() {
       }
       return unknown();
     }
-    return access(objectId,indexId,0);
+    const concrete=access(objectId,indexId,0);
+    if(concrete.invalid||types[concrete.typeId].kind!=='deferred'||
+      !dependsOnParameter(objectId)&&!dependsOnParameter(indexId))return concrete;
+    // T[K] debe tener un contrato que garantice el acceso: K extends
+    // keyof T, una clave conocida de una forma concreta o una propiedad
+    // disponible en la cota. La cota prueba validez, no el resultado.
+    const keys=keyof(objectId);
+    let valid=assignable(indexId,keys)==='yes';
+    if(!valid){
+      const upperMemo=new Map<number,number>();let upperBudget=256;
+      function upper(id:number,depth=0):number {
+        if(depth>64||--upperBudget<0)return id;
+        const prior=upperMemo.get(id);if(prior!==undefined)return prior;
+        const t=types[id];let bound=id;
+        if(t.kind==='type-parameter'&&t.constraintTypeId!==undefined)bound=upper(t.constraintTypeId,depth+1);
+        else if(t.kind==='indexed-access'){
+          const o=upper(t.objectTypeId,depth+1),k=upper(t.indexTypeId,depth+1);
+          // La proyección de una cota solo permite probar que una
+          // lectura encadenada está disponible; no fijar su tipo final.
+          if(o!==t.objectTypeId||k!==t.indexTypeId){
+            const r=access(o,k,depth+1);
+            if(!r.invalid&&types[r.typeId].kind!=='deferred')bound=upper(r.typeId,depth+1);
+          }
+        }
+        upperMemo.set(id,bound);return bound;
+      }
+      const objectBound=upper(objectId),indexBound=upper(indexId);
+      if(objectBound!==objectId||indexBound!==indexId){
+        const bound=access(objectBound,indexBound,0);
+        valid=!bound.invalid&&types[bound.typeId].kind!=='deferred';
+      }
+    }
+    return valid?result(intern('indexed-access:'+objectId+':'+indexId,id=>
+      ({id,kind:'indexed-access',objectTypeId:objectId,indexTypeId:indexId}))):concrete;
   }
 
   /** Relación ternaria y acotada. Los tipos son DAG; el límite no se
@@ -588,6 +661,15 @@ export function createCompatibleTypeTable() {
       if(s.kind==='generic'||t.kind==='generic'||s.kind==='overload'||t.kind==='overload')return 'deferred';
       if(isKw(sid,'never'))return 'yes';
       if(isKw(tid,'any')||isKw(tid,'unknown'))return 'yes';
+      if(symbolic(s)||symbolic(t)){
+        if(t.kind==='union'&&t.members.includes(sid))return 'yes';
+        // keyof T siempre queda dentro de PropertyKey, aunque no se
+        // conoce cuál de los tres dominios aporta el T concreto.
+        if(s.kind==='keyof'&&['string','number','symbol'].every(k=>next(keyword(k as TsKeyword),tid)==='yes'))return 'yes';
+        if(s.kind==='type-parameter'&&s.constraintTypeId!==undefined)return next(s.constraintTypeId,tid)==='yes'?'yes':'deferred';
+        if(s.kind==='union')return all(s.members.map(m=>next(m,tid)));
+        return 'deferred';
+      }
       if(isKw(tid,'never'))return s.kind==='type-parameter'?s.constraintTypeId!==undefined&&next(s.constraintTypeId,tid)==='yes'?'yes':'deferred':s.kind==='intersection'?'deferred':'no';
       if(isKw(sid,'any'))return 'yes';
       if(t.kind==='type-parameter')return 'deferred';
@@ -791,6 +873,8 @@ export function createCompatibleTypeTable() {
         case 'keyword':return t.name;
         case 'deferred':return 'diferido';
         case 'type-parameter':return t.name;
+        case 'keyof':return 'keyof '+sub(t.operandTypeId);
+        case 'indexed-access':return sub(t.objectTypeId)+'['+sub(t.indexTypeId)+']';
         case 'overload':return t.signatureTypeIds.slice(0,20).map(sub).join(' | ')+(t.signatureTypeIds.length>20?' | …':'');
         case 'generic':return '<'+t.parameterTypeIds.slice(0,20).map(sub).join(', ')+'> '+sub(t.bodyTypeId);
         case 'literal':return t.literalKind==='bigint'?t.value+'n':JSON.stringify(t.value);

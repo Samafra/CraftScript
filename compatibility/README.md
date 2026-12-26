@@ -442,6 +442,9 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
 - **I.5.J — Operadores de tipos avanzados iniciales:** keyof y acceso
   indexado de formas conocidas, claves numéricas, uniones/intersecciones,
   arrays/tuplas, diagnóstico de índice inválido y contraste TS 7.0.2.
-- **I.5.K (siguiente propuesta) — Operadores dependientes de genéricos:**
-  representación y especialización de keyof T y T[K] antes de abordar
-  los tipos mapeados.
+- **I.5.K — Operadores dependientes de genéricos:** nodos canónicos
+  keyof T y T[K], restricciones/defaults dependientes, especialización
+  y composición de plantillas; inferencia directa acotada y contraste TS.
+- **I.5.L (siguiente propuesta) — Tipos mapeados iniciales:**
+  proyección sobre conjuntos finitos de claves y modificadores
+  optional/readonly, con especialización acotada.

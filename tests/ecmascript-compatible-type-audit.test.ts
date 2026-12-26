@@ -148,6 +148,8 @@ function assertClosed(p:CompatibleTypeProject,sourceMap:Record<string,string>) {
   for(const [id,t] of p.types.entries()) {
     assert.equal(t.id,id);assert.ok(Object.isFrozen(t));
     switch(t.kind) {
+      case 'keyof':edge(id,t.operandTypeId);break;
+      case 'indexed-access':edge(id,t.objectTypeId);edge(id,t.indexTypeId);break;
       case 'type-parameter':
         if(t.constraintTypeId!==undefined)edge(id,t.constraintTypeId);
         if(t.defaultTypeId!==undefined)edge(id,t.defaultTypeId);
@@ -198,6 +200,7 @@ function assertClosed(p:CompatibleTypeProject,sourceMap:Record<string,string>) {
     const source=sourceMap[d.filePath!.split(/[\\/]/).at(-1)!];assert.ok(source!==undefined&&d.range.start>=0&&d.range.end<=source.length);
     if('sourceTypeId' in d){fact(d.sourceTypeId);fact(d.targetTypeId);}
     if('genericTypeId' in d)fact(d.genericTypeId);
+    if('objectTypeId' in d){fact(d.objectTypeId);fact(d.indexTypeId);}
     if('calleeTypeId' in d)fact(d.calleeTypeId);
     if('receiverTypeId' in d)fact(d.receiverTypeId);
   }
@@ -293,5 +296,13 @@ it('I.5.H: grafo cerrado de familias, orden, prioridades y constructores heredad
   const f=p.types[symbolId(p,'f','value')];assert.ok(f.kind==='overload');
   assert.deepEqual(f.literalPriority,[false,true]);
   assert.equal(p.diagnostics.length,1);
+  assert.equal(JSON.stringify(p),JSON.stringify(analyzeCompatibleTypes(p.semanticProject)));
+});
+
+it('I.5.K: grafo cerrado de operadores dependientes y especializaciones',()=>{
+  const sources={'main.csc':'type Keys<T>=keyof T;type Read<T,K extends keyof T=keyof T>=T[K];type F<U,V extends keyof U>=Read<U,V>;type K=Keys<{name:string;0:number}>;type R=F<{id:42},"id">;type DirectResult=Read<{id:42},"id">;type Bad=Read<{id:42},"other">;declare function get<T,K extends keyof T>(o:T,k:K):T[K];const a=get({id:42},"id");'};
+  const p=project(sources);assertClosed(p,sources);
+  assert.ok(p.types.some(t=>t.kind==='keyof'));assert.ok(p.types.some(t=>t.kind==='indexed-access'));
+  assert.equal(symbolId(p,'R'),symbolId(p,'DirectResult'));assert.equal(p.diagnostics.length,1);
   assert.equal(JSON.stringify(p),JSON.stringify(analyzeCompatibleTypes(p.semanticProject)));
 });

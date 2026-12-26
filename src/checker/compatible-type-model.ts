@@ -100,6 +100,9 @@ export interface CompatibleGenericType {
 export type CompatibleType =
   | CompatibleClassInstanceType | CompatibleClassConstructorType
   | CompatibleSignatureType | CompatibleTypeParameter | CompatibleGenericType | CompatibleOverloadType
+  /** Operadores dependientes: aristas del DAG, no valores ni any. */
+  | { readonly id: CompatibleTypeId; readonly kind: 'keyof'; readonly operandTypeId: CompatibleTypeId }
+  | { readonly id: CompatibleTypeId; readonly kind: 'indexed-access'; readonly objectTypeId: CompatibleTypeId; readonly indexTypeId: CompatibleTypeId }
   | { readonly id: CompatibleTypeId; readonly kind: 'keyword'; readonly name: TsKeyword }
   | { readonly id: CompatibleTypeId; readonly kind: 'literal'; readonly literalKind: 'number' | 'string' | 'boolean' | 'bigint';
       /** bigint se serializa como decimal exacto, sin perder precisión. */

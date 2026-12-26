@@ -1951,12 +1951,53 @@ sin sustituir el desconocimiento por any. Se admite typeof de un const
 literal cerrado local posterior a su declaración, sin ramas, escrituras
 ni assertions; otras consultas sensibles al flujo permanecen diferidas.
 Los operadores sobre formas genéricas ya especializadas funcionan;
-se difieren keyof T y T[K] dependientes de parámetros todavía sin
-especializar, firmas de índice, símbolos únicos, keyof de arrays/tuplas
+la representación de keyof T y T[K] dependientes se amplía en I.5.K.
+Se difieren firmas de índice, símbolos únicos, keyof de arrays/tuplas
 y primitivos dependientes de la biblioteca estándar, miembros de
 prototipo y formas conflictivas. Se limita el cálculo a 256 miembros
 por forma/unión y un presupuesto de trabajo de 4096. Se mantienen
 el checker histórico, la emisión y las integraciones existentes.
+
+### Operadores dependientes de genéricos (I.5.K)
+
+El checker optativo conserva `keyof T` y `T[K]` como nodos
+simbólicos del grafo de tipos mientras dependan de parámetros léxicos.
+Al aplicar argumentos concretos vuelve a calcular las claves y los
+accesos mediante los operadores de I.5.J; no reemplaza T por su cota.
+Admite restricciones K extends keyof T, defaults dependientes,
+composición de aliases/interfaces, proyecciones encadenadas sobre
+cotas conocidas y argumentos de tipo explícitos.
+
+```typescript
+type Claves<T> = keyof T;
+type Valor<T, K extends keyof T = keyof T> = T[K];
+
+function leer<T, K extends keyof T>(objeto: T, clave: K): T[K] {
+  return objeto[clave];
+}
+
+const id = leer({ id: 42 }, "id"); // number
+const exacto = leer({ id: 42 } as const, "id"); // 42
+```
+
+```bash
+npm run build
+node examples/operadores-genericos-compatible/inspect.mjs
+node build/cli.js run examples/operadores-genericos-compatible/main.csc
+```
+
+Las restricciones se sustituyen de izquierda a derecha y se reutilizan
+los diagnósticos de argumento de tipo. La inferencia inicial utiliza
+evidencia directa de parámetros independientes (incluido K extends
+keyof T); una posición keyof T solo se comprueba después de obtener
+evidencia para todos los parámetros. No se reconstruye T a partir de
+sus claves ni se infiere al revés desde T[K]. La cota puede demostrar
+que un acceso es válido, no cuál será su resultado concreto.
+Se mantienen diferidos los accesos genéricos cuya validez no se
+puede demostrar, las restricciones adelantadas no resueltas,
+la inferencia contextual de retorno dependiente, las librerías
+aún no modeladas y la semántica de tipos mapeados/condicionales.
+No se cambia el checker histórico ni la emisión.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

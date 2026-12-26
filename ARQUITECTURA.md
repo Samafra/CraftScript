@@ -1530,6 +1530,38 @@ La consulta de tipo de const literal se amplía solo para el mismo
 cuerpo, declaración anterior y ausencia de ramas, escrituras/asserts.
 La emisión y los diagnósticos históricos no cambian.
 
+### 2.50 Operadores dependientes de genéricos (I.5.K)
+
+El DAG añade keyof (operandTypeId) y indexed-access
+(objectTypeId/indexTypeId), inmutables e internados por IDs.
+Si un operador puede resolverse como en I.5.J, devuelve el tipo
+concreto habitual. Si depende de parámetros léxicos, conserva su
+identidad simbólica. El acceso indexado solo crea ese nodo cuando
+el contrato prueba validez por keyof, identidad de una restricción
+o un acceso disponible en una cota. Las cotas de proyecciones simples
+pueden probar accesos encadenados; nunca sustituyen la instancia.
+
+La sustitución recorre las aristas de los operadores con las
+identidades de parámetros ya existentes y vuelve a evaluarlos.
+Las restricciones y defaults dependientes pasan por la misma
+especialización de izquierda a derecha, incluida la composición
+en plantillas exteriores. Keyof simbólico es compatible con el
+dominio completo string | number | symbol, pero no se presume
+un subconjunto concreto ni se decide una relación entre operadores
+distintos. La igualdad canónica, las aristas previas, el flujo y
+la clausura inmutable del grafo se comprueban automáticamente.
+
+El recolector de argumentos reconoce la dependencia del retorno:
+K extends keyof T se especializa con evidencia directa; una posición
+keyof T se comprueba solo tras disponer de candidatos independientes
+para todos los parámetros. No se infieren candidatos en sentido
+inverso desde T[K], ni se supone seguridad contextual de un retorno
+dependiente. La validez genérica no demostrada sigue diferida sin
+falsos diagnósticos; las incompatibilidades concretas de restricciones
+conservan COMPATIBLE_TYPE_NOT_ASSIGNABLE. Se conservan los presupuestos
+de sustitución y operadores, con búsqueda de cotas acotada a 64 niveles
+y 256 pasos. Sin cambios en emisión ni en el checker histórico.
+
 ## 3. Estructura del Repositorio
 
 ```text

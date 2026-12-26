@@ -119,7 +119,8 @@ it('I.5.J: diagnósticos de clave, índice de tupla y asignación del resultado 
 it('I.5.J: incertidumbre de librerías, genéricos dependientes, flujo y presupuesto se difiere',()=>{
   const source='type ArrayKeys=keyof string[];type TupleKeys=keyof [number];type PrimitiveKeys=keyof string;type Dict=keyof {[key:string]:number};type MapMethod=number[]["map"];type Proto=object["toString"];type CtorProto={new():{}}["prototype"];type Dependent<T>=keyof T;type Generic=Dependent<{x:number}>;type Impossible=keyof ({x:1}&{x:2});const config={a:1};if(true){type Flow=keyof typeof config;}type Huge=keyof {'+Array.from({length:257},(_,i)=>'p'+i+':number').join(';')+'};';
   const p=project(source);assert.deepEqual(p.diagnostics,[]);
-  for(const name of ['ArrayKeys','TupleKeys','PrimitiveKeys','Dict','MapMethod','Proto','CtorProto','Generic','Impossible','Flow','Huge'])assert.equal(type(p,name).kind,'deferred',name);
+  for(const name of ['ArrayKeys','TupleKeys','PrimitiveKeys','Dict','MapMethod','Proto','CtorProto','Impossible','Flow','Huge'])assert.equal(type(p,name).kind,'deferred',name);
+  members(p,'Generic',['string:x']); // I.5.K: la dependencia ya se especializa.
 });
 it('I.5.J: módulo importado, identidad canónica, relaciones y tabla inmutable',()=>{
   const source='import type {Shape} from "./dep.csc";type K=keyof Shape;type V=Shape[K];type Copy=keyof {"1":string;0:number};type Other=keyof {0:number;"1":string};';

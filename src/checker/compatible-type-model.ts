@@ -10,6 +10,8 @@ export type CompatibleDeferredReason = 'unsupported-syntax' | 'unresolved-symbol
   'no-annotation-or-initializer' | 'cycle' | 'flow-dependent' | 'generic' | 'namespace';
 export interface CompatibleProperty {
   readonly name: string;
+  /** Una clave numérica y su cadena comparten acceso, no identidad en keyof. */
+  readonly numericKey?: true;
   readonly typeId: CompatibleTypeId;
   readonly optional: boolean;
   readonly readonly: boolean;
@@ -146,6 +148,17 @@ export interface CompatibleCallDiagnostic extends CompilerDiagnostic {
   readonly calleeTypeId: CompatibleTypeId;
   readonly operation: 'call' | 'construct';
 }
+export interface CompatibleIndexDiagnostic extends CompilerDiagnostic {
+  readonly code: 'COMPATIBLE_INVALID_TYPE_INDEX';
+  readonly phase: 'TypeChecker';
+  readonly filePath: string;
+  readonly line: number;
+  readonly column: number;
+  readonly range: Readonly<EcmaRange>;
+  readonly objectTypeId: CompatibleTypeId;
+  readonly indexTypeId: CompatibleTypeId;
+  readonly operation: 'indexed-access';
+}
 export interface CompatibleGenericDiagnostic extends CompilerDiagnostic {
   readonly code: 'COMPATIBLE_TYPE_ARGUMENT_ARITY';
   readonly phase: 'TypeChecker';
@@ -213,7 +226,7 @@ export interface CompatibleTypeProject {
   readonly types: readonly CompatibleType[];
   readonly modules: readonly CompatibleTypedModule[];
   readonly semanticProject: SemanticProject;
-  readonly diagnostics: readonly (SemanticProject['diagnostics'][number] | CompatibleTypeDiagnostic | CompatibleCallDiagnostic | CompatibleClassDiagnostic | CompatibleGenericDiagnostic)[];
+  readonly diagnostics: readonly (SemanticProject['diagnostics'][number] | CompatibleTypeDiagnostic | CompatibleCallDiagnostic | CompatibleClassDiagnostic | CompatibleGenericDiagnostic | CompatibleIndexDiagnostic)[];
   moduleOf(filePath: string): CompatibleTypedModule | undefined;
   /** Relación estática del subconjunto; un tipo diferido nunca equivale a any. */
   isAssignable(source: CompatibleTypeId, target: CompatibleTypeId): CompatibleAssignability;

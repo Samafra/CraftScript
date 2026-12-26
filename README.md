@@ -1915,6 +1915,49 @@ sin anotación, async/generadores ni el widening completo del
 resultado de satisfies estructural. No se modifican la emisión,
 el LSP, Vite ni el checker histórico.
 
+### Operadores de tipos avanzados iniciales (I.5.J)
+
+El checker optativo resuelve `keyof` en registros cerrados,
+interfaces, clases conocidas y uniones/intersecciones compatibles.
+Conserva las claves numéricas como literales numéricos y distingue
+una clave declarada como string numérico. Las claves de una unión son
+las comunes; las de una intersección compatible son las de sus componentes.
+Se admiten `keyof any` y `keyof never` (string | number | symbol),
+así como las formas sin claves conocidas de unknown, object y firmas.
+
+El acceso de tipo `T[K]` admite propiedades conocidas, claves
+literales/uniones de claves, accesos encadenados y miembros opcionales
+(con undefined). En arrays/tuplas conocidos admite índices numéricos
+y sus cadenas canónicas, number, length y readonly. La cara estática
+de una clase incluye prototype. Las claves de clase excluyen los
+miembros no públicos; el acceso por tipo a private/protected de TS
+se distingue de los nombres privados ECMAScript.
+
+```typescript
+type Registro = { id: number; etiqueta?: string; 0: boolean };
+type Campo = keyof Registro;          // "id" | "etiqueta" | 0
+type Id = Registro["id"];              // number
+type Valores = Registro[keyof Registro]; // number | string | undefined | boolean
+```
+
+```bash
+npm run build
+node examples/operadores-tipos-compatible/inspect.mjs
+node build/cli.js run examples/operadores-tipos-compatible/main.csc
+```
+
+COMPATIBLE_INVALID_TYPE_INDEX localiza un índice decididamente inválido
+sin sustituir el desconocimiento por any. Se admite typeof de un const
+literal cerrado local posterior a su declaración, sin ramas, escrituras
+ni assertions; otras consultas sensibles al flujo permanecen diferidas.
+Los operadores sobre formas genéricas ya especializadas funcionan;
+se difieren keyof T y T[K] dependientes de parámetros todavía sin
+especializar, firmas de índice, símbolos únicos, keyof de arrays/tuplas
+y primitivos dependientes de la biblioteca estándar, miembros de
+prototipo y formas conflictivas. Se limita el cálculo a 256 miembros
+por forma/unión y un presupuesto de trabajo de 4096. Se mantienen
+el checker histórico, la emisión y las integraciones existentes.
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

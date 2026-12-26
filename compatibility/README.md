@@ -439,5 +439,9 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
   con contrato único, propagación por posición sintáctica a objetos,
   arrays/tuplas, llamadas y retornos; satisfies de funciones y
   diagnósticos acotados frente a TS 7.0.2.
-- **I.5.J (siguiente propuesta) — Operadores de tipos avanzados iniciales:**
-  keyof y acceso indexado a tipos conocidos, con límites explícitos.
+- **I.5.J — Operadores de tipos avanzados iniciales:** keyof y acceso
+  indexado de formas conocidas, claves numéricas, uniones/intersecciones,
+  arrays/tuplas, diagnóstico de índice inválido y contraste TS 7.0.2.
+- **I.5.K (siguiente propuesta) — Operadores dependientes de genéricos:**
+  representación y especialización de keyof T y T[K] antes de abordar
+  los tipos mapeados.

@@ -1648,6 +1648,24 @@ main();\n`);
   successful(run('check',i5iNegative),'check histórico instalado sin inferencia contextual optativa');
   assert.equal(successful(run('run',i5iMain),'ejemplo inferencia contextual instalado').trim(),'42\n42\n42\n42\n42\n42');
 
+  const i5jDir=join(workspace,'compatible-type-operators');
+  mkdirSync(i5jDir);
+  for(const name of ['craftscript.json','modelo.csc','main.csc','negativo.csc'])
+    writeFileSync(join(i5jDir,name),readFileSync(join(root,'examples','operadores-tipos-compatible',name)));
+  const i5jMain=join(i5jDir,'main.csc'),i5jNegative=join(i5jDir,'negativo.csc');
+  const i5jChecked=JSON.parse(successful(run('check',i5jMain,'--types'),'operadores de tipos instalados'));
+  assert.deepEqual(i5jChecked.diagnostics,[]);
+  const i5jModule=i5jChecked.modules.find(m=>m.filePath===i5jChecked.entryPath);
+  for(const name of ['resultado','posicion','detalle','primero'])
+    assert.ok(i5jModule.symbols.some(s=>s.name===name&&i5jChecked.types[s.typeId].name==='number'));
+  assert.ok(i5jModule.symbols.some(s=>s.name==='ValorConfig'&&s.space==='type'&&i5jChecked.types[s.typeId].value===42));
+  const i5jBad=run('check',i5jNegative,'--types');
+  assert.equal(i5jBad.status,1);
+  assert.deepEqual(JSON.parse(i5jBad.stdout).diagnostics.map(d=>d.code),[
+    ...Array(3).fill('COMPATIBLE_INVALID_TYPE_INDEX'),...Array(2).fill('COMPATIBLE_TYPE_NOT_ASSIGNABLE')]);
+  successful(run('check',i5jNegative),'check histórico instalado sin operadores de tipos optativos');
+  assert.equal(successful(run('run',i5jMain),'ejemplo operadores de tipos instalado').trim(),'42\n42\n42\n42\n42');
+
   return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 

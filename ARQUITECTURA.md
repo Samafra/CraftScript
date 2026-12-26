@@ -1500,6 +1500,36 @@ infiere async/generadores, patrones complejos o especialización
 genérica dependiente de callbacks. Las relaciones ternarias y
 los diagnósticos de I.4 mantienen el aislamiento optativo.
 
+### 2.49 Operadores keyof y acceso indexado inicial (I.5.J)
+
+El modelo de propiedades conserva numericKey únicamente cuando la
+clave sintáctica es numérica (también en claves literales calculadas
+de tipo). El nombre runtime sigue siendo string para la asignabilidad
+estructural y el acceso por índice. El interner distingue propiedades
+numéricas y strings homónimos; sustitución, herencia e interfaces
+conservan la información o difieren las colisiones ambiguas.
+
+El evaluador de tipos de AST conecta TsTypeOperator/keyof y
+TsIndexedAccessType con operaciones acotadas del DAG. Keyof reúne
+literales de claves propias/públicas, intersecta conjuntos de uniones
+por identidad y reúne claves de intersecciones compatibles. No
+proyecta keyof de arrays/primitivos sin la biblioteca. T[K] distribuye
+sobre claves y objetos de unión, consulta formas cerradas y agrega
+undefined a lecturas opcionales; arrays, tuplas y length usan contratos
+específicos, incluso readonly. Las clases conservan la distinción
+entre visibilidad de keyof y acceso estático por tipo, incluido
+prototype en la cara del constructor.
+
+Un acceso devolviendo invalid genera COMPATIBLE_INVALID_TYPE_INDEX
+sobre el rango del índice, con los IDs del objeto y la clave.
+Formas no modeladas, presupuestos agotados y operadores dependientes
+de parámetros genéricos se difieren. El cálculo usa memoización
+local, profundidad 128, 256 miembros por forma y presupuesto 4096;
+no modifica las relaciones ternarias ni el grafo después de cerrarlo.
+La consulta de tipo de const literal se amplía solo para el mismo
+cuerpo, declaración anterior y ausencia de ramas, escrituras/asserts.
+La emisión y los diagnósticos históricos no cambian.
+
 ## 3. Estructura del Repositorio
 
 ```text

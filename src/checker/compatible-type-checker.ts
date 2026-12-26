@@ -5,9 +5,9 @@ import type { SemanticModule, SemanticProject, SemanticResolution, SemanticUse }
 import type { CompatibleCompilerHost } from '../compiler/compatible-host.js';
 import type { EcmaNode, EcmaCatchClause, EcmaRange, EcmaLiteral, EcmaVariableDeclarator, EcmaVariableDeclaration,
   EcmaExpression, EcmaAssignment, EcmaParameter, EcmaExportDefaultDeclaration, EcmaArray, EcmaObject, EcmaMember, EcmaDefaultFunctionDeclaration, EcmaFunctionExpression, EcmaArrow, EcmaCall, EcmaNewExpression, EcmaReturn, EcmaDefaultClassDeclaration, EcmaClassExpression, EcmaMethodDefinition, EcmaPropertyDefinition } from '../parser/ecmascript-ast.js';
-import type { TsType, TsTypeAliasDeclaration, TsTypeAnnotation, TsAmbientVariable, TsSignatureParameter, TsSatisfiesExpression, TsInterfaceDeclaration, TsPropertyKey, TsSignature, TsConstructorType, TsAmbientFunctionDeclaration, TsMethodSignature, TsAmbientClassDeclaration, TsClassMethodSignature, TsTypePredicate, TsTypeParameter, TsTypeParameterList, TsTypeArgumentList, TsFunctionOverloadDeclaration, TsClassMethodOverload } from '../parser/typescript-ast.js';
+import type { TsType, TsTypeQuery, TsIndexedAccessType, TsTypeAliasDeclaration, TsTypeAnnotation, TsAmbientVariable, TsSignatureParameter, TsSatisfiesExpression, TsInterfaceDeclaration, TsPropertyKey, TsSignature, TsConstructorType, TsAmbientFunctionDeclaration, TsMethodSignature, TsAmbientClassDeclaration, TsClassMethodSignature, TsTypePredicate, TsTypeParameter, TsTypeParameterList, TsTypeArgumentList, TsFunctionOverloadDeclaration, TsClassMethodOverload } from '../parser/typescript-ast.js';
 import type { CompatibleTypeProject, CompatibleTypedModule, CompatibleTypeFact, CompatibleNodeType, CompatibleSymbolType,
-  CompatibleTypeDiagnostic, CompatibleTypeOptions, CompatibleDeferredReason, CompatibleProperty, CompatibleCallDiagnostic, CompatibleSignatureType, CompatibleClassDiagnostic, CompatibleClassMember, CompatibleMemberVisibility, CompatibleSignatureParameter, CompatibleClassConstructorType, CompatiblePredicate, CompatibleGenericDiagnostic, CompatibleGenericType } from './compatible-type-model.js';
+  CompatibleTypeDiagnostic, CompatibleTypeOptions, CompatibleDeferredReason, CompatibleProperty, CompatibleCallDiagnostic, CompatibleSignatureType, CompatibleClassDiagnostic, CompatibleClassMember, CompatibleMemberVisibility, CompatibleSignatureParameter, CompatibleClassConstructorType, CompatiblePredicate, CompatibleGenericDiagnostic, CompatibleIndexDiagnostic, CompatibleGenericType } from './compatible-type-model.js';
 import { buildCompatibleFlow, refineCompatibleFlow, flowTargets, type FlowContract } from './compatible-flow.js';
 import { createCompatibleTypeTable, isUnmodeledPrototypeMember } from './compatible-types.js';
 
@@ -31,6 +31,7 @@ interface Unit {
   symbols:Map<string,Task>;
   imports:Map<number,SemanticResolution>;
   positions:Map<EcmaNode,Visit>;
+  literalConsts:Map<number,EcmaNode>;
   flowOwners:Set<EcmaNode>;
   flow:ReturnType<typeof buildCompatibleFlow>;
   classes:Map<EcmaNode,{instance:Task;constructor:Task}>;
@@ -93,9 +94,9 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
   const follow=(dependency:Task,transform:(fact:CompatibleTypeFact)=>CompatibleTypeFact=f=>f):WorkPlan=>
     gather([dependency],facts=>transform(facts[0]));
   const known=(fact:CompatibleTypeFact)=>table.types[fact.typeId].kind!=='deferred';
-  const diagnostics:(SemanticProject['diagnostics'][number]|CompatibleTypeDiagnostic|CompatibleCallDiagnostic|CompatibleClassDiagnostic|CompatibleGenericDiagnostic)[]=[...project.diagnostics];
+  const diagnostics:(SemanticProject['diagnostics'][number]|CompatibleTypeDiagnostic|CompatibleCallDiagnostic|CompatibleClassDiagnostic|CompatibleGenericDiagnostic|CompatibleIndexDiagnostic)[]=[...project.diagnostics];
   const units=new Map<string,Unit>(project.modules.map(module=>[module.filePath,{module,visits:visits(module.ast),
-    nodes:new Map(),declarations:new Map(),contexts:new Map(),declarationIndices:new Map(module.binding.symbols.flatMap(s=>s.declarations.map((d,i)=>[s.id+':'+d.range.start+':'+d.range.end,i] as const))),symbols:new Map(),imports:new Map(module.imports.map(i=>[i.symbolId,i.resolution])),positions:new Map(),flowOwners:new Set(),classes:new Map(),flow:null!}]));
+    nodes:new Map(),declarations:new Map(),contexts:new Map(),declarationIndices:new Map(module.binding.symbols.flatMap(s=>s.declarations.map((d,i)=>[s.id+':'+d.range.start+':'+d.range.end,i] as const))),symbols:new Map(),imports:new Map(module.imports.map(i=>[i.symbolId,i.resolution])),positions:new Map(),literalConsts:new Map(),flowOwners:new Set(),classes:new Map(),flow:null!}]));
 
   // En flujo aún diferido, no emitir conclusiones sobre una llamada posiblemente
   // estrechada en ramas, bucles o encadenamientos opcionales.
@@ -287,6 +288,10 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       case 'TsUnionType':case 'TsIntersectionType':
         return gather(n.types.map(t=>nodeTask(unit,t,'type')),facts=>table.fact(
           n.kind==='TsUnionType'?table.union(facts.map(f=>f.typeId)):table.intersection(facts.map(f=>f.typeId))));
+      case 'TsTypeOperator':return n.operator==='keyof'?
+        follow(nodeTask(unit,n.type,'type'),f=>table.fact(table.keyof(f.typeId))):deferred('unsupported-syntax');
+      case 'TsIndexedAccessType':return gather([nodeTask(unit,n.objectType,'type'),nodeTask(unit,n.indexType,'type')],([object,index])=>
+        table.fact(table.indexedAccess(object.typeId,index.typeId).typeId));
       case 'TsArrayType':return follow(nodeTask(unit,n.elementType,'type'),f=>table.fact(table.array(f.typeId)));
       case 'TsTupleType': {
         if(n.elements.some(e=>e.rest))return deferred('unsupported-syntax');
@@ -301,7 +306,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       case 'TsFunctionType':case 'TsConstructorType':case 'TsMethodSignature':case 'TsCallSignature':case 'TsConstructSignature':case 'TsAmbientFunctionDeclaration':case 'TsFunctionOverloadDeclaration':
         return signaturePlan(unit,n);
       case 'TsObjectType': {
-        const properties:{name:string;optional:boolean;readonly:boolean;nodes:EcmaNode[];method:boolean}[]=[];
+        const properties:{name:string;numericKey?:true;optional:boolean;readonly:boolean;nodes:EcmaNode[];method:boolean}[]=[];
         const calls:EcmaNode[]=[],constructs:EcmaNode[]=[];
         const byName=new Map<string,(typeof properties)[number]>();
         for(const m of n.members) {
@@ -312,10 +317,10 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
           if(name===undefined)return deferred('unsupported-syntax');
           const prior=byName.get(name);
           if(prior){
-            if(!prior.method||m.kind!=='TsMethodSignature'||m.optional!==prior.optional)return deferred('unsupported-syntax');
+            if(!prior.method||m.kind!=='TsMethodSignature'||m.optional!==prior.optional||prior.numericKey!==numericKey(m.key))return deferred('unsupported-syntax');
             prior.nodes.push(m);continue;
           }
-          const prop={name,optional:m.optional,readonly:m.kind==='TsPropertySignature'&&m.readonly,
+          const prop={name,numericKey:numericKey(m.key),optional:m.optional,readonly:m.kind==='TsPropertySignature'&&m.readonly,
             nodes:[m.kind==='TsPropertySignature'?m.type:m],method:m.kind==='TsMethodSignature'};
           properties.push(prop);byName.set(name,prop);
         }
@@ -324,12 +329,12 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
         const deps=[...properties.map(p=>p.nodes.length===1?nodeTask(unit,p.nodes[0],'type'):family(p.nodes,'function')),
           ...(calls.length?[family(calls,'function')]:[]),...(constructs.length?[family(constructs,'constructor')]:[])];
         return gather(deps,facts=>table.fact(table.object(
-          properties.map((p,i)=>({name:p.name,optional:p.optional,readonly:p.readonly,typeId:facts[i].typeId})),
+          properties.map((p,i)=>({name:p.name,numericKey:p.numericKey,optional:p.optional,readonly:p.readonly,typeId:facts[i].typeId})),
           calls.length?facts[properties.length].typeId:undefined,constructs.length?facts[properties.length+(calls.length?1:0)].typeId:undefined)));
       }
       case 'TsTypeReference':case 'TsTypeQuery': {
         const plan=reference(unit,unit.module.referenceOf(n.name[0]),n.kind==='TsTypeQuery'?'value':'type');
-        if(n.kind==='TsTypeQuery')return n.typeArguments?deferred('generic'):asStatic(plan,true);
+        if(n.kind==='TsTypeQuery')return n.typeArguments?deferred('generic'):asStatic(plan,true,literalConstQuery(unit,n));
         return 'dependencies' in plan?applicationPlan(unit,n,plan.dependencies[0],n.typeArguments,'type'):plan;
       }
       case 'TsImportType': {
@@ -607,10 +612,10 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       const group=methodGroups.get(name)??[];group.push(m);methodGroups.set(name,group);
     }
     const ownNames=new Set<string>();
-    function add(name:string,dependency:Task,modifiers:readonly string[]|undefined,optional:boolean,kind:CompatibleClassMember['memberKind'],privateName=false) {
+    function add(name:string,dependency:Task,modifiers:readonly string[]|undefined,optional:boolean,kind:CompatibleClassMember['memberKind'],privateName=false,numeric?:true) {
       if(ownNames.has(name))return false;
       ownNames.add(name);
-      members.push({name,task:dependency,meta:{visibility:visibility(modifiers,privateName),declaringClass:classId,memberKind:kind,
+      members.push({name,task:dependency,meta:{...(numeric?{numericKey:numeric}:{}),visibility:visibility(modifiers,privateName),declaringClass:classId,memberKind:kind,
         static:statics,abstract:!!modifiers?.includes('abstract'),override:!!modifiers?.includes('override'),optional,readonly:!!modifiers?.includes('readonly')}});
       return true;
     }
@@ -648,6 +653,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
         const group=methodGroups.get(name);
         if(group&&group.length>1){
           if(group[0]!==m)continue;
+          if(group.some(g=>numericKey(g.key)!==numericKey(m.key)))return deferred('unsupported-syntax');
           const visible=group.filter(g=>g.kind!=='MethodDefinition');
           const valid=(group.every(g=>g.kind==='TsClassMethodSignature')||
             group.at(-1)?.kind==='MethodDefinition'&&group.slice(0,-1).every(g=>g.kind==='TsClassMethodOverload'))&&
@@ -668,7 +674,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
         }
         return deferred('unsupported-syntax');
       }
-      if(!add(name,dependency,m.modifiers,!!m.optional,kind,m.key.kind==='PrivateIdentifier'))return deferred('unsupported-syntax');
+      if(!add(name,dependency,m.modifiers,!!m.optional,kind,m.key.kind==='PrivateIdentifier',numericKey(m.key)))return deferred('unsupported-syntax');
     }
     const ctor=constructors.length===1?constructors[0]:undefined;
     const constructorGroup=constructorOverloads.length?constructorOverloads:
@@ -821,8 +827,18 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     }
     return table.signatureOf(f.typeId,n.kind==='CallExpression'?'function':'constructor');
   }
-  function asStatic(plan:Plan,valueQuery:boolean):Plan {
-    return 'dependencies' in plan?follow(plan.dependencies[0],f=>valueQuery&&(f.flowSensitive||mayNarrow(f))?deferred('flow-dependent'):staticFact(f)):plan;
+  /** Una consulta local posterior a un const literal cerrado, en el
+   * mismo cuerpo sin ramas, escrituras ni assertions, conserva la
+   * forma inferida. No extender a aliases, unions ni bindings mutables. */
+  function literalConstQuery(unit:Unit,n:TsTypeQuery):boolean {
+    if(n.name.length!==1||hasAssertions||memberFlow.has(unit))return false;
+    const use=unit.module.referenceOf(n.name[0]),target=use?.resolution.target;
+    if(use?.resolution.status!=='resolved'||target?.kind!=='symbol'||target.filePath!==unit.module.filePath||use.declarationIndices.length!==1)return false;
+    const declaration=unit.literalConsts.get(target.symbolId);
+    return !!declaration&&declaration.end<=n.start&&unit.positions.get(declaration)?.owner===unit.positions.get(n)?.owner;
+  }
+  function asStatic(plan:Plan,valueQuery:boolean,literalConst=false):Plan {
+    return 'dependencies' in plan?follow(plan.dependencies[0],f=>valueQuery&&(f.flowSensitive||mayNarrow(f))&&!(literalConst&&['object','array','tuple'].includes(table.types[f.typeId].kind))?deferred('flow-dependent'):staticFact(f)):plan;
   }
   function expressionUse(unit:Unit,node:EcmaExpression):SemanticUse|undefined {
     if(node.kind==='Identifier') {
@@ -961,7 +977,12 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       return read;
     });
   }
+  function numericKey(key:TsPropertyKey|EcmaExpression):true|undefined {
+    const value=key.kind==='TsComputedTypeKey'&&!Array.isArray(key.value)?key.value:key;
+    if(value.kind==='Literal'&&value.literalKind==='number')return true;
+  }
   function propertyName(key:TsPropertyKey|EcmaExpression):string|undefined {
+    if(key.kind==='TsComputedTypeKey')return Array.isArray(key.value)?undefined:propertyName(key.value);
     if(key.kind==='Identifier')return key.name;
     if(key.kind==='Literal'&&(key.literalKind==='string'||key.literalKind==='number'))return String(key.value);
   }
@@ -995,7 +1016,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     cache.set(mode,value);return value;
   }
   function containerPlan(unit:Unit,n:EcmaArray|EcmaObject,mode:'infer'|'check'|'const'):Plan {
-    const children:EcmaExpression[]=[],names:string[]=[];
+    const children:EcmaExpression[]=[],names:string[]=[],numeric:(true|undefined)[]=[];
     if(n.kind==='ArrayExpression') {
       for(const e of n.elements) {
         if(!e||e.kind==='SpreadElement')return deferred('unsupported-syntax');
@@ -1007,7 +1028,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
         if((p.kind!=='Property'&&(p.kind!=='ObjectMethod'||p.methodKind!=='method'))||p.computed)return deferred('unsupported-syntax');
         const name=propertyName(p.key);
         if(name===undefined||name==='__proto__')return deferred('unsupported-syntax');
-        names.push(name);children.push(p.value);
+        names.push(name);numeric.push(numericKey(p.key));children.push(p.value);
       }
     }
     const deps=children.map(e=>mode==='infer'?nodeTask(unit,e,'expression'):contextTask(unit,e,mode));
@@ -1018,7 +1039,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       if(n.kind==='ArrayExpression')return table.fact(mode==='infer'?
         table.array(table.union(items.map(f=>f.typeId))):
         table.tuple(items.map(f=>({typeId:f.typeId,optional:false})),mode==='const'));
-      return table.fact(table.object(items.map((f,i)=>({name:names[i],typeId:f.typeId,optional:false,readonly:mode==='const'}))));
+      return table.fact(table.object(items.map((f,i)=>({name:names[i],numericKey:numeric[i],typeId:f.typeId,optional:false,readonly:mode==='const'}))));
     });
   }
   function interfacePlan(unit:Unit,n:TsInterfaceDeclaration,body=false):Plan {
@@ -1034,14 +1055,19 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
         // Conservar también los alias de intersección de registros de I.4.F;
         // no descartar silenciosamente ninguna firma de sus componentes.
         const bases=t.kind==='intersection'?t.members.map(id=>table.types[id]):[t];
+        const inheritedKeys=new Map<string,true|undefined>();
         for(const base of bases) {
           if(base.kind!=='object')return deferred('unsupported-syntax');
+          for(const p of base.properties){
+            if(inheritedKeys.has(p.name)&&inheritedKeys.get(p.name)!==p.numericKey)return deferred('unsupported-syntax');
+            inheritedKeys.set(p.name,p.numericKey);
+          }
           if(base.callSignatureId!==undefined){if(call!==undefined&&call!==base.callSignatureId)return deferred('multiple-declarations');call=base.callSignatureId;}
           if(base.constructSignatureId!==undefined){if(construct!==undefined&&construct!==base.constructSignatureId)return deferred('multiple-declarations');construct=base.constructSignatureId;}
         }
         for(const p of shape) {
           const prior=properties.get(p.name);
-          if(prior&&(prior.typeId!==p.typeId||prior.optional!==p.optional||prior.readonly!==p.readonly))
+          if(prior&&(prior.typeId!==p.typeId||prior.optional!==p.optional||prior.readonly!==p.readonly||prior.numericKey!==p.numericKey))
             return deferred('unsupported-syntax');
           properties.set(p.name,p);
         }
@@ -1061,6 +1087,13 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
   }
   function variable(unit:Unit,d:EcmaVariableDeclarator,kind:EcmaVariableDeclaration['declarationKind']):void {
     if(d.id.kind!=='Identifier')return;
+    if(kind==='const'&&!d.typeAnnotation&&d.init){
+      let operand=d.init;
+      while(operand.kind==='ParenthesizedExpression'||(operand.kind==='TsAsExpression'||operand.kind==='TsTypeAssertion')&&operand.type.kind==='TsConstType')
+        operand=operand.expression;
+      const symbol=unit.module.binding.symbolOfDeclaration(d.id);
+      if(symbol!==undefined&&(operand.kind==='ObjectExpression'||operand.kind==='ArrayExpression'))unit.literalConsts.set(symbol,d);
+    }
     register(unit,d.id,()=>{
       if(d.typeAnnotation)return follow(nodeTask(unit,d.typeAnnotation,'annotation'),f=>{
         const type=table.types[f.typeId];
@@ -1261,7 +1294,15 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     }
   }
   for(const unit of units.values())for(const {node,owner,parent,key} of unit.visits) {
-    if(node.kind==='TsTypeParameter'){
+    if(node.kind==='TsIndexedAccessType'){
+      const n=cast<TsIndexedAccessType>(node);
+      const object=evaluate(nodeTask(unit,n.objectType,'type')),index=evaluate(nodeTask(unit,n.indexType,'type'));
+      const result=table.indexedAccess(object.typeId,index.typeId);
+      if(result.invalid)diagnostics.push(Object.freeze({code:'COMPATIBLE_INVALID_TYPE_INDEX',phase:'TypeChecker',severity:'error',
+        message:'El tipo '+table.display(index.typeId)+' no puede indexar '+table.display(object.typeId),
+        filePath:unit.module.filePath,line:n.indexType.line,column:n.indexType.column,range:range(n.indexType),
+        objectTypeId:object.typeId,indexTypeId:index.typeId,operation:'indexed-access'}));
+    } else if(node.kind==='TsTypeParameter'){
       const n=cast<TsTypeParameter>(node);if(n.defaultType&&n.constraint&&!n.modifiers.length)
         compareFact(unit,n.defaultType,evaluate(nodeTask(unit,n.defaultType,'type')),evaluate(nodeTask(unit,n.constraint,'type')),'type-parameter-default');
     } else if(node.kind==='TsTypePredicate'&&parent){

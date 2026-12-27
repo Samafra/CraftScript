@@ -947,6 +947,13 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     const ref=unit.module.binding.referenceOf(current);
     return ref?.path.length===length?unit.module.referenceOf(current):undefined;
   }
+  /** Las operaciones primitivas homogéneas mantienen su familia incluso
+   * si el flujo estrecha una lectura a uno de sus literales. No intentar
+   * coerciones de objetos, any, uniones mixtas ni sobrecargas de operadores. */
+  function primitiveFamily(id:number):'number'|'bigint'|'string'|'boolean'|undefined {
+    const t=table.types[id],kind=t.kind==='literal'?t.literalKind:t.kind==='keyword'?t.name:undefined;
+    return kind==='number'||kind==='bigint'||kind==='string'||kind==='boolean'?kind:undefined;
+  }
   function expressionPlan(unit:Unit,n:EcmaExpression):Plan {
     switch(n.kind) {
       case 'Literal':return literal(n,false,true);
@@ -997,12 +1004,25 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
         return table.fact(table.union([a.typeId,b.typeId]));
       });
       case 'ParenthesizedExpression':return follow(nodeTask(unit,n.expression,'expression'));
+      case 'BinaryExpression':return gather([nodeTask(unit,n.left,'expression'),nodeTask(unit,n.right,'expression')],([a,b])=>{
+        const left=primitiveFamily(a.typeId),right=primitiveFamily(b.typeId);
+        if(!left||!right)return deferred('unsupported-syntax');
+        if(n.operator==='+'&&(left==='string'||right==='string'))return keyword('string');
+        if(['+','-','*','/','%','**','<<','>>','&','|','^','>>>'].includes(n.operator)&&left===right&&
+          (left==='number'||left==='bigint'&&n.operator!=='>>>'))return keyword(left);
+        if(['===','!==','==','!=','<','>','<=','>='].includes(n.operator)&&left===right)return keyword('boolean');
+        return deferred('unsupported-syntax');
+      });
       case 'UnaryExpression': {
         if(n.operator==='void')return keyword('undefined');
         if(n.argument.kind==='Literal'&&
           ((n.operator==='-'&&['number','bigint'].includes(n.argument.literalKind))||
            (n.operator==='+'&&n.argument.literalKind==='number')))
           return literal(n.argument,n.operator==='-',true);
+        if(['+','-','~'].includes(n.operator))return follow(nodeTask(unit,n.argument,'expression'),f=>{
+          const family=primitiveFamily(f.typeId);
+          return family==='number'||family==='bigint'&&n.operator!=='+'?keyword(family):deferred('unsupported-syntax');
+        });
         return deferred('unsupported-syntax');
       }
       case 'TsAsExpression':case 'TsTypeAssertion':
@@ -1022,6 +1042,8 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
         // La expresión satisface el contrato sin convertirse en él. La
         // forma de arrays/objetos de satisfies aún requiere widening propio.
         if(operand.kind==='ArrowFunctionExpression'||operand.kind==='FunctionExpression')
+          return follow(nodeTask(unit,n.expression,'expression'));
+        if(operand.kind==='Literal'&&['number','string','bigint'].includes(operand.literalKind))
           return follow(nodeTask(unit,n.expression,'expression'));
         return deferred('unsupported-syntax');
       }

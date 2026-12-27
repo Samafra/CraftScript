@@ -117,7 +117,7 @@ it('I.4.E: nodos/identidades del AST, rangos, consulta símbolo y resultado inmu
 it('I.4.E/I.5.F: alias genérico resuelto, firmas estructurales no soportadas y globales externos diferidos',()=>{
   const p=project('type A={[key:string]:number};type B<T>=T;type C=B<number>;const a:A={x:1};const z:number=a.x;const q:number=external();const r:number=external;const s:string=1+2;');
   deferred(p,'A','unsupported-syntax','type');assert.equal(type(p,'B','type').kind,'generic');kw(p,'C','number','type');
-  assert.deepEqual(p.diagnostics,[]);
+  assert.deepEqual(p.diagnostics.map(d=>d.code),['COMPATIBLE_TYPE_NOT_ASSIGNABLE']); // I.5.P: 1+2 es number.
   assert.ok(p.moduleOf(file())!.nodes.some(n=>p.types[n.typeId].kind==='deferred'));
 });
 

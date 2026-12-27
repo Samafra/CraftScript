@@ -27,6 +27,7 @@ export type * from './parser/typescript-ast.js';
 // I.2.I: emisor ECMAScript experimental; el perfil compatible del
 // compilador permanece reservado hasta integrar semántica y checker.
 export { emitEcmaProgram, emitEcmaSource, emitTypeScriptSource } from './codegen/ecmascript-emitter.js';
+export type { EcmaTarget } from './codegen/ecmascript-target.js';
 export type { EcmaEmitOptions, EcmaEmitResult, EcmaSourceEmission } from './codegen/ecmascript-emitter.js';
 // I.2.J: pipeline experimental de módulo ESM con contrato propio.
 export { createCompatibleCompiler } from './compiler/compatible.js';

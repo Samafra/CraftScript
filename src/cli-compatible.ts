@@ -4,6 +4,7 @@ import { constants as osConstants, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createCompatibleCompiler, type EcmaCompiledModule, type EcmaCompiledProject } from './compiler/compatible.js';
+import type { EcmaTarget } from './codegen/ecmascript-target.js';
 import type { ProjectConfig } from './compiler/config.js';
 import { localEcmaTarget, type EcmaLinkedProject } from './compiler/ecmascript-linker.js';
 import { createCompatibleProjectHost } from './compiler/compatible-host.js';
@@ -137,7 +138,7 @@ function writable(mod: EcmaCompiledModule, code = mod.code, map = mod.map): Writ
 }
 
 function planBuild(project: EcmaCompiledProject, outDir: string, singleFile: string | undefined,
-  includeMap: boolean): OutputModule[] {
+  includeMap: boolean, ecmaTarget?: EcmaTarget): OutputModule[] {
   const outputs = plan(project, outDir, singleFile, includeMap);
   const targets = new Map(outputs.map(o => [o.mod.filePath, canonicalFuture(o.target)]));
   return outputs.map(({ mod, target }) => {
@@ -147,6 +148,7 @@ function planBuild(project: EcmaCompiledProject, outDir: string, singleFile: str
     const requestByPosition = new Map(mod.requests.map(r => [r.line + ':' + r.column, r]));
     const emitted = emitEcmaProgram(mod.ast, mod.map.sourcesContent[0], mod.filePath, {
       outputFile: target,
+      target: ecmaTarget,
       rewriteModuleSpecifier(source, kind, hasOptions) {
         const linked = kind === 'static'
           ? requestByPosition.get(source.line + ':' + source.column)?.target
@@ -268,7 +270,7 @@ export function runCompatibleCommand(options: CommandOptions): number {
       "El formateador del perfil 'compatible' todavía no está implementado", options.config.filePath);
   }
   if (!/\.(?:csc|mjs)$/.test(options.filePath)) throw new Error('El perfil compatible requiere una entrada .csc o .mjs.');
-  const compiler = createCompatibleCompiler({ host: createCompatibleProjectHost(options.filePath, { configFile: options.configFile }) });
+  const compiler = createCompatibleCompiler({ target: options.config.target, host: createCompatibleProjectHost(options.filePath, { configFile: options.configFile, target: options.config.target }) });
   if (options.command === 'check') {
     if(options.showTypes) {
       const {entryPath,types,modules,diagnostics}=compiler.checkTypesProject(options.filePath,undefined,{strictLocal:options.strictLocal});
@@ -317,7 +319,7 @@ export function runCompatibleCommand(options: CommandOptions): number {
     throw new Error('La salida .mjs solo se admite para un módulo. Usa -o <carpeta> para proyectos multiarchivo.');
   }
   const outDir = explicit ? dirname(explicit) : resolve(options.outOption ?? 'dist');
-  const outputs = planBuild(project, outDir, explicit, options.includeMap);
+  const outputs = planBuild(project, outDir, explicit, options.includeMap, options.config.target);
   validateBuildTargets(outputs, options.includeMap);
   const modules = [...project.modules.values()];
   if (modules.some(mod => mod.filePath.endsWith('.mjs')) &&

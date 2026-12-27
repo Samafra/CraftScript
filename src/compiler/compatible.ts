@@ -8,6 +8,7 @@ import { resolveCompatibleSource } from '../binder/compatible-resolver.js';
 import type { CompatibleResolution, ReferenceOptions } from '../binder/reference-model.js';
 import type { CompatibleBinding } from '../binder/model.js';
 import { emitEcmaProgram, type EcmaEmitResult } from '../codegen/ecmascript-emitter.js';
+import { validateEcmaTarget, type EcmaTarget } from '../codegen/ecmascript-target.js';
 import { parseCompatibleSource } from '../parser/ecmascript-parser.js';
 import type { EcmaProgram } from '../parser/ecmascript-ast.js';
 import { linkEcmaProject, type EcmaLinkedModule, type EcmaLinkedProject } from './ecmascript-linker.js';
@@ -16,6 +17,7 @@ import type { CompatibleCompilerHost } from './compatible-host.js';
 
 export interface CompatibleCompilerOptions {
   host?: CompatibleCompilerHost;
+  target?: EcmaTarget;
 }
 
 export interface EcmaCompiledModule extends EcmaLinkedModule, Omit<EcmaEmitResult, 'filePath'> {}
@@ -55,12 +57,20 @@ export interface CompatibleCompiler {
  * No ejecuta la entrada ni escribe archivos. */
 export function createCompatibleCompiler(options: CompatibleCompilerOptions = {}): CompatibleCompiler {
   const host = options.host ?? nodeCompilerHost;
+  const target = options.target;
+  validateEcmaTarget(target);
+  // Solo un target explícito exige verificar la disponibilidad de las
+  // transformaciones durante check; el contrato histórico no emite.
+  function validateTarget(project: EcmaLinkedProject, sources: ReadonlyMap<string,string>, except?: string): void {
+    if (target === undefined) return;
+    for (const [path, mod] of project.modules) if (path !== except) emitEcmaProgram(mod.ast, sources.get(path)!, path, { target });
+  }
   function compileProject(entryFile: string, overrides?: ReadonlyMap<string, string>): EcmaCompiledProject {
     // Solo se emite tras comprobar el grafo entero.
     const { project, sources } = linkEcmaProject(entryFile, host, overrides);
     const modules = new Map<string, EcmaCompiledModule>();
     for (const [path, mod] of project.modules) {
-      modules.set(path, { ...mod, ...emitEcmaProgram(mod.ast, sources.get(path)!, path) });
+      modules.set(path, { ...mod, ...emitEcmaProgram(mod.ast, sources.get(path)!, path, { target }) });
     }
     return { ...project, modules };
   }
@@ -71,18 +81,24 @@ export function createCompatibleCompiler(options: CompatibleCompilerOptions = {}
     resolveSource: resolveCompatibleSource,
     resolveProject: (entryFile, overrides, options) => resolveCompatibleProject(entryFile, host, overrides, options),
     checkTypesProject: (entryFile, overrides, options) => checkCompatibleTypesProject(entryFile, host, overrides, options),
-    checkProject: (entryFile, overrides) => linkEcmaProject(entryFile, host, overrides).project,
+    checkProject(entryFile, overrides) {
+      const { project, sources } = linkEcmaProject(entryFile, host, overrides);
+      validateTarget(project, sources);
+      return project;
+    },
     compileProject,
     transformSource(source, filePath, overrides) {
       const entry = resolve(filePath);
       const sources = new Map(overrides);
       sources.set(entry, source);
-      // Validar el grafo sin emitir dependencias: Vite las transformará
-      // cuando las solicite, manteniendo su resolución y cache propias.
-      const { project } = linkEcmaProject(entry, host, sources);
+      // Con target explícito se comprueba la transformación de las
+      // dependencias en memoria; Vite conserva su resolver y cache.
+      const linked = linkEcmaProject(entry, host, sources);
+      const { project } = linked;
+      validateTarget(project, linked.sources, entry);
       const mod = project.modules.get(entry)!;
       return {
-        ...emitEcmaProgram(mod.ast, source, entry),
+        ...emitEcmaProgram(mod.ast, source, entry, { target }),
         dependencies: [...project.modules.keys()].filter(path => path !== entry),
         project,
       };

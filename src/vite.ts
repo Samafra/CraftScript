@@ -115,7 +115,7 @@ export function craftscriptVite(options: CraftScriptViteOptions = {}): Plugin {
         };
         const config = loadProjectConfig(id, { configFile, host });
         const result = config.profile === 'compatible'
-          ? createCompatibleCompiler({ host: createCompatibleProjectHost(id, { configFile, host }) })
+          ? createCompatibleCompiler({ target: config.target, host: createCompatibleProjectHost(id, { configFile, host, target: config.target }) })
               .transformSource(source, id)
           : createProjectCompiler(id, { configFile, host }).transformSource(source, id);
         // En IDs de Vite estos caracteres tienen significado de URL/query.

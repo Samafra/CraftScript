@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { createCompatibleCompiler } from './compiler/compatible.js';
 import { createCompatibleProjectHost, type CompatibleCompilerHost } from './compiler/compatible-host.js';
+import { loadProjectConfig } from './compiler/config.js';
 import { canonicalSourcePath, nodeCompilerHost } from './compiler/host.js';
 
 /** Estado de una validación, incluso si termina con error. No contiene
@@ -37,7 +38,8 @@ export function checkCompatibleDocument(path: string, overrides: ReadonlyMap<str
       if (text !== undefined) state.sources.set(filePath, text);
     },
   };
-  createCompatibleCompiler({ host: createCompatibleProjectHost(path, { host }) })
+  const { target } = loadProjectConfig(path, { host });
+  createCompatibleCompiler({ target, host: createCompatibleProjectHost(path, { host, target }) })
     .checkProject(path, overrides);
 }
 

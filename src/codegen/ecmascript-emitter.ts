@@ -14,12 +14,17 @@ import { enumMemberName, type EnumPlan } from '../parser/typescript-enums.js';
 import { constructorInitialization } from '../parser/typescript-runtime.js';
 import { parseEcmaSource, parseTypeScriptSource } from '../parser/ecmascript-parser.js';
 import { CraftError } from '../utils/errors.js';
+import { resolveCompatibleProgram } from '../binder/compatible-resolver.js';
+import type { CompatibleResolution } from '../binder/reference-model.js';
+import { validateEcmaTarget, type EcmaTarget } from './ecmascript-target.js';
 import { SourceMapGenerator, type RawSourceMap } from './sourcemap.js';
 
 /** La salida es ESM. outputFile solo determina el nombre del archivo
  * generado en el mapa (por defecto, el nombre de entrada + .mjs). */
 export interface EcmaEmitOptions {
   outputFile?: string;
+  /** Destino explícito; por defecto se conserva la emisión moderna histórica. */
+  target?: EcmaTarget;
   /** Transformación explícita de specifiers literales, antes de generar
    * sus mapas. undefined conserva exactamente la grafía de entrada. */
   rewriteModuleSpecifier?: (source: EcmaStringLiteral, kind: 'static' | 'dynamic', hasOptions: boolean) => string | undefined;
@@ -36,7 +41,7 @@ export interface EcmaSourceEmission extends EcmaEmitResult {
 }
 
 /**
- * Primer emisor estructural del AST ECMAScript. No transpila ni reescribe
+ * Emisor estructural del AST ECMAScript. Por defecto no reescribe
  * operadores: las agrupaciones ParenthesizedExpression del parser son
  * parte del contrato de precedencia, incluidos los límites de las cadenas
  * opcionales. Se emite sintaxis ESM moderna, conservando specifiers salvo
@@ -44,8 +49,9 @@ export interface EcmaSourceEmission extends EcmaEmitResult {
  *
  * El consumidor directo proporciona un AST del parser y el texto de
  * origen correspondiente. La transformación de árboles arbitrarios,
- * resolución de módulos, checker y selección de target no son parte
- * todavía de esta API. No se lee/escribe el sistema de archivos.
+ * resolución de módulos y checker no son parte de esta API. Los targets
+ * explícitos transforman únicamente formas seguras y rechazan las demás
+ * construcciones posteriores conocidas. No se lee/escribe el sistema de archivos.
  */
 /** Declaraciones exclusivamente sintácticas: no crean valores ni
  * solicitudes ESM. Mantener la barrera de directivas al borrarlas. */
@@ -69,6 +75,8 @@ class EcmaEmitter {
   private generatedColumn = 0;
   private indent = 0;
   private program!: EcmaProgram;
+  private functionDepth = 0;
+  private targetResolution?: CompatibleResolution;
   private namespaceAnalysis?: NamespaceAnalysis;
   private namespaceAlias?: string;
   private enumPlans?: ReadonlyMap<TsEnumDeclaration,EnumPlan>;
@@ -83,6 +91,7 @@ class EcmaEmitter {
     if (program.kind !== 'Program' || program.sourceType !== 'module') {
       this.fail(program, 'Se esperaba un AST de módulo ECMAScript');
     }
+    validateEcmaTarget(options.target);
     this.program = program;
     this.statements(program.body);
     const output = options.outputFile ?? basename(this.filePath, extname(this.filePath)) + '.mjs';
@@ -97,6 +106,33 @@ class EcmaEmitter {
     const error = new CraftError('Codegen', message, at.line, at.column);
     error.filePath = this.filePath;
     throw error;
+  }
+
+  /** No fingir un downlevel cuando no existe transformación fiel. */
+  private requiresTarget(at: EcmaRange, minimum: 2021 | 2022 | 2024, feature: string): void {
+    const target = this.options.target;
+    if (target !== undefined && Number(target.slice(2)) < minimum) {
+      this.fail(at, feature + ': requiere ES' + minimum + '; target ' + target + ' sin transformación disponible');
+    }
+  }
+
+  private functionBody(emit: () => void): void {
+    this.functionDepth++;
+    try { emit(); } finally { this.functionDepth--; }
+  }
+
+  /** La referencia de una variable léxica de ESM permanece estable entre
+   * la lectura y la eventual escritura. No duplicar receptores/índices,
+   * accesores globales, alias ni propiedades vivas de namespaces. */
+  private canLowerLogicalAssignment(node: EcmaExpression): boolean {
+    if (node.kind !== 'Identifier' || this.namespaceAlias || this.namespaceAnalysis?.references.has(node)) return false;
+    const resolution = this.targetResolution ??= resolveCompatibleProgram(this.program, this.filePath);
+    const ref = resolution.referenceOf(node);
+    if (!ref || ref.status !== 'resolved' || ref.symbolId === null || ref.matchedSpace !== 'value' ||
+        ref.path.length !== 1 || ref.declarationIndices.length !== 1) return false;
+    const declaration = resolution.symbols[ref.symbolId].declarations[ref.declarationIndices[0]];
+    return !declaration.ambient && !declaration.alias &&
+      ['let','const','var','parameter','catch-parameter'].includes(declaration.kind);
   }
 
   /** Exhaustividad estática y fallo localizado ante un nodo desconocido
@@ -197,6 +233,7 @@ class EcmaEmitter {
 
   private moduleName(node: EcmaModuleName): void {
     this.mark(node);
+    if (node.kind === 'Literal') this.requiresTarget(node, 2022, 'El nombre de módulo entre comillas');
     this.write(node.raw);
   }
 
@@ -209,6 +246,7 @@ class EcmaEmitter {
   private attributes(nodes: EcmaImportAttribute[]): void {
     // Una lista vacía y la ausencia de atributos significan lo mismo.
     if (!nodes.length) return;
+    this.requiresTarget(nodes[0], 2024, 'Los atributos de importación');
     this.write(' with { ');
     this.separated(nodes, node => {
       this.mark(node);
@@ -281,7 +319,7 @@ class EcmaEmitter {
     }
     this.params(node.params);
     this.write(' ');
-    this.block(node.body);
+    this.functionBody(() => this.block(node.body));
   }
 
   private propertyKey(key: EcmaExpression, computed: boolean): void {
@@ -299,7 +337,7 @@ class EcmaEmitter {
     this.propertyKey(key, computed);
     this.params(value.params);
     this.write(' ');
-    this.block(value.body);
+    this.functionBody(() => this.block(value.body));
   }
 
   private propertyParameterNames(params: EcmaParameter[]): EcmaIdentifier[] {
@@ -318,6 +356,7 @@ class EcmaEmitter {
       case 'TsClassMethodSignature':
       case 'TsClassMethodOverload': return;
       case 'StaticBlock':
+        this.requiresTarget(node, 2022, 'El bloque estático de clase');
         this.write('static ');
         this.body(node.body);
         return;
@@ -337,6 +376,7 @@ class EcmaEmitter {
         this.method(node.key, node.computed, node.methodKind, node.value);
         return;
       case 'PropertyDefinition':
+        this.requiresTarget(node, 2022, 'El campo de clase');
         if (node.static) this.write('static ');
         this.propertyKey(node.key, node.computed);
         if (node.value) {
@@ -374,6 +414,7 @@ class EcmaEmitter {
       for (const member of node.body.body) {
         if (member.kind !== 'MethodDefinition' || member.methodKind !== 'constructor') continue;
         for (const name of this.propertyParameterNames(member.value.params)) {
+          this.requiresTarget(name, 2022, 'La propiedad de parámetro con semántica de campo');
           this.lineIndent();
           this.name(name);
           this.write(';\n');
@@ -620,6 +661,7 @@ class EcmaEmitter {
         return;
       case 'ForInStatement':
       case 'ForOfStatement':
+        if (node.kind === 'ForOfStatement' && node.await && this.functionDepth === 0) this.requiresTarget(node, 2022, 'for await en el nivel superior');
         this.write(node.kind === 'ForOfStatement' && node.await ? 'for await (' : 'for (');
         if (node.left.kind === 'VariableDeclaration') this.variable(node.left);
         else this.pattern(node.left);
@@ -799,10 +841,16 @@ class EcmaEmitter {
         this.write(this.namespaceAnalysis?.references.get(node) ?? node.raw);
         return;
       case 'PrivateIdentifier':
+        this.requiresTarget(node, 2022, 'El identificador privado');
+        this.write(node.raw); return;
       case 'Literal':
+        if (node.literalKind === 'regexp' && typeof node.value === 'object' && node.value !== null) {
+          if (node.value.flags.includes('d')) this.requiresTarget(node, 2022, 'El flag regexp d');
+          if (node.value.flags.includes('v')) this.requiresTarget(node, 2024, 'El flag regexp v');
+        }
         // Preservar escapes, bases numéricas, bigint, regexp y
         // directivas literales (no escapar de nuevo ni evaluar).
-        this.write(node.raw);
+        this.write(this.options.target === 'es2020' && (node.literalKind === 'number' || node.literalKind === 'bigint') ? node.raw.replaceAll('_','') : node.raw);
         return;
       case 'ThisExpression': this.write('this'); return;
       case 'Super': this.write('super'); return;
@@ -840,8 +888,8 @@ class EcmaEmitter {
         if (node.async) this.write('async ');
         this.params(node.params);
         this.write(' => ');
-        if (node.body.kind === 'BlockStatement') this.block(node.body);
-        else this.expression(node.body);
+        const body = node.body;
+        this.functionBody(() => { if (body.kind === 'BlockStatement') this.block(body); else this.expression(body); });
         return;
       case 'TemplateLiteral': this.template(node); return;
       case 'TaggedTemplateExpression':
@@ -893,18 +941,27 @@ class EcmaEmitter {
         this.expression(node.test); this.write(' ? '); this.expression(node.consequent);
         this.write(' : '); this.expression(node.alternate); return;
       case 'AssignmentExpression':
+        if (this.options.target === 'es2020' && ['&&=','||=','??='].includes(node.operator)) {
+          if (node.left.kind !== 'Identifier' || !this.canLowerLogicalAssignment(node.left))
+            this.requiresTarget(node, 2021, 'La asignación lógica a una referencia no léxica');
+          this.write('('); this.expression(node.left as EcmaIdentifier);
+          this.write(' ' + node.operator.slice(0,-1) + ' ('); this.expression(node.left as EcmaIdentifier);
+          this.write(' = '); this.expression(node.right); this.write('))'); return;
+        }
         if (node.left.kind === 'ArrayPattern' || node.left.kind === 'ObjectPattern') this.pattern(node.left);
         else this.expression(node.left);
         this.write(' ' + node.operator + ' '); this.expression(node.right); return;
       case 'SequenceExpression':
         this.separated(node.expressions, expression => this.expression(expression)); return;
       case 'AwaitExpression':
+        if (this.functionDepth === 0) this.requiresTarget(node, 2022, 'await en el nivel superior');
         this.write('await '); this.expression(node.argument); return;
       case 'YieldExpression':
         this.write(node.delegate ? 'yield*' : 'yield');
         if (node.argument) { this.write(' '); this.expression(node.argument); }
         return;
       case 'ImportExpression':
+        if (node.options) this.requiresTarget(node, 2024, 'Las opciones de import dinámico');
         this.write('import(');
         if (node.source.kind === 'Literal' && node.source.literalKind === 'string') {
           this.moduleSpecifier(node.source as EcmaStringLiteral, 'dynamic', node.options !== null);

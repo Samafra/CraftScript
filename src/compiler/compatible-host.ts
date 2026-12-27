@@ -1,7 +1,8 @@
 import { resolve } from 'node:path';
 import { loadProjectConfig, type ProjectConfigOptions } from './config.js';
 import { nodeCompilerHost, type CompilerHost } from './host.js';
-import { CompilerProfileError } from '../utils/errors.js';
+import type { EcmaTarget } from '../codegen/ecmascript-target.js';
+import { CompilerProfileError, ProjectConfigError } from '../utils/errors.js';
 
 /** El hook se llama también para fuentes suministradas como overrides. */
 export interface CompatibleCompilerHost extends CompilerHost {
@@ -12,7 +13,7 @@ export interface CompatibleCompilerHost extends CompilerHost {
  * todo el grafo; en detección automática no se interpreta un .csc de
  * otro perfil como ECMAScript. .mjs declara directamente su lenguaje.
  * El host de nivel bajo puede además observar accesos para el watcher. */
-export function createCompatibleProjectHost(entryFile: string, options: Omit<ProjectConfigOptions, 'host'> & { host?: CompatibleCompilerHost } = {}): CompatibleCompilerHost {
+export function createCompatibleProjectHost(entryFile: string, options: Omit<ProjectConfigOptions, 'host'> & { host?: CompatibleCompilerHost; target?: EcmaTarget } = {}): CompatibleCompilerHost {
   const entry = resolve(entryFile);
   const host: CompatibleCompilerHost = options.host ?? nodeCompilerHost;
   return {
@@ -30,6 +31,11 @@ export function createCompatibleProjectHost(entryFile: string, options: Omit<Pro
           if (dependency.profile !== 'compatible') {
             throw new CompilerProfileError('PROFILE_MISMATCH',
               `El módulo '${candidate}' pertenece al perfil '${dependency.profile}', no a 'compatible' (selecciona un config explícito para todo el grafo)`,
+              dependency.filePath ?? candidate);
+          }
+          if (Object.hasOwn(options, 'target') && dependency.target !== options.target) {
+            throw new ProjectConfigError('INVALID_CONFIG',
+              'El módulo '+candidate+' tiene un target distinto del proyecto; selecciona un config explícito para todo el grafo',
               dependency.filePath ?? candidate);
           }
         }

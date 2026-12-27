@@ -1,5 +1,6 @@
 import { dirname, join, resolve } from 'node:path';
 import { CompilerProfileError, ProjectConfigError } from '../utils/errors.js';
+import { isEcmaTarget, type EcmaTarget } from '../codegen/ecmascript-target.js';
 import { nodeCompilerHost, type CompilerHost } from './host.js';
 
 export const PROJECT_CONFIG_NAME = 'craftscript.json';
@@ -7,6 +8,8 @@ export type CompilerProfile = 'native' | 'compatible';
 
 export interface ProjectConfig {
   readonly profile: CompilerProfile;
+  /** Solo compatible; ausente conserva la emisión moderna histórica. */
+  readonly target?: EcmaTarget;
   /** Ausente si no existe un archivo de configuración. */
   readonly filePath?: string;
 }
@@ -84,10 +87,16 @@ export function loadProjectConfig(entryFile: string, options: ProjectConfigOptio
   }
   const record = raw as Record<string, unknown>;
   for (const key of Object.keys(record)) {
-    if (key !== 'profile') {
+    if (key !== 'profile' && key !== 'target') {
       throw new ProjectConfigError('INVALID_CONFIG', `Opción de configuración desconocida: '${key}'`, filePath);
     }
   }
   const profile = Object.hasOwn(record, 'profile') ? readProfile(record.profile, filePath) : 'native';
+  if (Object.hasOwn(record, 'target')) {
+    if (profile !== 'compatible' || !isEcmaTarget(record.target)) {
+      throw new ProjectConfigError('INVALID_CONFIG', 'target requiere profile compatible y es2020, es2021 o es2022', filePath);
+    }
+    return Object.freeze({ profile, target: record.target, filePath });
+  }
   return Object.freeze({ profile, filePath });
 }

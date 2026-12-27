@@ -1768,6 +1768,30 @@ main();\n`);
   successful(run('check',i5oNegative),'check histórico instalado sin recursión optativa');
   assert.equal(successful(run('run',i5oMain),'ejemplo recursión instalado').trim(),'42\nCraft\n42');
 
+  const i5pDir=join(workspace,'compatible-targets');
+  mkdirSync(i5pDir);
+  for(const name of ['craftscript.json','modelo.csc','main.csc','negativo.csc','target-incompatible.csc'])
+    writeFileSync(join(i5pDir,name),readFileSync(join(root,'examples','targets-compatible',name)));
+  const i5pMain=join(i5pDir,'main.csc'),i5pNegative=join(i5pDir,'negativo.csc'),i5pBlocked=join(i5pDir,'target-incompatible.csc');
+  const i5pChecked=JSON.parse(successful(run('check',i5pMain,'--types'),'expresiones primitivas instaladas'));
+  assert.deepEqual(i5pChecked.diagnostics,[]);
+  const i5pModule=i5pChecked.modules.find(m=>m.filePath===i5pChecked.entryPath);
+  const i5pType=name=>i5pChecked.types[i5pModule.symbols.find(s=>s.name===name&&s.space==='value').typeId];
+  assert.equal(i5pType('numero').name,'number');
+  assert.equal(i5pType('literal').value,42);
+  const i5pBad=run('check',i5pNegative,'--types');
+  assert.equal(i5pBad.status,1);
+  assert.deepEqual(JSON.parse(i5pBad.stdout).diagnostics.map(d=>d.code),Array(3).fill('COMPATIBLE_TYPE_NOT_ASSIGNABLE'));
+  const i5pTargetBad=run('check',i5pBlocked,'--diagnostics-json');
+  assert.equal(i5pTargetBad.status,1);
+  assert.equal(JSON.parse(i5pTargetBad.stdout)[0].code,'CODEGEN_ERROR');
+  const i5pDist=join(i5pDir,'dist');
+  successful(run('build',i5pMain,'-o',i5pDist),'target ES2020 instalado');
+  const i5pJs=readFileSync(join(i5pDist,'modelo.mjs'),'utf8');
+  assert.match(i5pJs,/valor \|\| \(valor = 42\)/);
+  assert.doesNotMatch(i5pJs,/\|\|=|4_2/);
+  assert.equal(successful(run('run',i5pMain),'ejemplo targets instalado').trim(),'42\n42\n42');
+
   return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 

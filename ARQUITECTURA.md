@@ -1650,6 +1650,33 @@ y retornos de firmas simples cuando los parámetros son compatibles
 sin inferencia contravariante. El flujo opaco y destinos contextuales
 no certificados siguen difiriéndose. La emisión no cambia.
 
+### 2.55 Targets y resultados de expresiones primitivas (I.5.P)
+
+El destino opcional EcmaTarget se valida en configuración y API.
+Los adaptadores CLI, Vite y editor comparten la selección; el config
+automático exige coherencia del target entre módulos CSC, y el
+explícito gobierna el grafo. Con destino explícito el check histórico
+comprueba en memoria la disponibilidad de transformaciones sin
+activar el checker optativo. Build aplica nuevamente el mismo destino
+al reubicar specifiers; los mapas se generan sobre el código final.
+Sin destino explícito se mantiene el contrato histórico.
+
+El emisor ES2020 elimina separadores numéricos en tokens y transforma
+asignaciones lógicas de identificadores léxicos inequívocos usando
+el resolver local (no receptores repetidos ni sustitución textual).
+Un contador de profundidad de función distingue await superior de
+await local. Las construcciones posteriores conocidas sin downlevel
+seguro producen Codegen con ubicación original; campos, parámetros
+de propiedad y privados conservan semántica ES2022. No se modifica
+el AST ni se introducen helpers, polyfills o resolución externa.
+
+El checker añade familias primitivas homogéneas para calcular el
+tipo de resultado de operaciones aritméticas/bit a bit (sin evaluar
+el valor), concatenación, comparación y unary numérico ampliado;
+satisfies escalar conserva el hecho del literal y comprueba su
+contrato. Las formas ambiguas continúan diferidas. La inferencia
+no pretende validar todos los operandos de JS o TS.
+
 ## 3. Estructura del Repositorio
 
 ```text

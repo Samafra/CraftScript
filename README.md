@@ -501,7 +501,7 @@ No es todavía un formateador sin pérdida: comentarios, hashbang y
 espaciado original no se conservan; los mapas son por nodo, no por
 carácter. El árbol debe corresponder al texto y al subconjunto del
 parser; no se garantiza la emisión de transformaciones arbitrarias.
-No hay selección de target, resolución de módulos, JSX, borrado de
+En esta entrega inicial no hay selección de target, resolución de módulos, JSX, borrado de
 tipos ni checker compatible. El emisor aislado conserva los specifiers
 por defecto; I.2.K añade una opción explícita para reescribir literales
 de módulo con mapas correctos. I.2.L integra Vite sin reescribir los
@@ -2128,6 +2128,47 @@ No se afirma paridad completa con TypeScript.
 npm run build
 node examples/recursivos-clases-compatible/inspect.mjs
 node build/cli.js run examples/recursivos-clases-compatible/main.csc
+```
+
+### Targets ECMAScript y expresiones primitivas (I.5.P)
+
+El perfil compatible acepta un destino explícito de sintaxis en
+`craftscript.json`:
+
+```json
+{"profile":"compatible","target":"es2020"}
+```
+
+Se admiten `es2020`, `es2021` y `es2022`. Sin target explícito se
+conserva la emisión moderna anterior. El destino seleccionado gobierna
+el grafo local en check, build, run, Vite y validación del editor;
+un config explícito gobierna todos los módulos. La API ofrece
+`createCompatibleCompiler({ target: "es2020" })` y el mismo parámetro
+en las opciones de los emisores en memoria.
+
+Para ES2020 se eliminan separadores numéricos sin perder precisión ni
+bases, y se transforman asignaciones lógicas de identificadores
+léxicos resueltos, conservando el cortocircuito. Las asignaciones
+a miembros/alias/globales, los campos de clase, bloques estáticos,
+privados, await superior y demás construcciones posteriores conocidas
+se rechazan cuando su target no las admite y no existe transformación
+segura. ES2022 conserva campos nativos; los atributos de importación
+y opciones de import dinámico requieren un destino posterior.
+La selección no instala polyfills, no añade librerías y no certifica
+la totalidad del estándar ni los módulos delegados.
+
+El checker optativo infiere resultados de operaciones aritméticas y
+bit a bit homogéneas number/bigint, concatenación de primitivos,
+comparaciones homogéneas y satisfies de literales numéricos, bigint
+y de texto. Sigue difiriendo operadores mixtos/ambiguos, coerciones de
+objetos y los contratos externos no modelados. No se diagnostican
+todos los operandos inválidos: se comprueba la asignabilidad del
+resultado cuando es conocido.
+
+```bash
+npm run build
+node examples/targets-compatible/inspect.mjs
+node build/cli.js run examples/targets-compatible/main.csc
 ```
 
 ## Configuración de proyectos y diagnósticos (I.1.B)

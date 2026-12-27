@@ -97,7 +97,8 @@ it('I.5.M: diagnósticos diferenciales del registro renombrado',()=>{
 it('I.5.M: formas abiertas, colisiones ambiguas y límites siguen diferidos',()=>{
   const source='type Open={[K in "a" as string]:K};type Mixed={[K in "a" as 0|"0"]:K};type Bad={[K in "a" as true]:K};type C<T>={[K in keyof T as "same"]:T[K]};type Conflict=C<{readonly a:number;b:string}>;type OptConflict=C<{a?:number;b:string}>;type Infinite=`x${string}`;type Huge={[K in "a" as `${'+Array.from({length:17},(_,i)=>JSON.stringify('k'+i)).join('|')+'}_${'+Array.from({length:17},(_,i)=>i).join('|')+'}`]:K};';
   const p=project(source);
-  for(const name of ['Open','Mixed','Bad','Conflict','OptConflict','Infinite','Huge'])assert.equal(type(p,name).kind,'deferred',name);
+  for(const name of ['Open','Mixed','Bad','Conflict','OptConflict','Huge'])assert.equal(type(p,name).kind,'deferred',name);
+  assert.equal(type(p,'Infinite').kind,'template-literal');
 });
 it('I.5.M: nodos simbólicos y aristas del DAG cerradas e inmutables',()=>{
   const source='type Picked<T,X>={[K in keyof T as K extends X?never:`s_${K & string}`]:T[K]};type Out=Picked<{a:42;b:string},"b">;';

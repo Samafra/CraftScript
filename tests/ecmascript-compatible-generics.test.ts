@@ -83,11 +83,11 @@ it('I.5.F: firmas genéricas como tipo, sin inferir su asignabilidad polimórfic
   // su especialización no se afirma tras un estado de flujo desconocido.
   assert.deepEqual(p.diagnostics,[]);
 });
-it('I.5.F/I.5.M: ciclos, condicionales estructurales, clases, modificadores y retornos sin anotación quedan diferidos',()=>{
+it('I.5.F/I.5.N: ciclos, clases, modificadores y retornos sin anotación quedan diferidos',()=>{
   const p=project('type Cycle<T>={next:Cycle<T>};type R=Cycle<number>;type Cond<T>=T extends number?string:boolean;type C=Cond<number>;type StructCond<T>=T extends {id:number}?string:boolean;type SC=StructCond<{id:42}>;class K<T>{x!:T;}type Klass=K<number>;function constant<const T>(v:T):T{return v;}const c=constant<number>(1);function infer<T>(v:T){return v;}const i=infer<number>(1);');
-  // I.5.M resuelve la condición primitiva; la estructural sigue fuera de alcance.
-  keyword(p,'C','string');
-  for(const n of ['R','SC','Klass'])assert.equal(type(p,n).kind,'deferred',n);
+  // I.5.N admite la condición estructural decidible además de la primitiva.
+  keyword(p,'C','string');keyword(p,'SC','string');
+  for(const n of ['R','Klass'])assert.equal(type(p,n).kind,'deferred',n);
   for(const n of ['c','i'])assert.equal(type(p,n,'value').kind,'deferred',n);
   assert.deepEqual(p.diagnostics,[]);
 });

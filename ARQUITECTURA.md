@@ -1609,6 +1609,28 @@ diferidos. El flujo y la inferencia no presuponen una forma
 concreta para nodos pendientes. Se contrasta con TS 7.0.2 y no
 se cambia el emitter ni el checker histórico.
 
+### 2.53 Condicionales, infer y plantillas avanzadas (I.5.N)
+
+Se conserva el nodo key-conditional y se añade una lista inmutable
+de ligaduras infer con identidad y cota. El binder ya limita la
+visibilidad a la rama verdadera; el checker registra las declaraciones
+y especializa las cotas sin capturar parámetros de otros ámbitos.
+El comparador ternario decide los condicionales no dependientes y
+el matcher acotado extrae candidatos de patrones de arrays, tuplas
+fijas, registros requeridos, firmas simples y una captura de texto.
+Solo se selecciona una rama con evidencia; el resultado verdadero se
+sustituye con los candidatos capturados. Los patrones ambiguos,
+sobrecargas y rest no representables no se aproximan.
+
+Template-literal admite patrones abiertos de un segmento string;
+la relación con literales comprueba prefijo, sufijo y longitud sin
+mutar la tabla cerrada. Se añade string-intrinsic para transformaciones
+dependientes finitas de mayúsculas/minúsculas y capitalización;
+la resolución local prevalece sobre el intrínseco. Se mantiene la
+especialización acotada (4096 pasos y 128 niveles, hasta 64 capturas
+y 256 alternativas). No se introduce un sistema general de patrones
+abiertos ni se modifican la emisión ni el checker histórico.
+
 ## 3. Estructura del Repositorio
 
 ```text

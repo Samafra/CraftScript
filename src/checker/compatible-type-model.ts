@@ -88,6 +88,7 @@ export interface CompatibleTypeParameter {
   readonly name: string;
   readonly constraintTypeId?: CompatibleTypeId;
   readonly defaultTypeId?: CompatibleTypeId;
+  readonly inferred?: true;
 }
 /** Plantilla cerrada sobre sus parámetros; no es una instancia concreta. */
 export interface CompatibleGenericType {
@@ -111,6 +112,8 @@ export interface CompatibleMappedType {
   readonly readonlyModifier: CompatibleMappedModifier;
   readonly optionalModifier: CompatibleMappedModifier;
 }
+export interface CompatibleInferBinding { readonly parameterTypeId: CompatibleTypeId; readonly constraintTypeId?: CompatibleTypeId }
+export type CompatibleStringIntrinsic = 'Uppercase' | 'Lowercase' | 'Capitalize' | 'Uncapitalize';
 export type CompatibleType =
   | CompatibleClassInstanceType | CompatibleClassConstructorType
   | CompatibleSignatureType | CompatibleTypeParameter | CompatibleGenericType | CompatibleOverloadType | CompatibleMappedType
@@ -120,7 +123,8 @@ export type CompatibleType =
   /** Operadores finitos para transformar y filtrar nombres de mapas. */
   | { readonly id: CompatibleTypeId; readonly kind: 'template-literal'; readonly quasis: readonly string[]; readonly substitutions: readonly CompatibleTypeId[] }
   | { readonly id: CompatibleTypeId; readonly kind: 'key-conditional'; readonly checkTypeId: CompatibleTypeId; readonly extendsTypeId: CompatibleTypeId;
-      readonly trueTypeId: CompatibleTypeId; readonly falseTypeId: CompatibleTypeId; readonly distributive: boolean; readonly parameterTypeId?: CompatibleTypeId }
+      readonly trueTypeId: CompatibleTypeId; readonly falseTypeId: CompatibleTypeId; readonly distributive: boolean; readonly parameterTypeId?: CompatibleTypeId; readonly inferBindings?: readonly CompatibleInferBinding[] }
+  | { readonly id: CompatibleTypeId; readonly kind: 'string-intrinsic'; readonly operation: CompatibleStringIntrinsic; readonly operandTypeId: CompatibleTypeId }
   | { readonly id: CompatibleTypeId; readonly kind: 'keyword'; readonly name: TsKeyword }
   | { readonly id: CompatibleTypeId; readonly kind: 'literal'; readonly literalKind: 'number' | 'string' | 'boolean' | 'bigint';
       /** bigint se serializa como decimal exacto, sin perder precisión. */

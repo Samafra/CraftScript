@@ -2058,15 +2058,47 @@ modificadores compatibles, se unen sus tipos. Los conflictos entre
 identidades numéricas/textuales o modificadores de origen se difieren.
 Se mantienen los límites de 256 claves y del presupuesto de
 especialización; las plantillas tienen hasta 256 combinaciones y
-4096 caracteres por resultado. No se resuelven patrones de texto
-abiertos, símbolos únicos, infer, condicionales estructurales,
-funciones intrínsecas de cadenas ni inferencia inversa. No se amplía
+4096 caracteres por resultado. I.5.N amplía los condicionales, infer
+y las plantillas. Los dominios abiertos de mapas, símbolos únicos
+e inferencia inversa de mapas quedan pendientes. No se amplía
 la comprobación de escritura readonly.
 
 ```bash
 npm run build
 node examples/remapeo-claves-compatible/inspect.mjs
 node build/cli.js run examples/remapeo-claves-compatible/main.csc
+```
+
+### Condicionales, infer y plantillas avanzadas (I.5.N)
+
+El checker optativo evalúa condicionales estructurales decidibles
+y extrae tipos de patrones de arrays, tuplas fijas, propiedades
+requeridas, firmas simples y plantillas de una captura. La identidad
+léxica de infer se conserva en la rama verdadera; las restricciones
+de infer se especializan junto con los otros parámetros.
+
+```typescript
+type Elemento<T> = T extends readonly (infer U)[] ? U : never;
+type Retorno<T> = T extends (...args: any[]) => infer R ? R : never;
+type Id<T> = T extends `id_${infer N extends number}` ? N : never;
+type Accesores<T> = {
+  [K in keyof T as `get${Capitalize<K & string>}`]: T[K]
+};
+```
+
+La comparación de literales con una plantilla abierta de un único
+segmento string y los intrínsecos Uppercase, Lowercase, Capitalize
+y Uncapitalize sobre cadenas finitas son operativos. Las declaraciones
+homónimas conservan prioridad. Se difieren las capturas múltiples
+ambiguas, candidatos repetidos, patrones de unión o intersección
+con infer, rest de origen no representable, sobrecargas, any como
+selector, patrones abiertos complejos y transformaciones de texto
+no finitas. No se afirma paridad completa con TypeScript.
+
+```bash
+npm run build
+node examples/condicionales-infer-compatible/inspect.mjs
+node build/cli.js run examples/condicionales-infer-compatible/main.csc
 ```
 
 ## Configuración de proyectos y diagnósticos (I.1.B)

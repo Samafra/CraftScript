@@ -1727,6 +1727,27 @@ main();\n`);
   successful(run('check',i5mNegative),'check histórico instalado sin remapeo optativo');
   assert.equal(successful(run('run',i5mMain),'ejemplo remapeo instalado').trim(),'42\nCraft\nb');
 
+  const i5nDir=join(workspace,'compatible-conditional-inference');
+  mkdirSync(i5nDir);
+  for(const name of ['craftscript.json','modelo.csc','main.csc','negativo.csc'])
+    writeFileSync(join(i5nDir,name),readFileSync(join(root,'examples','condicionales-infer-compatible',name)));
+  const i5nMain=join(i5nDir,'main.csc'),i5nNegative=join(i5nDir,'negativo.csc');
+  const i5nChecked=JSON.parse(successful(run('check',i5nMain,'--types'),'condicionales e infer instalados'));
+  assert.deepEqual(i5nChecked.diagnostics,[]);
+  assert.ok(i5nChecked.types.some(t=>t.kind==='key-conditional'&&t.inferBindings?.length));
+  assert.ok(i5nChecked.types.some(t=>t.kind==='string-intrinsic'));
+  const i5nModule=i5nChecked.modules.find(m=>m.filePath===i5nChecked.entryPath);
+  const i5nType=name=>i5nChecked.types[i5nModule.symbols.find(s=>s.name===name&&s.space==='type').typeId];
+  assert.equal(i5nType('Numero').value,42);
+  assert.equal(i5nType('Texto').value,'Craft');
+  assert.equal(i5nType('Identificador').value,42);
+  assert.deepEqual(i5nType('Vista').properties.map(p=>[p.name,p.readonly,p.optional]),[['getId',true,false],['getNombre',false,true]]);
+  const i5nBad=run('check',i5nNegative,'--types');
+  assert.equal(i5nBad.status,1);
+  assert.deepEqual(JSON.parse(i5nBad.stdout).diagnostics.map(d=>d.code),Array(4).fill('COMPATIBLE_TYPE_NOT_ASSIGNABLE'));
+  successful(run('check',i5nNegative),'check histórico instalado sin infer optativo');
+  assert.equal(successful(run('run',i5nMain),'ejemplo condicionales instalado').trim(),'42\nCraft\n42');
+
   return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 

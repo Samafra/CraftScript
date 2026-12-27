@@ -451,5 +451,14 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
 - **I.5.M — Tipos mapeados con remapeo de claves:** transformación finita
   de nombres, filtrado por never, plantillas y condiciones primitivas,
   unión de colisiones homogéneas y pruebas diferenciales.
-- **I.5.N (siguiente propuesta) — Tipos condicionales avanzados e infer:**
-  ampliar relaciones condicionales, distribución y extracción acotada.
+- **I.5.N — Condicionales avanzados, infer y plantillas:** comparación
+  estructural decidible, extracción léxica y restringida, patrones
+  acotados, intrínsecos de texto finito y contraste TS 7.0.2.
+- **I.5.O (siguiente propuesta) — Tipos recursivos, clases genéricas e inferencia avanzada.**
+- **I.5.P (propuesta) — Transformaciones, targets y capacidades pendientes del checker.**
+- **I.5.Q (propuesta) — Auditoría de cierre I.5.**
+
+Desde I.5.N se agrupan entregas funcionales. Cada una exige compilación,
+regresiones completas y pruebas diferenciales específicas; el empaquetado
+y auditoría general se consolidan en el cierre de bloque o cuando un
+cambio los haga necesarios.

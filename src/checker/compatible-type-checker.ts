@@ -309,12 +309,25 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       case 'TsTemplateLiteralType':
         return gather(n.types.map(t=>nodeTask(unit,t,'type')),facts=>table.fact(table.templateLiteral(
           n.quasis.map(q=>q.cooked??q.raw),facts.map(f=>f.typeId))));
-      case 'TsConditionalType':
-        return gather([n.checkType,n.extendsType,n.trueType,n.falseType].map(t=>nodeTask(unit,t,'type')),([check,ext,yes,no])=>{
+      case 'TsInferType':return unit.nodes.has(n.id)?follow(nodeTask(unit,n.id,'declaration'),staticFact):deferred('unsupported-syntax');
+      case 'TsConditionalType': {
+        const inferred=visits(n.extendsType).filter(v=>{
+          if(v.node.kind!=='TsInferType')return false;
+          let parent=unit.positions.get(v.node)?.parent;
+          while(parent&&parent.kind!=='TsConditionalType')parent=unit.positions.get(parent)?.parent;
+          return parent===node;
+        }).map(v=>cast<Extract<TsType,{kind:'TsInferType'}>>(v.node));
+        if(inferred.length>64)return deferred('unsupported-syntax');
+        return gather([...([n.checkType,n.extendsType,n.trueType,n.falseType].map(t=>nodeTask(unit,t,'type'))),
+          ...inferred.map(t=>nodeTask(unit,t.id,'declaration'))],([check,ext,yes,no,...params])=>{
           let syntax=n.checkType;while(syntax.kind==='TsParenthesizedType')syntax=syntax.type;
-          return table.fact(table.keyConditional(check.typeId,ext.typeId,yes.typeId,no.typeId,
-            syntax.kind==='TsTypeReference'&&table.types[check.typeId].kind==='type-parameter'));
+          const bindings=params.map(f=>table.types[f.typeId]);
+          if(bindings.some(t=>t.kind!=='type-parameter'||!t.inferred))return deferred('unsupported-syntax');
+          const distributed=syntax.kind==='TsTypeReference'&&table.types[check.typeId].kind==='type-parameter';
+          return table.fact(table.keyConditional(check.typeId,ext.typeId,yes.typeId,no.typeId,distributed,
+            distributed?check.typeId:undefined,bindings.map(t=>({parameterTypeId:t.id,...(t.kind==='type-parameter'&&t.constraintTypeId!==undefined?{constraintTypeId:t.constraintTypeId}:{})}))));
         });
+      }
       case 'TsArrayType':return follow(nodeTask(unit,n.elementType,'type'),f=>table.fact(table.array(f.typeId)));
       case 'TsTupleType': {
         if(n.elements.some(e=>e.rest))return deferred('unsupported-syntax');
@@ -356,6 +369,14 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
           calls.length?facts[properties.length].typeId:undefined,constructs.length?facts[properties.length+(calls.length?1:0)].typeId:undefined)));
       }
       case 'TsTypeReference':case 'TsTypeQuery': {
+        const use=unit.module.referenceOf(n.name[0]);
+        // Intrínsecos de cadena del lenguaje de referencia: una
+        // declaración/importación homónima conserva su prioridad.
+        if(n.kind==='TsTypeReference'&&n.name.length===1&&use?.resolution.status==='unresolved'&&n.typeArguments?.types.length===1){
+          const name=n.name[0].name;
+          if(name==='Uppercase'||name==='Lowercase'||name==='Capitalize'||name==='Uncapitalize')
+            return follow(nodeTask(unit,n.typeArguments.types[0],'type'),f=>table.fact(table.stringIntrinsic(name,f.typeId)));
+        }
         const plan=reference(unit,unit.module.referenceOf(n.name[0]),n.kind==='TsTypeQuery'?'value':'type');
         if(n.kind==='TsTypeQuery')return n.typeArguments?deferred('generic'):asStatic(plan,true,literalConstQuery(unit,n));
         return 'dependencies' in plan?applicationPlan(unit,n,plan.dependencies[0],n.typeArguments,'type'):plan;
@@ -1148,6 +1169,10 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     } else if(node.kind==='TsTypeAliasDeclaration') {
       const n=cast<TsTypeAliasDeclaration>(node);
       register(unit,n.id,()=>n.typeParameters?genericPlan(unit,n.typeParameters,'type',()=>follow(nodeTask(unit,n.type,'type'),staticFact)):follow(nodeTask(unit,n.type,'type'),staticFact));
+    } else if(node.kind==='TsInferType') {
+      const n=cast<Extract<TsType,{kind:'TsInferType'}>>(node);
+      register(unit,n.id,()=>gather(n.constraint?[nodeTask(unit,n.constraint,'type')]:[],facts=>table.fact(table.typeParameter({
+        declarationId:unit.module.filePath+':'+n.id.start,name:n.id.name,inferred:true,...(n.constraint?{constraintTypeId:facts[0].typeId}:{})}))));
     } else if(node.kind==='TsMappedType') {
       const n=cast<Extract<TsType,{kind:'TsMappedType'}>>(node);
       register(unit,n.parameter,()=>follow(nodeTask(unit,n.constraint,'type'),f=>table.fact(table.typeParameter({

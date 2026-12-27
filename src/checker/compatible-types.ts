@@ -1,6 +1,6 @@
 import type { TsKeyword } from '../parser/typescript-ast.js';
 import type { CompatibleType, CompatibleTypeId, CompatibleTypeFact, CompatibleDeferredReason, CompatibleAssignability,
-  CompatibleProperty, CompatibleTupleElement, CompatiblePredicate, CompatibleSignatureType, CompatibleSignatureParameter, CompatibleClassMember, CompatibleClassInstanceType, CompatibleClassConstructorType, CompatibleTypeParameter, CompatibleGenericType, CompatibleOverloadType, CompatibleMappedType } from './compatible-type-model.js';
+  CompatibleProperty, CompatibleTupleElement, CompatiblePredicate, CompatibleSignatureType, CompatibleSignatureParameter, CompatibleClassMember, CompatibleClassInstanceType, CompatibleClassConstructorType, CompatibleTypeParameter, CompatibleGenericType, CompatibleOverloadType, CompatibleMappedType, CompatibleInferBinding, CompatibleStringIntrinsic } from './compatible-type-model.js';
 
 const keywords: readonly TsKeyword[] = ['any','unknown','never','void','undefined','null','boolean','number','string','bigint','symbol','object'];
 const primitive=new Set<TsKeyword>(['number','string','boolean','bigint','symbol','null','undefined','void']);
@@ -127,7 +127,7 @@ export function createCompatibleTypeTable() {
   function signature(kind:CompatibleSignatureType['kind'],parameters:readonly CompatibleSignatureParameter[],
     returnTypeId:number,method=false,abstract=false,predicate?:CompatiblePredicate):number {
     const unknown=firstDeferred([...parameters.map(p=>p.typeId),returnTypeId,...(predicate?.typeId===undefined?[]:[predicate.typeId])]);if(unknown!==undefined)return unknown;
-    if(parameters.some((p,i)=>p.rest&&(i!==parameters.length-1||types[p.typeId].kind!=='array')))
+    if(parameters.some((p,i)=>p.rest&&(i!==parameters.length-1||types[p.typeId].kind!=='array'&&!(types[p.typeId].kind==='type-parameter'&&(types[p.typeId] as CompatibleTypeParameter).inferred))))
       return deferred('unsupported-syntax');
     const frozen=Object.freeze(parameters.map(p=>Object.freeze({typeId:p.typeId,optional:p.optional,rest:p.rest})));
     const contract=predicate?Object.freeze({...predicate}):undefined;
@@ -145,16 +145,18 @@ export function createCompatibleTypeTable() {
     const frozen=Object.freeze([...parameterTypeIds]);
     return intern('generic:'+category+':'+frozen.join(',')+':'+bodyTypeId,id=>({id,kind:'generic',category,parameterTypeIds:frozen,bodyTypeId}));
   }
-  const symbolic=(t:CompatibleType)=>t.kind==='keyof'||t.kind==='indexed-access'||t.kind==='mapped'||t.kind==='template-literal'||t.kind==='key-conditional';
+  const symbolic=(t:CompatibleType)=>t.kind==='keyof'||t.kind==='indexed-access'||t.kind==='mapped'||t.kind==='template-literal'||t.kind==='key-conditional'||t.kind==='string-intrinsic';
   /** Solo operadores que aún dependen de identidades léxicas necesitan
    * representación simbólica. No convertir una biblioteca ausente ni
    * una forma concreta indecidible en un operador resuelto. */
-  function dependsOnParameter(root:number):boolean {
+  function dependsOnParameter(root:number,ignored:ReadonlySet<number>=new Set()):boolean {
     const seen=new Set<number>(),pending=[root];let budget=4096;
     while(pending.length){
       if(--budget<0)return false;
-      const id=pending.pop()!;if(seen.has(id))continue;seen.add(id);
+      const id=pending.pop()!;if(seen.has(id)||ignored.has(id))continue;seen.add(id);
       const t=types[id];
+      if(t.kind==='template-literal'){pending.push(...t.substitutions);continue;}
+      if(t.kind==='string-intrinsic'){pending.push(t.operandTypeId);continue;}
       if(t.kind==='type-parameter'||symbolic(t))return true;
       switch(t.kind){
         case 'union':case 'intersection':for(const m of t.members)pending.push(m);break;
@@ -187,28 +189,31 @@ export function createCompatibleTypeTable() {
         case 'generic':case 'overload':case 'class-instance':case 'class-constructor':result=deferred('generic');break; // no capturar parámetros de otra plantilla o clase
         case 'keyof':result=keyof(sub(t.operandTypeId));break;
         case 'indexed-access':result=indexedAccess(sub(t.objectTypeId),sub(t.indexTypeId)).typeId;break;
+        case 'string-intrinsic':result=stringIntrinsic(t.operation,sub(t.operandTypeId));break;
         case 'template-literal':result=templateLiteral(t.quasis,t.substitutions.map(sub),budget);break;
         case 'key-conditional': {
           const check=sub(t.checkTypeId),c=types[check],parameter=t.parameterTypeId;
+          const evaluate=(member:number,local:Map<number,number>,pending:boolean)=>{
+            for(const binding of t.inferBindings??[])local.delete(binding.parameterTypeId);
+            const each=(id:number)=>substitute(id,local,budget,depth+1);
+            const inferred=t.inferBindings?.map(b=>({...b,...(b.constraintTypeId===undefined?{}:{constraintTypeId:each(b.constraintTypeId)})}));
+            return keyConditional(member,each(t.extendsTypeId),each(t.trueTypeId),each(t.falseTypeId),
+              pending,pending?parameter:undefined,inferred,budget,depth+1);
+          };
           if(parameter!==undefined){
-            // La variable distributiva es local a la condición. Al
-            // reenviar F<X,X>, los dos argumentos no se deben confundir
-            // al distribuir el primero. Mantener la identidad original
-            // de su ligadura mientras el dominio siga pendiente.
+            // Conservar la ligadura original al reenviar F<X,X>.
             if(dependsOnParameter(check)){
               const local=new Map(bindings);local.delete(parameter);
-              const each=(id:number)=>substitute(id,local,budget,depth+1);
-              result=keyConditional(check,each(t.extendsTypeId),each(t.trueTypeId),each(t.falseTypeId),true,parameter);
+              result=evaluate(check,local,true);
             }else{
               const parts=(c.kind==='union'?c.members:isKw(check,'never')?[]:[check]).flatMap(id=>isKw(id,'boolean')?[literal('boolean',true),literal('boolean',false)]:[id]);
               if(parts.length>256){result=deferred('generic');break;}
               result=union(parts.map(member=>{
                 const local=new Map(bindings);local.set(parameter,member);
-                const each=(id:number)=>substitute(id,local,budget,depth+1);
-                return keyConditional(member,each(t.extendsTypeId),each(t.trueTypeId),each(t.falseTypeId),false);
+                return evaluate(member,local,false);
               }));
             }
-          }else result=keyConditional(check,sub(t.extendsTypeId),sub(t.trueTypeId),sub(t.falseTypeId),false);
+          }else result=evaluate(check,new Map(bindings),false);
           break;
         }
         case 'mapped':result=mapped({...t,constraintTypeId:sub(t.constraintTypeId),
@@ -230,7 +235,7 @@ export function createCompatibleTypeTable() {
    * patrones abiertos (string, number, etc.) no son conjuntos finitos. */
   function templateLiteral(quasis:readonly string[],substitutions:readonly number[],budget={remaining:4096}):number {
     if(quasis.length!==substitutions.length+1||substitutions.length>64)return deferred('unsupported-syntax');
-    const parts:string[][]=[];let pending=false;
+    const parts:string[][]=[];let pending=false,open=false;
     for(const id of substitutions){
       const t=types[id],members=t.kind==='union'?t.members:isKw(id,'never')?[]:[id];
       if(members.length>256)return deferred('unsupported-syntax');
@@ -240,12 +245,14 @@ export function createCompatibleTypeTable() {
         if(m.kind==='literal')values.push(String(m.value));
         else if(isKw(member,'null')||isKw(member,'undefined'))values.push((m as {name:string}).name);
         else if(isKw(member,'boolean'))values.push('true','false');
+        else if(isKw(member,'string')&&substitutions.length===1&&members.length===1)open=true;
         else if(dependsOnParameter(member))pending=true;
         else return deferred('unsupported-syntax');
       }
       parts.push(values);
     }
-    if(pending){
+    if(open&&!quasis[0]&&!quasis[1])return keyword('string');
+    if(pending||open){
       const qs=Object.freeze([...quasis]),subs=Object.freeze([...substitutions]);
       return intern('template-literal:'+JSON.stringify([qs,subs]),id=>({id,kind:'template-literal',quasis:qs,substitutions:subs}));
     }
@@ -259,25 +266,146 @@ export function createCompatibleTypeTable() {
     if(rows.some(row=>row.length>4096))return deferred('unsupported-syntax');
     return union(rows.map(row=>literal('string',row)));
   }
-  /** Condición inicial para selección de claves: solo dominios primitivos
-   * decidibles, sin infer, any, ni relaciones estructurales. */
-  function keyConditional(checkTypeId:number,extendsTypeId:number,trueTypeId:number,falseTypeId:number,distributive:boolean,parameterTypeId=distributive?checkTypeId:undefined):number {
-    if(firstDeferred([checkTypeId,extendsTypeId,trueTypeId,falseTypeId])!==undefined)return deferred('unsupported-syntax');
+  /** Transformaciones de strings finitos; los patrones y string
+   * abierto no se convierten en conjuntos enumerados. */
+  function stringIntrinsic(operation:CompatibleStringIntrinsic,operandTypeId:number):number {
+    const t=types[operandTypeId];
+    if(dependsOnParameter(operandTypeId))return intern('string-intrinsic:'+operation+':'+operandTypeId,id=>({id,kind:'string-intrinsic',operation,operandTypeId}));
+    if(isKw(operandTypeId,'never'))return operandTypeId;
+    const ids=t.kind==='union'?t.members:[operandTypeId];
+    if(ids.length>256)return deferred('unsupported-syntax');
+    return union(ids.map(id=>{
+      const value=types[id];
+      if(value.kind!=='literal'||value.literalKind!=='string')return deferred('unsupported-syntax');
+      const text=String(value.value);
+      const out=operation==='Uppercase'?text.toUpperCase():operation==='Lowercase'?text.toLowerCase():
+        operation==='Capitalize'?text.charAt(0).toUpperCase()+text.slice(1):text.charAt(0).toLowerCase()+text.slice(1);
+      return out.length<=4096?literal('string',out):deferred('unsupported-syntax');
+    }));
+  }
+  /** Inferencia de un patrón cerrado. No inventar candidatos en
+   * posiciones ambiguas, patrones repetidos o uniones no distribuidas. */
+  function inferPattern(actual:number,pattern:number,bindings:readonly CompatibleInferBinding[],budget:{remaining:number}):
+    {relation:CompatibleAssignability;captures:Map<number,number>} {
+    const captures=new Map<number,number>(),parameters=new Map(bindings.map(b=>[b.parameterTypeId,b]));
+    const localIds=new Set(parameters.keys());
+    const bind=(id:number,value:number):CompatibleAssignability=>{
+      const prior=captures.get(id),bound=parameters.get(id)?.constraintTypeId;
+      if(prior!==undefined&&prior!==value)return 'deferred';
+      if(bound!==undefined){
+        if(dependsOnParameter(bound))return 'deferred';
+        const relation=assignable(value,bound);if(relation!=='yes')return relation;
+      }
+      captures.set(id,value);return 'yes';
+    };
+    function hasLocal(id:number,depth=0):boolean {
+      if(depth>64||--budget.remaining<0)return true;
+      if(localIds.has(id))return true;
+      const t=types[id],sub=(child:number)=>hasLocal(child,depth+1);
+      switch(t.kind){
+        case 'array':return sub(t.elementTypeId);
+        case 'tuple':return t.elements.some(e=>sub(e.typeId));
+        case 'object':return t.properties.some(p=>sub(p.typeId))||t.callSignatureId!==undefined&&sub(t.callSignatureId)||t.constructSignatureId!==undefined&&sub(t.constructSignatureId);
+        case 'function':case 'constructor':return t.parameters.some(p=>sub(p.typeId))||sub(t.returnTypeId);
+        case 'union':case 'intersection':return t.members.some(sub);
+        case 'template-literal':return t.substitutions.some(sub);
+        case 'string-intrinsic':return sub(t.operandTypeId);
+        default:return false;
+      }
+    }
+    function match(a:number,p:number,depth=0):CompatibleAssignability {
+      if(depth>64||--budget.remaining<0)return 'deferred';
+      if(localIds.has(p))return bind(p,a);
+      if(!hasLocal(p))return assignable(a,p);
+      const from=types[a],to=types[p],next=(a:number,p:number)=>match(a,p,depth+1);
+      if(from.kind==='deferred'||from.kind==='union'||from.kind==='intersection'||isKw(a,'any')||isKw(a,'never'))return 'deferred';
+      if(to.kind==='array'){
+        if(from.kind!=='array'&&from.kind!=='tuple')return from.kind==='keyword'&&['number','string','boolean','bigint','null','undefined','unknown'].includes(from.name)?'no':'deferred';
+        if(from.readonly&&!to.readonly)return 'no';
+        const element=from.kind==='array'?from.elementTypeId:union(from.elements.map(e=>e.optional?union([e.typeId,keyword('undefined')]):e.typeId));
+        return next(element,to.elementTypeId);
+      }
+      if(to.kind==='tuple'){
+        if(from.kind!=='tuple')return from.kind==='array'?'no':'deferred';
+        if(from.readonly&&!to.readonly)return 'no';
+        if(to.elements.some(e=>e.optional)||from.elements.some(e=>e.optional))return 'deferred';
+        if(from.elements.length!==to.elements.length)return 'no';
+        return all(to.elements.map((e,i)=>next(from.elements[i].typeId,e.typeId)));
+      }
+      if(to.kind==='object'){
+        if(from.kind!=='object'||to.callSignatureId!==undefined||to.constructSignatureId!==undefined||to.properties.some(p=>p.optional))return 'deferred';
+        const found=new Map(from.properties.map(p=>[p.name,p]));
+        return all(to.properties.map(p=>{
+          const f=found.get(p.name);
+          if(!f)return isUnmodeledPrototypeMember(p.name)?'deferred':'no';
+          return f.optional?'no':next(f.typeId,p.typeId);
+        }));
+      }
+      if(to.kind==='function'||to.kind==='constructor'){
+        const f=signatureOf(a,to.kind);
+        if(f===null||f?.predicate||to.predicate||f?.abstract&&!to.abstract)return 'deferred';
+        if(!f)return isKw(a,'object')?'deferred':'no';
+        const first=to.parameters[0];
+        let parametersRelation:CompatibleAssignability='yes';
+        if(to.parameters.length===1&&first.rest&&localIds.has(first.typeId)){
+          if(f.parameters.some(p=>p.rest))return 'deferred';
+          parametersRelation=bind(first.typeId,tuple(f.parameters.map(p=>({typeId:p.typeId,optional:p.optional}))));
+        }else if(to.parameters.length===1&&first.rest&&types[first.typeId].kind==='array'&&['any','never'].some(k=>isKw((types[first.typeId] as {elementTypeId:number}).elementTypeId,k as TsKeyword))){
+          // ReturnType / InstanceType: cualquier lista de argumentos.
+        }else{
+          if(f.parameters.length!==to.parameters.length||f.parameters.some((p,i)=>p.optional||p.rest||to.parameters[i].optional||to.parameters[i].rest))return 'deferred';
+          parametersRelation=all(to.parameters.map((p,i)=>localIds.has(p.typeId)?bind(p.typeId,f.parameters[i].typeId):
+            hasLocal(p.typeId)?'deferred':assignable(p.typeId,f.parameters[i].typeId)));
+        }
+        return all([parametersRelation,next(f.returnTypeId,to.returnTypeId)]);
+      }
+      if(to.kind==='template-literal'&&to.substitutions.length===1&&localIds.has(to.substitutions[0])){
+        const [prefix,suffix]=to.quasis;
+        // Un string abierto no es un literal ajustado a un patrón
+        // de captura, aunque no haya prefijo ni sufijo.
+        if(isKw(a,'string'))return 'no';
+        if(from.kind!=='literal'||from.literalKind!=='string')return 'deferred';
+        const text=String(from.value);
+        if(!text.startsWith(prefix)||!text.endsWith(suffix)||text.length<prefix.length+suffix.length)return 'no';
+        const segment=text.slice(prefix.length,text.length-suffix.length),id=to.substitutions[0],bound=parameters.get(id)?.constraintTypeId;
+        if(bound!==undefined&&isKw(bound,'number')){
+          if(!segment.length||!Number.isFinite(Number(segment)))return 'no';
+          // TS infiere number si la grafía numérica no es canónica.
+          return bind(id,String(Number(segment))===segment?literal('number',Number(segment)):keyword('number'));
+        }
+        if(bound!==undefined&&isKw(bound,'boolean'))return segment==='true'||segment==='false'?bind(id,literal('boolean',segment==='true')):'no';
+        if(bound!==undefined&&isKw(bound,'bigint')){
+          try{const b=BigInt(segment);if(!segment.trim())return 'no';return String(b)===segment?bind(id,literal('bigint',String(b))):'deferred';}catch{return 'no';}
+        }
+        if(bound!==undefined&&!isKw(bound,'unknown')&&assignable(bound,keyword('string'))!=='yes')return 'deferred';
+        return bind(id,literal('string',segment));
+      }
+      return 'deferred';
+    }
+    const relation=match(actual,pattern);
+    return {relation:relation==='yes'&&captures.size!==bindings.length?'deferred':relation,captures};
+  }
+  /** Condicional estructural con inferencias léxicas acotadas.
+   * Una comparación no demostrada no selecciona ninguna rama. */
+  function keyConditional(checkTypeId:number,extendsTypeId:number,trueTypeId:number,falseTypeId:number,distributive:boolean,
+    parameterTypeId=distributive?checkTypeId:undefined,inferBindings:readonly CompatibleInferBinding[]=[],budget={remaining:4096},depth=0):number {
+    if(depth>128||--budget.remaining<0||inferBindings.length>64)return deferred('generic');
+    if(firstDeferred([checkTypeId,extendsTypeId,...inferBindings.flatMap(b=>b.constraintTypeId===undefined?[]:[b.constraintTypeId])])!==undefined)return deferred('unsupported-syntax');
     if(distributive&&isKw(checkTypeId,'never'))return keyword('never');
-    if(dependsOnParameter(checkTypeId)||dependsOnParameter(extendsTypeId)){
-      const data={checkTypeId,extendsTypeId,trueTypeId,falseTypeId,distributive,...(parameterTypeId===undefined?{}:{parameterTypeId})};
+    const locals=new Set(inferBindings.map(b=>b.parameterTypeId));
+    if(locals.size!==inferBindings.length)return deferred('unsupported-syntax');
+    if(dependsOnParameter(checkTypeId)||dependsOnParameter(extendsTypeId,locals)||inferBindings.some(b=>b.constraintTypeId!==undefined&&dependsOnParameter(b.constraintTypeId))){
+      const data={checkTypeId,extendsTypeId,trueTypeId,falseTypeId,distributive,...(parameterTypeId===undefined?{}:{parameterTypeId}),
+        ...(inferBindings.length?{inferBindings:Object.freeze(inferBindings.map(b=>Object.freeze({...b})))}:{})};
       return intern('key-conditional:'+JSON.stringify(data),id=>({id,kind:'key-conditional',...data}));
     }
-    const primitiveDomain=(id:number):boolean=>{
-      const t=types[id],members=t.kind==='union'?t.members:[id];
-      return members.length<=256&&members.every(member=>{
-        const m=types[member];
-        return m.kind==='literal'||m.kind==='keyword'&&['string','number','boolean','bigint','symbol','null','undefined','never','unknown'].includes(m.name);
-      });
-    };
-    if(!primitiveDomain(checkTypeId)||!primitiveDomain(extendsTypeId))return deferred('unsupported-syntax');
-    const relation=assignable(checkTypeId,extendsTypeId);
-    return relation==='yes'?trueTypeId:relation==='no'?falseTypeId:deferred('unsupported-syntax');
+    // any requiere reglas especiales de doble rama; no usar la
+    // asignabilidad permisiva de any para fijar una condición.
+    if(isKw(checkTypeId,'any'))return deferred('unsupported-syntax');
+    const match=inferBindings.length?inferPattern(checkTypeId,extendsTypeId,inferBindings,budget):
+      {relation:assignable(checkTypeId,extendsTypeId),captures:new Map<number,number>()};
+    return match.relation==='yes'?(match.captures.size?substitute(trueTypeId,match.captures,budget,depth+1):trueTypeId):
+      match.relation==='no'?falseTypeId:deferred('unsupported-syntax');
   }
   /** Resuelve únicamente dominios de literales finitos. La variable K
    * se sustituye por separado por cada clave, también en mapas anidados.
@@ -409,7 +537,7 @@ export function createCompatibleTypeTable() {
       const t=types[id],sub=(child:number)=>contains(child,depth+1);
       let result=false;
       switch(t.kind){
-        case 'generic':case 'overload':case 'class-instance':case 'class-constructor':case 'type-parameter':case 'keyof':case 'indexed-access':case 'mapped':case 'template-literal':case 'key-conditional':result=true;break;
+        case 'generic':case 'overload':case 'class-instance':case 'class-constructor':case 'type-parameter':case 'keyof':case 'indexed-access':case 'mapped':case 'template-literal':case 'key-conditional':case 'string-intrinsic':result=true;break;
         case 'union':case 'intersection':result=t.members.some(sub);break;
         case 'array':result=sub(t.elementTypeId);break;
         case 'tuple':result=t.elements.some(e=>sub(e.typeId));break;
@@ -834,6 +962,14 @@ export function createCompatibleTypeTable() {
       if(s.kind==='generic'||t.kind==='generic'||s.kind==='overload'||t.kind==='overload')return 'deferred';
       if(isKw(sid,'never'))return 'yes';
       if(isKw(tid,'any')||isKw(tid,'unknown'))return 'yes';
+      if(t.kind==='template-literal'&&t.substitutions.length===1&&isKw(t.substitutions[0],'string')){
+        if(s.kind==='literal'&&s.literalKind==='string'){
+          const text=String(s.value),[prefix,suffix]=t.quasis;
+          return text.startsWith(prefix)&&text.endsWith(suffix)&&text.length>=prefix.length+suffix.length?'yes':'no';
+        }
+        if(isKw(sid,'string'))return 'no';
+      }
+      if(s.kind==='template-literal'&&s.substitutions.length===1&&isKw(s.substitutions[0],'string')&&isKw(tid,'string'))return 'yes';
       if(symbolic(s)||symbolic(t)){
         if(t.kind==='union'&&t.members.includes(sid))return 'yes';
         // keyof T siempre queda dentro de PropertyKey, aunque no se
@@ -1049,6 +1185,7 @@ export function createCompatibleTypeTable() {
         case 'keyof':return 'keyof '+sub(t.operandTypeId);
         case 'indexed-access':return sub(t.objectTypeId)+'['+sub(t.indexTypeId)+']';
         case 'template-literal':return '`'+t.quasis[0]+t.substitutions.map((s,i)=>'${'+sub(s)+'}'+t.quasis[i+1]).join('')+'`';
+        case 'string-intrinsic':return t.operation+'<'+sub(t.operandTypeId)+'>';
         case 'key-conditional':return sub(t.checkTypeId)+' extends '+sub(t.extendsTypeId)+' ? '+sub(t.trueTypeId)+' : '+sub(t.falseTypeId);
         case 'mapped':return '{ '+(t.readonlyModifier==='add'?'readonly ':t.readonlyModifier==='remove'?'-readonly ':'')+
           '['+sub(t.parameterTypeId)+' in '+sub(t.constraintTypeId)+(t.nameTypeId===undefined?'':' as '+sub(t.nameTypeId))+']'+(t.optionalModifier==='add'?'?':t.optionalModifier==='remove'?'-?':'')+': '+sub(t.valueTypeId)+' }';
@@ -1066,5 +1203,5 @@ export function createCompatibleTypeTable() {
     }
     return render(id,0);
   }
-  return {types,keyword,literal,deferred,fact,widen,union,intersection,array,tuple,object,objectShape,keyof,indexedAccess,mapped,mappedSource,templateLiteral,keyConditional,classInstance,classConstructor,classSide,derivesFrom,signature,signatureOf,arity,assignable,display,typeParameter,generic,substitute,instantiate,inferCall,overload,overloadOf,selectOverload};
+  return {types,keyword,literal,deferred,fact,widen,union,intersection,array,tuple,object,objectShape,keyof,indexedAccess,mapped,mappedSource,templateLiteral,keyConditional,stringIntrinsic,classInstance,classConstructor,classSide,derivesFrom,signature,signatureOf,arity,assignable,display,typeParameter,generic,substitute,instantiate,inferCall,overload,overloadOf,selectOverload};
 }

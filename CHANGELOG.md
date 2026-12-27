@@ -7,6 +7,7 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.5.N: condiciones estructurales, infer léxico y restringido, extracción de tipos de patrones acotados, plantillas de texto e intrínsecos finitos; contraste TS 7.0.2.
 - I.5.M: remapeo as, filtrado never, plantillas finitas, selección condicional primitiva, colisiones homogéneas y pruebas diferenciales TS 7.0.2.
 - I.5.L: tipos mapeados finitos con parámetros léxicos, modificadores readonly/optional, proyecciones genéricas de registros, especialización acotada y contraste TS 7.0.2.
 - I.5.K: representación simbólica de keyof T y T[K], restricciones y defaults dependientes, sustitución y composición, proyecciones con cotas, inferencia directa acotada, pruebas de grafo y contraste TS 7.0.2.

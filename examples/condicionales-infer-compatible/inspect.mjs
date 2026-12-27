@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { createCompatibleCompiler } from '../../build/index.js';
+
+const path=name=>fileURLToPath(new URL(name,import.meta.url));
+const compiler=createCompatibleCompiler();
+const p=compiler.checkTypesProject(path('./main.csc'));
+assert.deepEqual(p.diagnostics,[]);
+const module=p.moduleOf(path('./main.csc'));
+const type=name=>p.types[module.symbols.find(s=>s.name===name&&s.space==='type').typeId];
+assert.equal(type('Numero').value,42);
+assert.equal(type('Texto').value,'Craft');
+assert.equal(type('Dato').name,'number');
+assert.equal(type('Identificador').value,42);
+assert.deepEqual(type('Vista').properties.map(p=>[p.name,p.readonly,p.optional]),[['getId',true,false],['getNombre',false,true]]);
+assert.ok(p.types.some(t=>t.kind==='key-conditional'&&t.inferBindings?.length));
+assert.ok(p.types.some(t=>t.kind==='string-intrinsic'));
+const bad=compiler.checkTypesProject(path('./negativo.csc'));
+assert.deepEqual(bad.diagnostics.map(d=>d.code),Array(4).fill('COMPATIBLE_TYPE_NOT_ASSIGNABLE'));
+assert.equal(compiler.checkProject(path('./negativo.csc')).modules.size,1);
+console.log('I.5.N: condicionales, infer, plantillas y cuatro incompatibilidades verificados.');

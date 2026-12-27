@@ -150,7 +150,9 @@ function assertClosed(p:CompatibleTypeProject,sourceMap:Record<string,string>) {
     switch(t.kind) {
       case 'keyof':edge(id,t.operandTypeId);break;
       case 'indexed-access':edge(id,t.objectTypeId);edge(id,t.indexTypeId);break;
-      case 'mapped':edge(id,t.parameterTypeId);edge(id,t.constraintTypeId);edge(id,t.valueTypeId);if(t.sourceTypeId!==undefined)edge(id,t.sourceTypeId);break;
+      case 'mapped':edge(id,t.parameterTypeId);edge(id,t.constraintTypeId);edge(id,t.valueTypeId);if(t.sourceTypeId!==undefined)edge(id,t.sourceTypeId);if(t.nameTypeId!==undefined)edge(id,t.nameTypeId);break;
+      case 'template-literal':assert.ok(Object.isFrozen(t.quasis)&&Object.isFrozen(t.substitutions));for(const sub of t.substitutions)edge(id,sub);break;
+      case 'key-conditional':edge(id,t.checkTypeId);edge(id,t.extendsTypeId);edge(id,t.trueTypeId);edge(id,t.falseTypeId);if(t.parameterTypeId!==undefined)edge(id,t.parameterTypeId);break;
       case 'type-parameter':
         if(t.constraintTypeId!==undefined)edge(id,t.constraintTypeId);
         if(t.defaultTypeId!==undefined)edge(id,t.defaultTypeId);

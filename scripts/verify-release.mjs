@@ -1705,6 +1705,28 @@ main();\n`);
   successful(run('check',i5lNegative),'check histórico instalado sin mapas optativos');
   assert.equal(successful(run('run',i5lMain),'ejemplo tipos mapeados instalado').trim(),'42\nCraft\n42');
 
+  const i5mDir=join(workspace,'compatible-key-remapping');
+  mkdirSync(i5mDir);
+  for(const name of ['craftscript.json','modelo.csc','main.csc','negativo.csc'])
+    writeFileSync(join(i5mDir,name),readFileSync(join(root,'examples','remapeo-claves-compatible',name)));
+  const i5mMain=join(i5mDir,'main.csc'),i5mNegative=join(i5mDir,'negativo.csc');
+  const i5mChecked=JSON.parse(successful(run('check',i5mMain,'--types'),'remapeo de claves instalado'));
+  assert.deepEqual(i5mChecked.diagnostics,[]);
+  assert.ok(i5mChecked.types.some(t=>t.kind==='mapped'&&t.nameTypeId!==undefined));
+  assert.ok(i5mChecked.types.some(t=>t.kind==='template-literal'));
+  assert.ok(i5mChecked.types.some(t=>t.kind==='key-conditional'));
+  const i5mModule=i5mChecked.modules.find(m=>m.filePath===i5mChecked.entryPath);
+  const i5mType=name=>i5mChecked.types[i5mModule.symbols.find(s=>s.name===name&&s.space==='type').typeId];
+  assert.deepEqual(i5mType('Datos').properties.map(p=>[p.name,p.readonly,p.optional]),[['dato_etiqueta',false,true],['dato_id',true,false]]);
+  const i5mUnion=i5mChecked.types[i5mType('Alternativas').properties[0].typeId];
+  assert.equal(i5mUnion.kind,'union');
+  assert.deepEqual(i5mUnion.members.map(id=>i5mChecked.types[id].value).sort(),['a','b']);
+  const i5mBad=run('check',i5mNegative,'--types');
+  assert.equal(i5mBad.status,1);
+  assert.deepEqual(JSON.parse(i5mBad.stdout).diagnostics.map(d=>d.code),[...Array(3).fill('COMPATIBLE_TYPE_NOT_ASSIGNABLE'),'COMPATIBLE_INVALID_TYPE_INDEX']);
+  successful(run('check',i5mNegative),'check histórico instalado sin remapeo optativo');
+  assert.equal(successful(run('run',i5mMain),'ejemplo remapeo instalado').trim(),'42\nCraft\nb');
+
   return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 

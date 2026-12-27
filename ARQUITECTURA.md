@@ -1586,6 +1586,29 @@ inversa. El contrato readonly no introduce diagnósticos de escritura
 nuevos. El oráculo TS 7.0.2, la clausura del grafo y las comprobaciones
 del CLI instalado cubren los casos iniciales. Sin cambio en emisión.
 
+### 2.52 Remapeo y filtrado de claves (I.5.M)
+
+El nodo mapped incorpora una arista opcional nameTypeId. La
+especialización sustituye primero la clave original en esta
+expresión: never filtra, un literal renombra y una unión finita
+duplica. El valor se calcula con la clave original, no con el
+nombre de destino. Las colisiones homogéneas unen valores;
+las diferencias de identidad numérica/textual y modificadores
+se difieren para no resolver prioridades ambiguas.
+
+Los nodos template-literal y key-conditional conservan las
+expresiones dependientes con aristas previas e inmutables. Las
+plantillas expanden productos cartesianos finitos; los condicionales
+iniciales comparan dominios primitivos decidibles y distribuyen
+parámetros léxicos por miembro, ligando también sus ramas y cotas.
+Se reutiliza el presupuesto de sustitución (4096 pasos, 128 niveles)
+y se acotan claves y combinaciones a 256, con longitud máxima de
+4096 caracteres por plantilla expandida. Los patrones abiertos,
+condiciones estructurales, infer y los casos ambiguos siguen
+diferidos. El flujo y la inferencia no presuponen una forma
+concreta para nodos pendientes. Se contrasta con TS 7.0.2 y no
+se cambia el emitter ni el checker histórico.
+
 ## 3. Estructura del Repositorio
 
 ```text

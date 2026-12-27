@@ -94,7 +94,8 @@ it('I.5.L: diagnóstico diferencial de propiedades requeridas, valores y restric
 it('I.5.L: nodos cerrados, diferimiento de dominios abiertos y formas especiales',()=>{
   const source='type P<T>={[K in keyof T]?:T[K]};type Open={[K in string]:number};type Rename={[K in "a" as "b"]:K};type Collision={[K in 0|"0"]:K};type ArrayMap=P<string[]>;type UnionMap=P<{a:number}|{b:string}>;type Huge={[K in '+Array.from({length:257},(_,i)=>JSON.stringify('k'+i)).join('|')+']:K};type Result=P<{a:42}>;';
   const p=project(source);assert.deepEqual(p.diagnostics,[]);
-  for(const name of ['Open','Rename','Collision','ArrayMap','UnionMap','Huge'])assert.equal(type(p,name).kind,'deferred',name);
+  for(const name of ['Open','Collision','ArrayMap','UnionMap','Huge'])assert.equal(type(p,name).kind,'deferred',name);
+  assert.deepEqual(shape(p,'Rename'),[['b',false,false,false,'string:a']]);
   const t=template(p,'P'),m=p.types[t.bodyTypeId];assert.ok(m.kind==='mapped');
   if(m.kind!=='mapped')throw Error('mapped');
   assert.equal(m.sourceTypeId,t.parameterTypeIds[0]);assert.equal(m.optionalModifier,'add');

@@ -293,16 +293,28 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       case 'TsIndexedAccessType':return gather([nodeTask(unit,n.objectType,'type'),nodeTask(unit,n.indexType,'type')],([object,index])=>
         table.fact(table.indexedAccess(object.typeId,index.typeId).typeId));
       case 'TsMappedType': {
-        if(n.nameType||!n.type)return deferred('unsupported-syntax');
+        if(!n.type)return deferred('unsupported-syntax');
         let domain=n.constraint;while(domain.kind==='TsParenthesizedType')domain=domain.type;
         const source=domain.kind==='TsTypeOperator'&&domain.operator==='keyof'?domain.type:undefined;
         const modifier=(m:typeof n.readonlyModifier)=>m===null?'preserve':m==='-'?'remove':'add';
         return gather([nodeTask(unit,n.parameter,'declaration'),nodeTask(unit,n.constraint,'type'),nodeTask(unit,n.type,'type'),
-          ...(source?[nodeTask(unit,source,'type')]:[])],([parameter,constraint,value,origin])=>table.fact(table.mapped({
-            parameterTypeId:parameter.typeId,constraintTypeId:constraint.typeId,valueTypeId:value.typeId,
-            sourceTypeId:origin?.typeId??table.mappedSource(constraint.typeId),
-            readonlyModifier:modifier(n.readonlyModifier),optionalModifier:modifier(n.optionalModifier)})));
+          ...(source?[nodeTask(unit,source,'type')]:[]),...(n.nameType?[nodeTask(unit,n.nameType,'type')]:[])],facts=>{
+            const [parameter,constraint,value]=facts;
+            return table.fact(table.mapped({parameterTypeId:parameter.typeId,constraintTypeId:constraint.typeId,valueTypeId:value.typeId,
+              sourceTypeId:(source?facts[3].typeId:undefined)??table.mappedSource(constraint.typeId),
+              nameTypeId:n.nameType?facts.at(-1)!.typeId:undefined,
+              readonlyModifier:modifier(n.readonlyModifier),optionalModifier:modifier(n.optionalModifier)}));
+          });
       }
+      case 'TsTemplateLiteralType':
+        return gather(n.types.map(t=>nodeTask(unit,t,'type')),facts=>table.fact(table.templateLiteral(
+          n.quasis.map(q=>q.cooked??q.raw),facts.map(f=>f.typeId))));
+      case 'TsConditionalType':
+        return gather([n.checkType,n.extendsType,n.trueType,n.falseType].map(t=>nodeTask(unit,t,'type')),([check,ext,yes,no])=>{
+          let syntax=n.checkType;while(syntax.kind==='TsParenthesizedType')syntax=syntax.type;
+          return table.fact(table.keyConditional(check.typeId,ext.typeId,yes.typeId,no.typeId,
+            syntax.kind==='TsTypeReference'&&table.types[check.typeId].kind==='type-parameter'));
+        });
       case 'TsArrayType':return follow(nodeTask(unit,n.elementType,'type'),f=>table.fact(table.array(f.typeId)));
       case 'TsTupleType': {
         if(n.elements.some(e=>e.rest))return deferred('unsupported-syntax');

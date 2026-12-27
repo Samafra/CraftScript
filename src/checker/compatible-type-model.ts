@@ -106,6 +106,8 @@ export interface CompatibleMappedType {
   readonly constraintTypeId: CompatibleTypeId;
   readonly valueTypeId: CompatibleTypeId;
   readonly sourceTypeId?: CompatibleTypeId;
+  /** Transformación de la clave local (as), ausente en mapas de identidad. */
+  readonly nameTypeId?: CompatibleTypeId;
   readonly readonlyModifier: CompatibleMappedModifier;
   readonly optionalModifier: CompatibleMappedModifier;
 }
@@ -115,6 +117,10 @@ export type CompatibleType =
   /** Operadores dependientes: aristas del DAG, no valores ni any. */
   | { readonly id: CompatibleTypeId; readonly kind: 'keyof'; readonly operandTypeId: CompatibleTypeId }
   | { readonly id: CompatibleTypeId; readonly kind: 'indexed-access'; readonly objectTypeId: CompatibleTypeId; readonly indexTypeId: CompatibleTypeId }
+  /** Operadores finitos para transformar y filtrar nombres de mapas. */
+  | { readonly id: CompatibleTypeId; readonly kind: 'template-literal'; readonly quasis: readonly string[]; readonly substitutions: readonly CompatibleTypeId[] }
+  | { readonly id: CompatibleTypeId; readonly kind: 'key-conditional'; readonly checkTypeId: CompatibleTypeId; readonly extendsTypeId: CompatibleTypeId;
+      readonly trueTypeId: CompatibleTypeId; readonly falseTypeId: CompatibleTypeId; readonly distributive: boolean; readonly parameterTypeId?: CompatibleTypeId }
   | { readonly id: CompatibleTypeId; readonly kind: 'keyword'; readonly name: TsKeyword }
   | { readonly id: CompatibleTypeId; readonly kind: 'literal'; readonly literalKind: 'number' | 'string' | 'boolean' | 'bigint';
       /** bigint se serializa como decimal exacto, sin perder precisión. */

@@ -448,5 +448,8 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
 - **I.5.L — Tipos mapeados iniciales:** proyección sobre conjuntos
   finitos de claves, modificadores optional/readonly, especialización
   acotada de registros, grafo inmutable y contraste TS 7.0.2.
-- **I.5.M (siguiente propuesta) — Tipos mapeados con remapeo de claves:**
-  transformación finita de nombres y filtrado por never.
+- **I.5.M — Tipos mapeados con remapeo de claves:** transformación finita
+  de nombres, filtrado por never, plantillas y condiciones primitivas,
+  unión de colisiones homogéneas y pruebas diferenciales.
+- **I.5.N (siguiente propuesta) — Tipos condicionales avanzados e infer:**
+  ampliar relaciones condicionales, distribución y extracción acotada.

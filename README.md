@@ -2027,12 +2027,47 @@ node examples/tipos-mapeados-compatible/inspect.mjs
 node build/cli.js run examples/tipos-mapeados-compatible/main.csc
 ```
 
-Quedan pendientes dominios abiertos, remapeo as, símbolos únicos,
+Quedan pendientes dominios abiertos, símbolos únicos,
 colisiones de claves numéricas/textuales, transformaciones
 homomórficas de arrays, tuplas, uniones, clases y otras formas
 no cerradas, e inferencia inversa de parámetros desde un mapa.
-Readonly describe el contrato estructural, no añade una nueva
+I.5.M añade el remapeo finito as. Readonly describe el contrato estructural, no añade una nueva
 comprobación de escritura. Sin cambios en emisión ni checker histórico.
+
+### Remapeo y filtrado de claves (I.5.M)
+
+El checker optativo permite cambiar, duplicar o excluir claves de un
+mapa mediante `as`. El valor y los modificadores conservan su origen.
+Los nombres pueden ser literales de texto/número, uniones finitas o
+plantillas de literales; `never` elimina una clave. La selección
+condicional inicial admite comparaciones decidibles entre dominios
+primitivos, incluida la distribución de parámetros léxicos.
+
+```typescript
+type Publico<T> = {
+  [K in keyof T as K extends "secreto" ? never : K]: T[K]
+};
+type Prefijo<T> = {
+  [K in keyof T as `dato_${K & string}`]: T[K]
+};
+type Unificado<K extends string> = { [P in K as "valor"]: P };
+```
+
+Si varias claves del mismo dominio producen el mismo nombre con
+modificadores compatibles, se unen sus tipos. Los conflictos entre
+identidades numéricas/textuales o modificadores de origen se difieren.
+Se mantienen los límites de 256 claves y del presupuesto de
+especialización; las plantillas tienen hasta 256 combinaciones y
+4096 caracteres por resultado. No se resuelven patrones de texto
+abiertos, símbolos únicos, infer, condicionales estructurales,
+funciones intrínsecas de cadenas ni inferencia inversa. No se amplía
+la comprobación de escritura readonly.
+
+```bash
+npm run build
+node examples/remapeo-claves-compatible/inspect.mjs
+node build/cli.js run examples/remapeo-claves-compatible/main.csc
+```
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

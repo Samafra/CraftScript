@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { createCompatibleCompiler } from '../../build/index.js';
+
+const path=name=>fileURLToPath(new URL(name,import.meta.url));
+const compiler=createCompatibleCompiler();
+const p=compiler.checkTypesProject(path('./main.csc'));
+assert.deepEqual(p.diagnostics,[]);
+const module=p.moduleOf(path('./main.csc'));
+const type=name=>p.types[module.symbols.find(s=>s.name===name&&s.space==='type').typeId];
+const flags=name=>type(name).properties.map(prop=>[prop.name,prop.readonly,prop.optional]);
+assert.deepEqual(flags('Vista'),[['etiqueta',false,true],['id',true,false]]);
+assert.deepEqual(flags('Datos'),[['dato_etiqueta',false,true],['dato_id',true,false]]);
+const value=p.types[type('Alternativas').properties[0].typeId];
+assert.equal(value.kind,'union');
+assert.deepEqual(value.members.map(id=>p.types[id].value).sort(),['a','b']);
+assert.ok(p.types.some(t=>t.kind==='mapped'&&t.nameTypeId!==undefined));
+assert.ok(p.types.some(t=>t.kind==='template-literal'));
+assert.ok(p.types.some(t=>t.kind==='key-conditional'));
+const bad=compiler.checkTypesProject(path('./negativo.csc'));
+assert.deepEqual(bad.diagnostics.map(d=>d.code),[...Array(3).fill('COMPATIBLE_TYPE_NOT_ASSIGNABLE'),'COMPATIBLE_INVALID_TYPE_INDEX']);
+assert.equal(compiler.checkProject(path('./negativo.csc')).modules.size,1);
+console.log('I.5.M: remapeo, filtrado, colisiones y cuatro incompatibilidades verificados.');

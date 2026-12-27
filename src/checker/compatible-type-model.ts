@@ -69,6 +69,8 @@ interface CompatibleClassSide {
   readonly abstract: boolean;
   readonly members: readonly CompatibleClassMember[];
   readonly baseTypeId?: CompatibleTypeId;
+  /** Argumentos de una cara genérica, independientes de la identidad nominal. */
+  readonly typeArgumentIds?: readonly CompatibleTypeId[];
 }
 export interface CompatibleClassInstanceType extends CompatibleClassSide {
   readonly kind: 'class-instance';
@@ -125,6 +127,9 @@ export type CompatibleType =
   | { readonly id: CompatibleTypeId; readonly kind: 'key-conditional'; readonly checkTypeId: CompatibleTypeId; readonly extendsTypeId: CompatibleTypeId;
       readonly trueTypeId: CompatibleTypeId; readonly falseTypeId: CompatibleTypeId; readonly distributive: boolean; readonly parameterTypeId?: CompatibleTypeId; readonly inferBindings?: readonly CompatibleInferBinding[] }
   | { readonly id: CompatibleTypeId; readonly kind: 'string-intrinsic'; readonly operation: CompatibleStringIntrinsic; readonly operandTypeId: CompatibleTypeId }
+  /** La recursión guardada usa una identidad declarativa, no una arista hacia delante. */
+  | { readonly id: CompatibleTypeId; readonly kind: 'recursive-ref'; readonly declarationId: string; readonly name: string; readonly typeArgumentIds: readonly CompatibleTypeId[] }
+  | { readonly id: CompatibleTypeId; readonly kind: 'recursive'; readonly declarationId: string; readonly name: string; readonly typeArgumentIds: readonly CompatibleTypeId[]; readonly bodyTypeId: CompatibleTypeId }
   | { readonly id: CompatibleTypeId; readonly kind: 'keyword'; readonly name: TsKeyword }
   | { readonly id: CompatibleTypeId; readonly kind: 'literal'; readonly literalKind: 'number' | 'string' | 'boolean' | 'bigint';
       /** bigint se serializa como decimal exacto, sin perder precisión. */

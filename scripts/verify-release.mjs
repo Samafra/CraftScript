@@ -1748,6 +1748,26 @@ main();\n`);
   successful(run('check',i5nNegative),'check histórico instalado sin infer optativo');
   assert.equal(successful(run('run',i5nMain),'ejemplo condicionales instalado').trim(),'42\nCraft\n42');
 
+  const i5oDir=join(workspace,'compatible-recursive-classes');
+  mkdirSync(i5oDir);
+  for(const name of ['craftscript.json','modelo.csc','main.csc','negativo.csc'])
+    writeFileSync(join(i5oDir,name),readFileSync(join(root,'examples','recursivos-clases-compatible',name)));
+  const i5oMain=join(i5oDir,'main.csc'),i5oNegative=join(i5oDir,'negativo.csc');
+  const i5oChecked=JSON.parse(successful(run('check',i5oMain,'--types'),'recursión y clases instaladas'));
+  assert.deepEqual(i5oChecked.diagnostics,[]);
+  assert.ok(i5oChecked.types.some(t=>t.kind==='recursive'));
+  const i5oModule=i5oChecked.modules.find(m=>m.filePath===i5oChecked.entryPath);
+  const i5oType=(name,space='value')=>i5oChecked.types[i5oModule.symbols.find(s=>s.name===name&&s.space===space).typeId];
+  assert.equal(i5oType('Numero','type').value,42);
+  assert.equal(i5oType('caja').kind,'class-instance');
+  assert.equal(i5oChecked.types[i5oType('caja').typeArgumentIds[0]].name,'number');
+  assert.equal(i5oType('resultado').name,'number');
+  const i5oBad=run('check',i5oNegative,'--types');
+  assert.equal(i5oBad.status,1);
+  assert.deepEqual(JSON.parse(i5oBad.stdout).diagnostics.map(d=>d.code),Array(3).fill('COMPATIBLE_TYPE_NOT_ASSIGNABLE'));
+  successful(run('check',i5oNegative),'check histórico instalado sin recursión optativa');
+  assert.equal(successful(run('run',i5oMain),'ejemplo recursión instalado').trim(),'42\nCraft\n42');
+
   return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 

@@ -1631,6 +1631,25 @@ especialización acotada (4096 pasos y 128 niveles, hasta 64 capturas
 y 256 alternativas). No se introduce un sistema general de patrones
 abiertos ni se modifican la emisión ni el checker histórico.
 
+### 2.54 Recursión guardada, clases genéricas e inferencia (I.5.O)
+
+Los nodos inmutables recursive y recursive-ref comparten identidad de
+declaración léxica y argumentos. La referencia simbólica evita aristas
+hacia el futuro en el DAG; el registro interno permite desplegar una
+capa en consultas de asignabilidad, formas y accesos indexados. Los
+pares activos se interpretan coinductivamente tras la guarda, con
+presupuesto y sin reutilizar resultados que dependan de una hipótesis
+cíclica. Se excluye la recursión mutua, no guardada y no regular.
+
+Las caras de clase conservan identidad nominal y argumentos; la
+sustitución especializa miembros, firmas constructoras y bases con
+identidades internadas. Las plantillas se ligan léxicamente y el
+constructor permite inferir parámetros a partir de argumentos.
+La inferencia incorpora argumentos de instancias de la misma clase
+y retornos de firmas simples cuando los parámetros son compatibles
+sin inferencia contravariante. El flujo opaco y destinos contextuales
+no certificados siguen difiriéndose. La emisión no cambia.
+
 ## 3. Estructura del Repositorio
 
 ```text

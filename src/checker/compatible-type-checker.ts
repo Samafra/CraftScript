@@ -34,7 +34,7 @@ interface Unit {
   literalConsts:Map<number,EcmaNode>;
   flowOwners:Set<EcmaNode>;
   flow:ReturnType<typeof buildCompatibleFlow>;
-  classes:Map<EcmaNode,{instance:Task;constructor:Task}>;
+  classes:Map<EcmaNode,{instance:Task;constructor:Task;instanceBody:Task;constructorBody:Task}>;
 }
 const range=(n:EcmaRange):Readonly<EcmaRange>=>Object.freeze({start:n.start,end:n.end,line:n.line,column:n.column,endLine:n.endLine,endColumn:n.endColumn});
 const isNode=(v:unknown):v is Fields=>!!v&&typeof v==='object'&&'kind' in v&&typeof v.kind==='string'&&'start' in v;
@@ -141,6 +141,48 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     return use?.resolution.status==='resolved'&&t?.kind==='symbol'&&t.valueDeclarationIndices.length===1&&use.declarationIndices.length===1?
       flowContracts.get(t.filePath)?.get(t.symbolId):undefined;
   });
+
+  // Solo autorreferencias guardadas por un campo, array o tupla.
+  // Los argumentos recursivos deben ser exactamente los parámetros
+  // léxicos originales; no crear familias de instancias infinitas.
+  type RecursiveDeclaration={declarationId:string;name:string;params:readonly TsTypeParameter[]};
+  const recursiveDeclarations=new WeakMap<EcmaNode,RecursiveDeclaration>(),recursiveReferences=new WeakMap<EcmaNode,RecursiveDeclaration>();
+  for(const unit of units.values())for(const {node} of unit.visits){
+    if(node.kind!=='TsTypeAliasDeclaration'&&node.kind!=='TsInterfaceDeclaration')continue;
+    const n=cast<TsTypeAliasDeclaration|TsInterfaceDeclaration>(node),symbol=unit.module.binding.symbolOfDeclaration(n.id);
+    if(symbol===undefined||unit.module.binding.symbols[symbol].declarations.length!==1)continue;
+    const body=n.kind==='TsTypeAliasDeclaration'?n.type:n.body,params=n.typeParameters?.params??[];
+    if(params.length>64||params.some(p=>p.modifiers.length))continue;
+    const refs:EcmaNode[]=[];let valid=true;
+    for(const v of visits(body)){
+      if(v.node.kind!=='TsTypeReference')continue;
+      const ref=cast<Extract<TsType,{kind:'TsTypeReference'}>>(v.node),use=unit.module.referenceOf(ref.name[0]),target=use?.resolution.target;
+      if(use?.resolution.status!=='resolved'||target?.kind!=='symbol'||target.filePath!==unit.module.filePath||target.symbolId!==symbol)continue;
+      refs.push(ref);
+      const args=ref.typeArguments?.types??[];
+      if(ref.name.length!==1||args.length!==params.length||args.some((arg,i)=>{
+        if(arg.kind!=='TsTypeReference'||arg.name.length!==1||arg.typeArguments)return true;
+        const u=unit.module.referenceOf(arg.name[0])?.resolution.target;
+        return u?.kind!=='symbol'||u.filePath!==unit.module.filePath||u.symbolId!==unit.module.binding.symbolOfDeclaration(params[i].id);
+      })){valid=false;break;}
+      let parent=unit.positions.get(v.node)?.parent,guard=false;
+      while(parent&&parent!==node){
+        if(['TsPropertySignature','TsArrayType','TsTupleElement'].includes(parent.kind))guard=true;
+        else if(!['TsObjectType','TsTupleType','TsUnionType','TsParenthesizedType','TsReadonlyType'].includes(parent.kind)){valid=false;break;}
+        parent=unit.positions.get(parent)?.parent;
+      }
+      if(!guard||!valid){valid=false;break;}
+    }
+    if(!valid||!refs.length)continue;
+    const info={declarationId:unit.module.filePath+':'+n.id.start,name:n.id.name,params};
+    recursiveDeclarations.set(node,info);
+    for(const ref of refs)recursiveReferences.set(ref,info);
+  }
+  function recursivePlan(unit:Unit,n:EcmaNode,body:()=>Plan):Plan {
+    const info=recursiveDeclarations.get(n);if(!info)return body();
+    return gather([...info.params.map(p=>nodeTask(unit,p.id,'declaration')),task(body)],facts=>
+      table.fact(table.recursive(info.declarationId,info.name,facts.slice(0,-1).map(f=>f.typeId),facts.at(-1)!.typeId)));
+  }
 
   // Grafo de tareas de aridad arbitraria, no llamadas recursivas:
   // una arista hacia una tarea activa se difiere sin cancelar hermanos.
@@ -369,6 +411,9 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
           calls.length?facts[properties.length].typeId:undefined,constructs.length?facts[properties.length+(calls.length?1:0)].typeId:undefined)));
       }
       case 'TsTypeReference':case 'TsTypeQuery': {
+        const recursive=recursiveReferences.get(node);
+        if(recursive)return gather(recursive.params.map(p=>nodeTask(unit,p.id,'declaration')),facts=>
+          table.fact(table.recursiveReference(recursive.declarationId,recursive.name,facts.map(f=>f.typeId))));
         const use=unit.module.referenceOf(n.name[0]);
         // Intrínsecos de cadena del lenguaje de referencia: una
         // declaración/importación homónima conserva su prioridad.
@@ -626,14 +671,20 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
   }
   function classTasks(unit:Unit,n:ClassNode) {
     const cached=unit.classes.get(n);if(cached)return cached;
-    const pair={instance:task(()=>classPlan(unit,n,false)),constructor:task(()=>classPlan(unit,n,true))};
+    const instanceBody=task(()=>classPlan(unit,n,false)),constructorBody=task(()=>classPlan(unit,n,true));
+    const params=n.typeParameters;
+    const pair={instanceBody,constructorBody,instance:params?task(()=>genericPlan(unit,params,'type',()=>follow(instanceBody))):instanceBody,
+      constructor:params?task(()=>genericPlan(unit,params,'signature',()=>follow(constructorBody))):constructorBody};
     unit.classes.set(n,pair);return pair;
   }
   function heritage(unit:Unit,n:ClassNode):Task|undefined {
     if(n.kind==='TsAmbientClassDeclaration') {
       if(!n.extends)return;
       const base=n.extends;
-      return task(()=>base.typeArguments?deferred('generic'):reference(unit,unit.module.referenceOf(base.name[0]),'value'));
+      return task(()=>{
+        const plan=reference(unit,unit.module.referenceOf(base.name[0]),'value');
+        return base.typeArguments&&'dependencies' in plan?applicationPlan(unit,base,plan.dependencies[0],base.typeArguments,'signature'):plan;
+      });
     }
     return n.superClass?nodeTask(unit,n.superClass,'expression'):undefined;
   }
@@ -642,7 +693,6 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     return key.kind==='PrivateIdentifier'?'#'+key.name.replace(/^#/,''):propertyName(key);
   }
   function classPlan(unit:Unit,n:ClassNode,statics:boolean):Plan {
-    if(n.typeParameters)return deferred('generic');
     const base=heritage(unit,n),classId=classIdentity(unit,n);
     const members:{name:string;task:Task;meta:Omit<CompatibleClassMember,'typeId'|'name'>}[]=[];
     const constructors: (EcmaMethodDefinition|TsClassMethodSignature)[]=[];
@@ -732,9 +782,11 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     const paramTasks=statics?paramLists.flatMap(params=>params.map(p=>task(()=>p.kind==='TsSignatureParameter'?
       p.receiver||p.binding.kind!=='Identifier'||!p.typeAnnotation?deferred('unsupported-syntax'):follow(nodeTask(unit,p.typeAnnotation,'annotation'),staticFact):
       parameterPlan(unit,p)))):[];
-    const deps=[...(base?[base]:[]),...(statics?[classTasks(unit,n).instance]:[]),...members.map(m=>m.task),...paramTasks];
+    const params=n.typeParameters?.params??[];
+    const deps=[...params.map(p=>nodeTask(unit,p.id,'declaration')),...(base?[base]:[]),...(statics?[classTasks(unit,n).instanceBody]:[]),...members.map(m=>m.task),...paramTasks];
     return gather(deps,facts=>{
-      let offset=0;
+      let offset=params.length;
+      const typeArgumentIds=n.typeParameters?facts.slice(0,offset).map(f=>f.typeId):undefined;
       const baseFact=base?facts[offset++]:undefined;
       const baseType=baseFact?table.types[baseFact.typeId]:undefined;
       if(baseType&&baseType.kind!=='class-constructor')return baseType?.kind==='deferred'?baseFact!:deferred('unsupported-syntax');
@@ -752,6 +804,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
         merged.set(key(member),member);
       }
       const data={classId,name:className(n),abstract:abstractClass(n),members:[...merged.values()],
+        ...(typeArgumentIds===undefined?{}:{typeArgumentIds}),
         ...(inherited?{baseTypeId:inherited.id}:{})};
       if(!statics)return table.fact(table.classInstance(data));
       let constructorVisibility:CompatibleClassConstructorType['constructorVisibility']=ctorMeta?
@@ -828,11 +881,12 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     });
   }
   const inferredCalls=new WeakMap<EcmaNode,{contextSafe:boolean}>();
-  function inferredCallPlan(unit:Unit,n:EcmaCall,base:Task):Plan {
+  function inferredCallPlan(unit:Unit,n:EcmaCall|EcmaNewExpression,base:Task):Plan {
     return gather([base],([callee])=>{
       const overload=overloadCallPlan(unit,n,callee);if(overload)return overload;
       const template=table.types[callee.typeId];
       if(template.kind!=='generic'||template.category!=='signature'||callee.flowSensitive)return callee;
+      if(n.kind==='NewExpression'&&table.types[template.bodyTypeId].kind!=='class-constructor')return deferred('generic');
       const args=n.arguments as EcmaExpression[];
       if(args.length>256)return deferred('generic');
       const deps=args.map(a=>nodeTask(unit,a,'expression'));
@@ -852,11 +906,6 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     if(n.arguments.some(a=>a.kind==='SpreadElement')||n.kind==='CallExpression'&&n.optional||
       unit.positions.get(n)?.chain||n.callee.kind==='Super')return;
     const base=nodeTask(unit,n.callee,'expression');
-    if(n.kind==='NewExpression'){
-      if(n.typeArguments)return;
-      let t=specializedCalls.get(n);if(!t){t=task(()=>gather([base],([callee])=>overloadCallPlan(unit,n,callee)??callee));specializedCalls.set(n,t);}
-      return t;
-    }
     let t=specializedCalls.get(n);if(!t){t=task(()=>n.typeArguments?applicationPlan(unit,n,base,n.typeArguments,'signature'):inferredCallPlan(unit,n,base));specializedCalls.set(n,t);}
     return t;
   }
@@ -906,7 +955,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       case 'ThisExpression': {
         const c=thisClass(unit,n);if(!c)return deferred('unsupported-syntax');
         const pair=classTasks(unit,c.node);
-        return follow(c.static?pair.constructor:pair.instance,f=>known(f)?table.fact(f.typeId,false,true):f);
+        return follow(c.static?pair.constructorBody:pair.instanceBody,f=>known(f)?table.fact(f.typeId,false,true):f);
       }
       case 'CallExpression':case 'NewExpression': {
         const target=callTarget(unit,n);if(!target)return deferred('unsupported-syntax');
@@ -988,7 +1037,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     if(name===undefined)return deferred('unsupported-syntax');
     return follow(nodeTask(unit,n.object,'expression'),receiver=>{
       if(!known(receiver))return receiver;
-      const shape=table.objectShape(receiver.typeId),t=table.types[receiver.typeId];
+      const shape=table.objectShape(receiver.typeId),t=table.types[table.unfold(receiver.typeId)];
       const side=table.classSide(receiver.typeId);
       // Los miembros no públicos se leen solo a través de this léxico;
       // la comprobación completa de acceso protegido queda diferida.
@@ -1087,14 +1136,15 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     });
   }
   function interfacePlan(unit:Unit,n:TsInterfaceDeclaration,body=false):Plan {
-    if(n.typeParameters&&!body)return genericPlan(unit,n.typeParameters,'type',()=>interfacePlan(unit,n,true));
+    if(n.typeParameters&&!body)return genericPlan(unit,n.typeParameters,'type',()=>recursivePlan(unit,n,()=>interfacePlan(unit,n,true)));
+    if(!body&&recursiveDeclarations.has(n))return recursivePlan(unit,n,()=>interfacePlan(unit,n,true));
     const deps=[...n.extends.map(t=>nodeTask(unit,t,'type')),nodeTask(unit,n.body,'type')];
     return gather(deps,facts=>{
       const unknown=facts.find(f=>!known(f));if(unknown)return unknown;
       const properties=new Map<string,CompatibleProperty>();
       let call:number|undefined,construct:number|undefined;
       for(const f of facts) {
-        const shape=table.objectShape(f.typeId),t=table.types[f.typeId];
+        const shape=table.objectShape(f.typeId),t=table.types[table.unfold(f.typeId)];
         if(!shape)return deferred('unsupported-syntax');
         // Conservar también los alias de intersección de registros de I.4.F;
         // no descartar silenciosamente ninguna firma de sus componentes.
@@ -1168,7 +1218,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       });
     } else if(node.kind==='TsTypeAliasDeclaration') {
       const n=cast<TsTypeAliasDeclaration>(node);
-      register(unit,n.id,()=>n.typeParameters?genericPlan(unit,n.typeParameters,'type',()=>follow(nodeTask(unit,n.type,'type'),staticFact)):follow(nodeTask(unit,n.type,'type'),staticFact));
+      register(unit,n.id,()=>n.typeParameters?genericPlan(unit,n.typeParameters,'type',()=>recursivePlan(unit,n,()=>follow(nodeTask(unit,n.type,'type'),staticFact))):recursivePlan(unit,n,()=>follow(nodeTask(unit,n.type,'type'),staticFact)));
     } else if(node.kind==='TsInferType') {
       const n=cast<Extract<TsType,{kind:'TsInferType'}>>(node);
       register(unit,n.id,()=>gather(n.constraint?[nodeTask(unit,n.constraint,'type')]:[],facts=>table.fact(table.typeParameter({
@@ -1281,9 +1331,8 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
     compareFact(unit,at,source&&directParameter(unit,n,source)?staticFact(from):from,target,'return');
   }
   function checkClass(unit:Unit,n:ClassNode):void {
-    if(n.typeParameters)return;
     const pair=classTasks(unit,n);
-    const own=evaluate(pair.instance);
+    const own=evaluate(pair.instanceBody);
     const report=(code:CompatibleClassDiagnostic['code'],member:CompatibleClassMember,receiverTypeId:number,message:string,operation:CompatibleClassDiagnostic['operation'])=>{
       const at=n.id??n;
       diagnostics.push(Object.freeze({code,phase:'TypeChecker',severity:'error',message,filePath:unit.module.filePath,
@@ -1302,7 +1351,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       if(parent.kind==='class-constructor')compareFact(unit,at,own,table.fact(parent.instanceTypeId),'extends');
       // Los constructores de una subclase pueden tener otra aridad. La
       // cara estática solo verifica los miembros heredables sobreescritos.
-      const derived=table.classSide(evaluate(pair.constructor).typeId);
+      const derived=table.classSide(evaluate(pair.constructorBody).typeId);
       if(parent.kind==='class-constructor') {
         for(const [side,baseSide] of [[instance,table.classSide(parent.instanceTypeId)],[derived,parent]] as const) {
           if(side&&baseSide)for(const member of side.members)if(member.declaringClass===side.classId&&member.override&&

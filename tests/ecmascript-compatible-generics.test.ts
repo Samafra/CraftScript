@@ -83,11 +83,11 @@ it('I.5.F: firmas genéricas como tipo, sin inferir su asignabilidad polimórfic
   // su especialización no se afirma tras un estado de flujo desconocido.
   assert.deepEqual(p.diagnostics,[]);
 });
-it('I.5.F/I.5.N: ciclos, clases, modificadores y retornos sin anotación quedan diferidos',()=>{
+it('I.5.O: ciclos guardados y clases; modificadores y retornos sin anotación quedan diferidos',()=>{
   const p=project('type Cycle<T>={next:Cycle<T>};type R=Cycle<number>;type Cond<T>=T extends number?string:boolean;type C=Cond<number>;type StructCond<T>=T extends {id:number}?string:boolean;type SC=StructCond<{id:42}>;class K<T>{x!:T;}type Klass=K<number>;function constant<const T>(v:T):T{return v;}const c=constant<number>(1);function infer<T>(v:T){return v;}const i=infer<number>(1);');
   // I.5.N admite la condición estructural decidible además de la primitiva.
   keyword(p,'C','string');keyword(p,'SC','string');
-  for(const n of ['R','Klass'])assert.equal(type(p,n).kind,'deferred',n);
+  assert.equal(type(p,'R').kind,'recursive');assert.equal(type(p,'Klass').kind,'class-instance');
   for(const n of ['c','i'])assert.equal(type(p,n,'value').kind,'deferred',n);
   assert.deepEqual(p.diagnostics,[]);
 });
@@ -155,14 +155,73 @@ it('I.5.G: restricciones dependientes, import ESM y encadenamiento de inferencia
   for(const name of ['n','good']){const t=type(p,name,'value');assert.ok(t.kind==='literal'&&t.value===42,name);}
   assert.deepEqual(p.diagnostics.map(d=>'operation' in d?d.operation:undefined),['argument']);
 });
-it('I.5.G: se difieren contextos de retorno, callbacks, uniones de patrones y flujo opaco',()=>{
+it('I.5.G: se difieren contextos de retorno, uniones de patrones y flujo opaco; callback simple (I.5.O)',()=>{
   const source='declare function box<T>(v:T):{v:T};declare function id<T>(v:T):T;declare function apply<T>(fn:()=>T):T;declare function maybe<T>(v:T|null):T;const contextual:{v:42}=box(42);const shape:{v:42}=id({v:42});const cb=apply(()=>42);const union=maybe(42);function flow(v:number|string){external();const unknown=id(v);}';
   const p=project(source),ts=oracle(source.replace('external();',''));assert.equal(ts.status,0,ts.output);
   assert.deepEqual(p.diagnostics,[]);
-  for(const n of ['cb','union','unknown'])assert.equal(type(p,n,'value').kind,'deferred',n);
+  keyword(p,'cb','number','value');for(const n of ['union','unknown'])assert.equal(type(p,n,'value').kind,'deferred',n);
 });
 it('I.5.G: argumentos explícitos conservados y aridad tras especialización',()=>{
   const p=project('declare function id<T>(v:T):T;const explicit=id<number>(42);id(42,43);const absent=id();');
   keyword(p,'explicit','number','value');assert.equal(type(p,'absent','value').kind,'deferred');
   assert.deepEqual(p.diagnostics.map(d=>d.code),['COMPATIBLE_CALL_ARITY']);
+});
+
+it('I.5.O: recursión guardada, acceso a miembros y relaciones estructurales frente a TS',()=>{
+  const source=[
+    'type Link<T>={value:T;next:Link<T>};type Y=Link<42>["next"]["value"];',
+    'interface Tree<T>{value:T;children:Tree<T>[];}type Children=Tree<42>["children"][number]["value"];',
+    'type Node={value:number;next?:Node};type Other={value:number;next?:Other};type Bad={value:string;next?:Bad};',
+    'const good:Node={value:42,next:{value:1}};',
+    'const bad:Node={value:42,next:{value:"x"}};',
+    'declare const node:Node;const same:Other=node;',
+  ].join('\n');
+  const p=project(source),ts=oracle(source);
+  assert.deepEqual(p.diagnostics.map(d=>d.line),ts.lines,ts.output);
+  for(const name of ['Y','Children']){const t=type(p,name);assert.ok(t.kind==='literal'&&t.value===42);}
+  const before=JSON.stringify(p);
+  assert.equal(p.isAssignable(type(p,'Node').id,type(p,'Other').id),'yes');
+  assert.equal(p.isAssignable(type(p,'Node').id,type(p,'Bad').id),'no');
+  assert.equal(JSON.stringify(p),before);
+});
+it('I.5.O: recursión no regular, no guardada y mutuamente dependiente se difiere',()=>{
+  const p=project('type Loop<T>={next:Loop<T[]>};type X=Loop<number>;type BadCycle<T>=BadCycle<T>;type Z=BadCycle<number>;type A=B;type B=A;');
+  for(const name of ['X','Z','A','B'])assert.equal(type(p,name).kind,'deferred',name);
+});
+it('I.5.O: especialización de clases, constructores, miembros y herencia frente a TS',()=>{
+  const source=[
+    'class Box<T>{constructor(public value:T){} get():T{return this.value;}}',
+    'type A=Box<number>;type Prop=A["value"];const b=new Box(42);const explicit=new Box<"x">("x");const val=b.get();',
+    'class Derived<T> extends Box<T>{}const d=new Derived(42);',
+    'class Fixed extends Box<number>{}const fd=new Fixed(42);',
+    'class B<T extends number=number>{constructor(public data:T){}}',
+    'const wrong=new B<42>(43);',
+    'const invalid=new B<string>("x");',
+    'const fail:string=b.get();',
+  ].join('\n');
+  const p=project(source),ts=oracle(source);
+  assert.deepEqual(p.diagnostics.map(d=>d.line),ts.lines,ts.output);
+  keyword(p,'Prop','number');keyword(p,'val','number','value');
+  assert.equal(type(p,'A').id,type(p,'b','value').id);
+  for(const name of ['explicit','d','fd'])assert.equal(type(p,name,'value').kind,'class-instance');
+  const t=type(p,'explicit','value');assert.ok(t.kind==='class-instance'&&t.typeArgumentIds);
+  const arg=p.types[t.typeArgumentIds[0]];assert.ok(arg.kind==='literal'&&arg.value==='x');
+  for(const [id,t] of p.types.entries()){
+    assert.equal(t.id,id);
+    if(t.kind==='class-constructor'){assert.equal(p.types[t.instanceTypeId].kind,'class-instance');assert.ok(t.instanceTypeId<id);const s=p.types[t.constructSignatureId];if(s.kind==='constructor')assert.equal(s.returnTypeId,t.instanceTypeId);}
+    if(t.kind==='class-instance'||t.kind==='class-constructor'){for(const a of t.typeArgumentIds??[])assert.ok(a<id);if(t.baseTypeId!==undefined)assert.equal(p.types[t.baseTypeId].kind,t.kind);}
+  }
+  assert.equal(JSON.stringify(project(source)),JSON.stringify(p));
+});
+it('I.5.O: inferencia desde instancias y retornos de callbacks simples',()=>{
+  const source=[
+    'class Box<T>{constructor(public value:T){}}',
+    'function unwrap<T>(x:Box<T>):T{return x.value;}const unwrapped=unwrap(new Box(42));',
+    'declare function callback<T>(fn:(x:number)=>T):T;',
+    'function annotated(x:number):"yes"{return "yes";}const result=callback(annotated);',
+  ].join('\n');
+  const p=project(source),ts=oracle(source);
+  assert.deepEqual(p.diagnostics.map(d=>d.line),ts.lines,ts.output);
+  keyword(p,'unwrapped','number','value');
+  const t=type(p,'result','value');assert.ok(t.kind==='literal'&&t.value==='yes');
 });

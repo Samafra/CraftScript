@@ -27,6 +27,27 @@ export function createCompatibleTypeTable() {
     const known=ids.get(key);if(known!==undefined)return known;
     const id=types.length;types.push(Object.freeze(make(id)));ids.set(key,id);return id;
   }
+  const recursiveBodies=new Map<string,number>();
+  const recursiveKey=(declarationId:string,args:readonly number[])=>JSON.stringify([declarationId,args]);
+  function recursiveReference(declarationId:string,name:string,typeArgumentIds:readonly number[]):number {
+    if(firstDeferred(typeArgumentIds)!==undefined)return deferred('generic');
+    const args=Object.freeze([...typeArgumentIds]),key=recursiveKey(declarationId,args);
+    return intern('recursive-ref:'+key,id=>({id,kind:'recursive-ref',declarationId,name,typeArgumentIds:args}));
+  }
+  function recursive(declarationId:string,name:string,typeArgumentIds:readonly number[],bodyTypeId:number):number {
+    if(types[bodyTypeId].kind==='deferred')return bodyTypeId;
+    if(firstDeferred(typeArgumentIds)!==undefined)return deferred('generic');
+    const args=Object.freeze([...typeArgumentIds]),key=recursiveKey(declarationId,args),prior=recursiveBodies.get(key);
+    if(prior!==undefined&&prior!==bodyTypeId)return deferred('generic');
+    recursiveBodies.set(key,bodyTypeId);
+    return intern('recursive:'+key,id=>({id,kind:'recursive',declarationId,name,typeArgumentIds:args,bodyTypeId}));
+  }
+  /** Una apertura, no expansión ilimitada. Una referencia sin cuerpo
+   * conocido conserva su identidad y nunca se presume compatible. */
+  function unfold(id:number):number {
+    const t=types[id];
+    return t.kind==='recursive'?t.bodyTypeId:t.kind==='recursive-ref'?recursiveBodies.get(recursiveKey(t.declarationId,t.typeArgumentIds))??id:id;
+  }
   function keyword(name:TsKeyword):number {
     return intern('keyword:'+name,id=>({id,kind:'keyword',name}));
   }
@@ -155,6 +176,8 @@ export function createCompatibleTypeTable() {
       if(--budget<0)return false;
       const id=pending.pop()!;if(seen.has(id)||ignored.has(id))continue;seen.add(id);
       const t=types[id];
+      if(t.kind==='recursive'||t.kind==='recursive-ref'){pending.push(...t.typeArgumentIds);if(t.kind==='recursive')pending.push(t.bodyTypeId);continue;}
+      if(t.kind==='class-instance'||t.kind==='class-constructor'){pending.push(...(t.typeArgumentIds??[]));continue;}
       if(t.kind==='template-literal'){pending.push(...t.substitutions);continue;}
       if(t.kind==='string-intrinsic'){pending.push(t.operandTypeId);continue;}
       if(t.kind==='type-parameter'||symbolic(t))return true;
@@ -186,7 +209,28 @@ export function createCompatibleTypeTable() {
       const t=types[id],sub=(child:number)=>walk(child,depth+1);
       let result=id;
       switch(t.kind){
-        case 'generic':case 'overload':case 'class-instance':case 'class-constructor':result=deferred('generic');break; // no capturar parámetros de otra plantilla o clase
+        case 'generic':result=deferred('generic');break; // no capturar parámetros de otra plantilla
+        case 'overload':result=overload(t.signatureKind,t.signatureTypeIds.map(sub),t.literalPriority);break;
+        case 'recursive-ref':result=recursiveReference(t.declarationId,t.name,t.typeArgumentIds.map(sub));break;
+        case 'recursive':result=recursive(t.declarationId,t.name,t.typeArgumentIds.map(sub),sub(t.bodyTypeId));break;
+        case 'class-instance':case 'class-constructor': {
+          if(t.typeArgumentIds===undefined)break;
+          const args=t.typeArgumentIds.map(sub);
+          if(firstDeferred(args)!==undefined){result=deferred('generic');break;}
+          const baseTypeId=t.baseTypeId===undefined?undefined:sub(t.baseTypeId);
+          if(baseTypeId!==undefined&&types[baseTypeId].kind!==t.kind){result=deferred('generic');break;}
+          const {id:_id,kind:_kind,...original}=t;
+          const data={...original,typeArgumentIds:args,members:t.members.map(m=>({...m,typeId:sub(m.typeId)})),
+            ...(baseTypeId===undefined?{}:{baseTypeId})};
+          if(t.kind==='class-instance')result=classInstance(data);
+          else {
+            const instanceTypeId=sub(t.instanceTypeId);
+            if(types[instanceTypeId].kind!=='class-instance'){result=deferred('generic');break;}
+            result=classConstructor({...data,instanceTypeId,constructSignatureId:sub(t.constructSignatureId),
+              constructorVisibility:t.constructorVisibility});
+          }
+          break;
+        }
         case 'keyof':result=keyof(sub(t.operandTypeId));break;
         case 'indexed-access':result=indexedAccess(sub(t.objectTypeId),sub(t.indexTypeId)).typeId;break;
         case 'string-intrinsic':result=stringIntrinsic(t.operation,sub(t.operandTypeId));break;
@@ -525,8 +569,8 @@ export function createCompatibleTypeTable() {
    * candidato arbitrario ni convierten un presupuesto en un error. */
   function inferCall(template:CompatibleGenericType,args:readonly (CompatibleTypeFact&{tupleTypeId?:number;narrowTypeId?:number})[]):
     {fact:CompatibleTypeFact;contextSafe:boolean}|undefined {
-    const sig=types[template.bodyTypeId];
-    if(template.category!=='signature'||sig.kind!=='function'||sig.predicate)return;
+    const body=types[template.bodyTypeId],sig=body.kind==='class-constructor'?signatureOf(body.id,'constructor'):body.kind==='function'?body:undefined;
+    if(template.category!=='signature'||!sig||sig.predicate)return;
     type Candidate=CompatibleTypeFact&{narrowTypeId?:number};
     const params=new Set(template.parameterTypeIds),candidates=new Map<number,Candidate[]>();
     const memo=new Map<number,boolean>();let budget=4096,exhausted=false,keyofPattern=false;
@@ -537,7 +581,9 @@ export function createCompatibleTypeTable() {
       const t=types[id],sub=(child:number)=>contains(child,depth+1);
       let result=false;
       switch(t.kind){
-        case 'generic':case 'overload':case 'class-instance':case 'class-constructor':case 'type-parameter':case 'keyof':case 'indexed-access':case 'mapped':case 'template-literal':case 'key-conditional':case 'string-intrinsic':result=true;break;
+        case 'class-instance':case 'class-constructor':result=t.typeArgumentIds?.some(sub)??false;break;
+        case 'recursive':case 'recursive-ref':result=t.typeArgumentIds.some(sub);break;
+        case 'generic':case 'overload':case 'type-parameter':case 'keyof':case 'indexed-access':case 'mapped':case 'template-literal':case 'key-conditional':case 'string-intrinsic':result=true;break;
         case 'union':case 'intersection':result=t.members.some(sub);break;
         case 'array':result=sub(t.elementTypeId);break;
         case 'tuple':result=t.elements.some(e=>sub(e.typeId));break;
@@ -561,6 +607,12 @@ export function createCompatibleTypeTable() {
         // la especialización; nunca inferir hacia atrás desde keyof.
         keyofPattern=true;return true;
       }
+      if(p.kind==='class-instance'&&a.kind==='class-instance'&&p.classId===a.classId&&p.typeArgumentIds&&a.typeArgumentIds&&p.typeArgumentIds.length===a.typeArgumentIds.length)
+        return p.typeArgumentIds.every((id,i)=>collect(id,fact(a.typeArgumentIds![i]),depth+1));
+      if(p.kind==='function'&&a.kind==='function'&&!p.predicate&&!a.predicate&&
+        p.parameters.length===a.parameters.length&&p.parameters.every((q,i)=>!q.optional&&!q.rest&&!a.parameters[i].optional&&!a.parameters[i].rest&&
+          !contains(q.typeId)&&assignable(q.typeId,a.parameters[i].typeId)==='yes'))
+        return collect(p.returnTypeId,fact(a.returnTypeId),depth+1);
       if(p.kind==='array'){
         if(a.kind==='array'){
           if(narrow?.kind==='tuple'&&narrow.elements.length&&!narrow.elements.some(e=>e.optional))
@@ -644,7 +696,7 @@ export function createCompatibleTypeTable() {
     }
     if(exhausted)return;
     const result=instantiate(template,inferred);
-    if(types[result.typeId].kind!=='function')return;
+    if(!['function','class-constructor'].includes(types[result.typeId].kind))return;
     return {fact:fact(result.typeId,wideningReturn),contextSafe};
   }
   function overload(signatureKind:CompatibleSignatureType['kind'],signatureTypeIds:readonly number[],literalPriority:readonly boolean[]=signatureTypeIds.map(()=>false)):number {
@@ -737,11 +789,13 @@ export function createCompatibleTypeTable() {
    * Las relaciones siguen siendo estructurales para miembros públicos. */
   function classInstance(data:Omit<CompatibleClassInstanceType,'id'|'kind'>):number {
     const members=Object.freeze(data.members.map(m=>Object.freeze({...m})));
-    return intern('class-instance:'+data.classId,id=>({id,kind:'class-instance',...data,members}));
+    const args=data.typeArgumentIds===undefined?undefined:Object.freeze([...data.typeArgumentIds]);
+    return intern('class-instance:'+data.classId+':'+JSON.stringify(args),id=>({id,kind:'class-instance',...data,members,...(args===undefined?{}:{typeArgumentIds:args})}));
   }
   function classConstructor(data:Omit<CompatibleClassConstructorType,'id'|'kind'>):number {
     const members=Object.freeze(data.members.map(m=>Object.freeze({...m})));
-    return intern('class-constructor:'+data.classId,id=>({id,kind:'class-constructor',...data,members}));
+    const args=data.typeArgumentIds===undefined?undefined:Object.freeze([...data.typeArgumentIds]);
+    return intern('class-constructor:'+data.classId+':'+JSON.stringify(args),id=>({id,kind:'class-constructor',...data,members,...(args===undefined?{}:{typeArgumentIds:args})}));
   }
   function classSide(id:number):CompatibleClassInstanceType|CompatibleClassConstructorType|undefined {
     const t=types[id];return t.kind==='class-instance'||t.kind==='class-constructor'?t:undefined;
@@ -757,7 +811,7 @@ export function createCompatibleTypeTable() {
   /** Proyección de intersecciones de registros compatibles. No se
    * inventa una relación para miembros solapados de tipos distintos. */
   function objectShape(id:number):Shape|undefined {
-    const t=types[id];
+    const t=types[unfold(id)];
     if(t.kind==='object')return t.properties;
     if(t.kind==='class-instance'||t.kind==='class-constructor') {
       const fields:CompatibleProperty[]=t.members.filter(m=>m.visibility==='public');
@@ -788,7 +842,7 @@ export function createCompatibleTypeTable() {
     function keys(id:number,depth:number):number[]|undefined {
       if(depth>128||--budget<0)return;
       if(memo.has(id))return memo.get(id);
-      const t=types[id];let result:number[]|undefined;
+      const t=types[unfold(id)];let result:number[]|undefined;
       if(t.kind==='keyword'){
         if(t.name==='any'||t.name==='never')result=[keyword('string'),keyword('number'),keyword('symbol')];
         else if(['unknown','object','null','undefined','void'].includes(t.name))result=[];
@@ -845,6 +899,7 @@ export function createCompatibleTypeTable() {
       const out=compute(oid,kid,depth);memo.set(key,out);return out;
     }
     function compute(oid:number,kid:number,depth:number):Result {
+      oid=unfold(oid);kid=unfold(kid);
       const o=types[oid],k=types[kid];
       if(symbolic(o)||symbolic(k)||o.kind==='deferred'||k.kind==='deferred'||o.kind==='generic'||k.kind==='generic'||
         o.kind==='type-parameter'||k.kind==='type-parameter'||k.kind==='intersection')return unknown();
@@ -938,12 +993,15 @@ export function createCompatibleTypeTable() {
   function assignable(source:number,target:number):CompatibleAssignability {
     if(!Number.isSafeInteger(source)||!Number.isSafeInteger(target)||source<0||target<0||source>=types.length||target>=types.length)
       throw new RangeError('Identidad de tipo fuera de este análisis');
-    const cache=new Map<string,CompatibleAssignability>();let budget=20000;
+    const cache=new Map<string,CompatibleAssignability>(),active=new Set<string>();let budget=20000,usedCycle=false;
     const min=(elements:readonly CompatibleTupleElement[])=>elements.filter(e=>!e.optional).length;
     function compare(sid:number,tid:number,depth:number):CompatibleAssignability {
+      sid=unfold(sid);tid=unfold(tid);
+      if(types[sid].kind==='recursive-ref'||types[tid].kind==='recursive-ref')return 'deferred';
       const key=sid+':'+tid,hit=cache.get(key);if(hit!==undefined)return hit;
+      if(active.has(key)){usedCycle=true;return 'yes';} // solo se vuelve por una referencia guardada
       if(depth>128||--budget<0)return 'deferred';
-      const result=relation(sid,tid,depth);cache.set(key,result);return result;
+      active.add(key);const result=relation(sid,tid,depth);active.delete(key);if(!usedCycle)cache.set(key,result);return result;
     }
     function relation(sid:number,tid:number,depth:number):CompatibleAssignability {
       const s=types[sid],t=types[tid],next=(a:number,b:number)=>compare(a,b,depth+1);
@@ -1196,12 +1254,13 @@ export function createCompatibleTypeTable() {
         case 'array':return (t.readonly?'readonly ':'')+sub(t.elementTypeId)+'[]';
         case 'tuple':return (t.readonly?'readonly ':'')+'['+t.elements.slice(0,20).map(e=>sub(e.typeId)+(e.optional?'?':'')).join(', ')+(t.elements.length>20?', …':'')+']';
         case 'function':case 'constructor':return (t.abstract?'abstract ':'')+(t.kind==='constructor'?'new ':'')+'('+t.parameters.slice(0,20).map((p,i)=>(p.rest?'...':'')+'p'+i+(p.optional?'?':'')+': '+sub(p.typeId)).join(', ')+(t.parameters.length>20?', …':'')+') => '+(t.predicate?(t.predicate.kind==='is'?'':'asserts ')+'p'+t.predicate.parameterIndex+(t.predicate.typeId===undefined?'':' is '+sub(t.predicate.typeId)):sub(t.returnTypeId));
-        case 'class-instance':return t.name;
+        case 'recursive':case 'recursive-ref':return t.name+(t.typeArgumentIds.length?'<'+t.typeArgumentIds.map(sub).join(', ')+'>':'');
+        case 'class-instance':return t.name+(t.typeArgumentIds?.length?'<'+t.typeArgumentIds.map(sub).join(', ')+'>':'');
         case 'class-constructor':return 'typeof '+t.name;
         case 'object':return '{ '+(t.callSignatureId===undefined?'':sub(t.callSignatureId)+'; ')+(t.constructSignatureId===undefined?'':sub(t.constructSignatureId)+'; ')+t.properties.slice(0,20).map(p=>(p.readonly?'readonly ':'')+(p.numericKey?p.name:JSON.stringify(p.name))+(p.optional?'?':'')+': '+sub(p.typeId)).join('; ')+(t.properties.length>20?'; …':'')+' }';
       }
     }
     return render(id,0);
   }
-  return {types,keyword,literal,deferred,fact,widen,union,intersection,array,tuple,object,objectShape,keyof,indexedAccess,mapped,mappedSource,templateLiteral,keyConditional,stringIntrinsic,classInstance,classConstructor,classSide,derivesFrom,signature,signatureOf,arity,assignable,display,typeParameter,generic,substitute,instantiate,inferCall,overload,overloadOf,selectOverload};
+  return {types,keyword,literal,deferred,fact,widen,union,intersection,array,tuple,object,objectShape,recursive,recursiveReference,unfold,keyof,indexedAccess,mapped,mappedSource,templateLiteral,keyConditional,stringIntrinsic,classInstance,classConstructor,classSide,derivesFrom,signature,signatureOf,arity,assignable,display,typeParameter,generic,substitute,instantiate,inferCall,overload,overloadOf,selectOverload};
 }

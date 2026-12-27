@@ -172,10 +172,11 @@ it('I.4.H: acceso externo y escritura de readonly o tipo incompatible',()=>{
   assert.deepEqual(codes(p),['COMPATIBLE_CLASS_MEMBER_ACCESS','COMPATIBLE_CLASS_MEMBER_ACCESS','COMPATIBLE_CLASS_READONLY','COMPATIBLE_TYPE_NOT_ASSIGNABLE','COMPATIBLE_CLASS_READONLY']);
 });
 
-it('I.4.H: ciclos y miembros sin anotación, genéricos, accessors y base externa se difieren',()=>{
+it('I.4.H/I.5.O: clases genéricas y diferimiento de ciclos de clase, accessors y base externa',()=>{
   const p=project('class Node{next?:Node;value:number=1;}class Generic<T>{value!:T;}class Dynamic extends external{}class Accessor{get a():number{return 1;}}class Unknown{m(x){return x;}}');
   assert.equal(p.types[member(p,'Node','next').typeId].kind,'deferred');
-  for(const n of ['Generic','Dynamic','Accessor'])assert.equal(type(p,n).kind,'deferred',n);
+  assert.equal(type(p,'Generic').kind,'generic');
+  for(const n of ['Dynamic','Accessor'])assert.equal(type(p,n).kind,'deferred',n);
   assert.equal(p.types[member(p,'Unknown','m').typeId].kind,'deferred');
   assert.deepEqual(codes(p),[]);
 });

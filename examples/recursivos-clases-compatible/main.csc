@@ -1,0 +1,10 @@
+import {Caja, extraer} from "./modelo.csc";
+import type {Nodo} from "./modelo.csc";
+type Numero=Nodo<42>["valor"];
+const nodo:Nodo<number>={valor:42,siguiente:{valor:1}};
+const caja=new Caja(42);
+const texto=new Caja<"Craft">("Craft");
+const resultado=extraer(new Caja(42));
+console.log(nodo.valor);
+console.log(texto.get());
+console.log(resultado);

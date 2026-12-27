@@ -2101,6 +2101,35 @@ node examples/condicionales-infer-compatible/inspect.mjs
 node build/cli.js run examples/condicionales-infer-compatible/main.csc
 ```
 
+### Recursión guardada, clases genéricas e inferencia (I.5.O)
+
+El checker optativo admite alias e interfaces directamente recursivos
+a través de propiedades, arrays y tuplas, con argumentos genéricos
+invariables en la referencia recurrente. También especializa instancias
+y constructores de clases genéricas, propiedades de parámetro, miembros
+anotados y bases explícitas.
+
+```typescript
+type Nodo<T> = { valor: T; siguiente?: Nodo<T> };
+class Caja<T> {
+  constructor(public valor: T) {}
+  get(): T { return this.valor; }
+}
+const caja = new Caja(42); // Caja<number>
+```
+
+La inferencia usa argumentos de instancias de una misma clase y retornos
+de callbacks simples con parámetros compatibles. Se difieren las
+recursiones mutuas, no guardadas o con argumentos variables, los patrones
+de inferencia ambiguos y los contextos de flujo o retorno no certificados.
+No se afirma paridad completa con TypeScript.
+
+```bash
+npm run build
+node examples/recursivos-clases-compatible/inspect.mjs
+node build/cli.js run examples/recursivos-clases-compatible/main.csc
+```
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

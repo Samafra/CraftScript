@@ -152,6 +152,7 @@ function assertClosed(p:CompatibleTypeProject,sourceMap:Record<string,string>) {
       case 'indexed-access':edge(id,t.objectTypeId);edge(id,t.indexTypeId);break;
       case 'mapped':edge(id,t.parameterTypeId);edge(id,t.constraintTypeId);edge(id,t.valueTypeId);if(t.sourceTypeId!==undefined)edge(id,t.sourceTypeId);if(t.nameTypeId!==undefined)edge(id,t.nameTypeId);break;
       case 'template-literal':assert.ok(Object.isFrozen(t.quasis)&&Object.isFrozen(t.substitutions));for(const sub of t.substitutions)edge(id,sub);break;
+      case 'recursive':case 'recursive-ref':assert.ok(Object.isFrozen(t.typeArgumentIds));for(const arg of t.typeArgumentIds)edge(id,arg);if(t.kind==='recursive')edge(id,t.bodyTypeId);break;
       case 'string-intrinsic':edge(id,t.operandTypeId);break;
       case 'key-conditional':for(const b of t.inferBindings??[]){edge(id,b.parameterTypeId);if(b.constraintTypeId!==undefined)edge(id,b.constraintTypeId);}edge(id,t.checkTypeId);edge(id,t.extendsTypeId);edge(id,t.trueTypeId);edge(id,t.falseTypeId);if(t.parameterTypeId!==undefined)edge(id,t.parameterTypeId);break;
       case 'type-parameter':
@@ -185,6 +186,7 @@ function assertClosed(p:CompatibleTypeProject,sourceMap:Record<string,string>) {
         break;
       case 'class-instance':case 'class-constructor':
         assert.ok(Object.isFrozen(t.members));for(const m of t.members){assert.ok(Object.isFrozen(m));edge(id,m.typeId);}
+        if(t.typeArgumentIds){assert.ok(Object.isFrozen(t.typeArgumentIds));for(const arg of t.typeArgumentIds)edge(id,arg);}
         if(t.baseTypeId!==undefined){edge(id,t.baseTypeId);assert.equal(p.types[t.baseTypeId].kind,t.kind);}
         if(t.kind==='class-constructor'){edge(id,t.instanceTypeId);edge(id,t.constructSignatureId);const instance=p.types[t.instanceTypeId],sig=p.types[t.constructSignatureId];
           assert.ok(instance.kind==='class-instance'&&instance.classId===t.classId);
@@ -222,7 +224,7 @@ it('I.4.I: invariantes del grafo integrado, IDs, rangos, caras de clase y reexpo
   assert.ok(instance.kind==='class-instance'&&ctor.kind==='class-constructor');
   assert.equal(ctor.instanceTypeId,instance.id);
   assert.equal(instance.id,symbolId(p,'Fila','type','modelo.csc'));
-  assert.equal(p.types[symbolId(p,'R')].kind,'deferred');
+  assert.equal(p.types[symbolId(p,'R')].kind,'recursive');
   const big=p.types[symbolId(p,'L')];assert.ok(big.kind==='literal'&&big.literalKind==='bigint');assert.equal(big.value,'900719925474099312345');
   assert.equal(compiler.checkProject(file(),text).modules.size,3,'contrato exclusivamente de tipo no entra al runtime');
   assert.equal(compiler.compileProject(file(),text).modules.size,3);

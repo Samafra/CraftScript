@@ -1792,7 +1792,31 @@ main();\n`);
   assert.doesNotMatch(i5pJs,/\|\|=|4_2/);
   assert.equal(successful(run('run',i5pMain),'ejemplo targets instalado').trim(),'42\n42\n42');
 
-  return { binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
+  const i5qDir=join(workspace,'compatible-i5-audit');
+  mkdirSync(i5qDir);
+  for(const name of ['craftscript.json','modelo.csc','contrato.csc','main.csc','negativo.csc'])
+    writeFileSync(join(i5qDir,name),readFileSync(join(root,'examples','auditoria-i5-compatible',name)));
+  const i5qMain=join(i5qDir,'main.csc'),i5qNegative=join(i5qDir,'negativo.csc');
+  const i5qChecked=JSON.parse(successful(run('check',i5qMain,'--types'),'auditoría integrada I.5 instalada'));
+  assert.deepEqual(i5qChecked.diagnostics,[]);
+  assert.equal(i5qChecked.modules.length,3);
+  assert.ok(i5qChecked.types.some(t=>t.kind==='recursive-ref'));
+  assert.ok(i5qChecked.types.some(t=>t.kind==='mapped'));
+  assert.ok(i5qChecked.types.some(t=>t.kind==='key-conditional'));
+  const i5qModule=i5qChecked.modules.find(m=>m.filePath===i5qChecked.entryPath);
+  const i5qType=(name,space='value')=>i5qChecked.types[i5qModule.symbols.find(s=>s.name===name&&s.space===space).typeId];
+  assert.equal(i5qType('Literal','type').value,42);
+  assert.equal(i5qType('caja').kind,'class-instance');
+  for(const name of ['inferido','elegido','resultado','total'])assert.equal(i5qType(name).name,'number');
+  const i5qBad=run('check',i5qNegative,'--types');
+  assert.equal(i5qBad.status,1);
+  assert.deepEqual(JSON.parse(i5qBad.stdout).diagnostics.map(d=>d.code),[
+    ...Array(4).fill('COMPATIBLE_TYPE_NOT_ASSIGNABLE'),'COMPATIBLE_NO_MATCHING_OVERLOAD','COMPATIBLE_TYPE_NOT_ASSIGNABLE',
+  ]);
+  successful(run('check',i5qNegative),'checker optativo I.5 instalado no bloquea emisión');
+  assert.equal(successful(run('run',i5qMain),'ejemplo integrado I.5 instalado').trim(),'42\n42\n42');
+
+  return { i5qMain, i5qNegative, i5pMain, i5pBlocked, binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }
 
 function smokeVsix(extensionRoot, workspace, fixture) {
@@ -1801,6 +1825,10 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   const lsp = join(extensionRoot, 'build', 'lsp.js');
   const formatter = join(extensionRoot, 'build', 'formatter', 'formatter.js');
   const goodUri = pathToFileURL(fixture.main).href;
+  const i5qUri=pathToFileURL(fixture.i5qMain).href;
+  const i5qNegativeUri=pathToFileURL(fixture.i5qNegative).href;
+  const i5pUri=pathToFileURL(fixture.i5pMain).href;
+  const i5pBlockedUri=pathToFileURL(fixture.i5pBlocked).href;
   const blockedUri = pathToFileURL(fixture.blocked).href;
   const compatibleUri = pathToFileURL(fixture.lspMain).href;
   const dependencyUri = pathToFileURL(fixture.lspDependency).href;
@@ -1851,6 +1879,10 @@ function smokeVsix(extensionRoot, workspace, fixture) {
     input: frames([
       { jsonrpc: '2.0', id: 1, method: 'initialize' },
       open(goodUri, goodText),
+      open(i5qUri,readFileSync(fixture.i5qMain,'utf8')),
+      open(i5qNegativeUri,readFileSync(fixture.i5qNegative,'utf8')),
+      open(i5pUri,readFileSync(fixture.i5pMain,'utf8')),
+      open(i5pBlockedUri,readFileSync(fixture.i5pBlocked,'utf8')),
       open(blockedUri, readFileSync(fixture.blocked, 'utf8')),
       open(compatibleUri, readFileSync(fixture.lspMain, 'utf8')),
       open(typesUri, readFileSync(fixture.typesMain, 'utf8')),
@@ -1920,6 +1952,10 @@ function smokeVsix(extensionRoot, workspace, fixture) {
   assert.ok(responses.find(r => r.id === 1)?.result?.capabilities?.renameProvider);
   const diagnostics = uri => responses.find(r => r.method === 'textDocument/publishDiagnostics' && r.params.uri === uri)?.params.diagnostics;
   assert.deepEqual(diagnostics(goodUri), []);
+  assert.deepEqual(diagnostics(i5qUri),[]);
+  assert.deepEqual(diagnostics(i5qNegativeUri),[],'el VSIX conserva checker optativo');
+  assert.deepEqual(diagnostics(i5pUri),[]);
+  assert.equal(diagnostics(i5pBlockedUri)?.[0]?.code,'CODEGEN_ERROR');
   assert.deepEqual(diagnostics(blockedUri), []);
   assert.deepEqual(diagnostics(typesUri), []);
   assert.deepEqual(diagnostics(structuralUri), []);

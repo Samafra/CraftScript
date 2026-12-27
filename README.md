@@ -2171,6 +2171,26 @@ node examples/targets-compatible/inspect.mjs
 node build/cli.js run examples/targets-compatible/main.csc
 ```
 
+### Auditoría de cierre del checker avanzado (I.5.Q)
+
+El ejemplo integrado de I.5.Q combina aliases recursivos, clases y
+firmas genéricas, sobrecargas, flujo, tipos mapeados/condicionales y
+targets. La matriz amplía el contraste de asignabilidad con 1936
+relaciones, sin extrapolar sus resultados a toda TypeScript. El
+checker continúa siendo optativo.
+
+```bash
+npm run release:prepare
+npm run release:verify
+node examples/auditoria-i5-compatible/inspect.mjs
+node build/cli.js run examples/auditoria-i5-compatible/main.csc
+```
+
+El informe de alcance y restricciones está en
+[compatibility/AUDIT-I5Q.md](compatibility/AUDIT-I5Q.md). Los paquetes
+1.2.0 son candidatos locales, no publicados. I.6 abordará la
+resolución de dependencias y declaraciones.
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

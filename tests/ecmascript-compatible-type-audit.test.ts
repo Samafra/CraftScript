@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { it } from 'node:test';
@@ -154,7 +154,7 @@ function assertClosed(p:CompatibleTypeProject,sourceMap:Record<string,string>) {
       case 'template-literal':assert.ok(Object.isFrozen(t.quasis)&&Object.isFrozen(t.substitutions));for(const sub of t.substitutions)edge(id,sub);break;
       case 'recursive':case 'recursive-ref':assert.ok(Object.isFrozen(t.typeArgumentIds));for(const arg of t.typeArgumentIds)edge(id,arg);if(t.kind==='recursive')edge(id,t.bodyTypeId);break;
       case 'string-intrinsic':edge(id,t.operandTypeId);break;
-      case 'key-conditional':for(const b of t.inferBindings??[]){edge(id,b.parameterTypeId);if(b.constraintTypeId!==undefined)edge(id,b.constraintTypeId);}edge(id,t.checkTypeId);edge(id,t.extendsTypeId);edge(id,t.trueTypeId);edge(id,t.falseTypeId);if(t.parameterTypeId!==undefined)edge(id,t.parameterTypeId);break;
+      case 'key-conditional':if(t.inferBindings)assert.ok(Object.isFrozen(t.inferBindings));for(const b of t.inferBindings??[]){assert.ok(Object.isFrozen(b));edge(id,b.parameterTypeId);if(b.constraintTypeId!==undefined)edge(id,b.constraintTypeId);}edge(id,t.checkTypeId);edge(id,t.extendsTypeId);edge(id,t.trueTypeId);edge(id,t.falseTypeId);if(t.parameterTypeId!==undefined)edge(id,t.parameterTypeId);break;
       case 'type-parameter':
         if(t.constraintTypeId!==undefined)edge(id,t.constraintTypeId);
         if(t.defaultTypeId!==undefined)edge(id,t.defaultTypeId);
@@ -311,4 +311,95 @@ it('I.5.K: grafo cerrado de operadores dependientes y especializaciones',()=>{
   assert.ok(p.types.some(t=>t.kind==='keyof'));assert.ok(p.types.some(t=>t.kind==='indexed-access'));
   assert.equal(symbolId(p,'R'),symbolId(p,'DirectResult'));assert.equal(p.diagnostics.length,1);
   assert.equal(JSON.stringify(p),JSON.stringify(analyzeCompatibleTypes(p.semanticProject)));
+});
+
+it('I.5.Q: matriz diferencial de tipos avanzados y recursivos especializados',t=>{
+  const decl=[
+    'type Node<T>={value:T;next?:Node<T>};',
+    'type Other<T>={value:T;next?:Other<T>};',
+    'type Chain<T>={value:T;next:Chain<T>};',
+    'interface Tree<T>{value:T;children:Tree<T>[];}',
+    'type Nest=number|Nest[];type TextNest=string|TextNest[];',
+    'class Box<T>{constructor(public value:T){}}',
+    'class Hidden<T>{constructor(private value:T){}}',
+    'class Derived<T> extends Box<T>{}',
+    'type View<T>={[K in keyof T as `get${Capitalize<K & string>}`]:T[K]};',
+    'type Element<T>=T extends readonly (infer U)[]?U:never;',
+  ];
+  const cases=[
+    'number','string','42','unknown','never','any','{}','{value:number}','{value:string}','{value:42}',
+    'Node<number>','Node<string>','Node<42>','Other<number>','Other<string>','Chain<number>','Chain<42>',
+    'Chain<number>["next"]','Node<number>["next"]','Tree<number>','Tree<string>',
+    'Nest','TextNest','number[]','readonly number[]',
+    'Box<number>','Box<string>','Box<42>','Derived<number>','Hidden<number>','Hidden<string>','Hidden<42>',
+    'typeof Box<number>','typeof Box<string>','View<{id:42}>','View<{id:number}>','View<{id:string}>',
+    'Element<readonly [42]>','Element<string[]>','keyof Node<number>','"next"','`id_${string}`','"id_a"','"other"',
+  ];
+  const header=[...decl,...cases.map((s,i)=>'type T'+i+'='+s+';'),...cases.map((_,i)=>'declare const s'+i+':T'+i+';')];
+  const p=project(header.join('\n'));assert.deepEqual(p.diagnostics,[]);
+  const before=JSON.stringify(p),ids=cases.map((_,i)=>symbolId(p,'T'+i));
+  const assignments=cases.flatMap((_,i)=>cases.map((_,j)=>'const r'+i+'_'+j+':T'+j+'=s'+i+';'));
+  const oracle=tsCheck([...header,...assignments].join('\n')),first=header.length+1;
+  assert.ok([...oracle.rejected].every(line=>line>=first&&line<first+assignments.length),oracle.output);
+  const differences:string[]=[];let yes=0,no=0,deferred=0;
+  for(let i=0;i<cases.length;i++)for(let j=0;j<cases.length;j++){
+    const actual=p.isAssignable(ids[i],ids[j]),want=oracle.rejected.has(first+i*cases.length+j)?'no':'yes';
+    if(actual==='deferred'){deferred++;continue;}
+    if(actual!==want)differences.push(cases[i]+' -> '+cases[j]+': '+actual+' vs '+want);
+    else if(actual==='yes')yes++;else no++;
+  }
+  t.diagnostic('Matriz I.5.Q: '+yes+' aceptaciones, '+no+' rechazos, '+deferred+' diferidas, '+differences.length+' diferencias.');
+  assert.deepEqual(differences,[]);
+  assert.equal(yes+no+deferred,cases.length**2);assert.ok(yes+no>=1300);
+  assert.equal(JSON.stringify(p),before);assertClosed(p,{'main.csc':header.join('\n')});
+});
+
+it('I.5.Q: composición entre módulos, inferencia, flujo y grafo cerrado; paridad TS y snapshots',()=>{
+  const example=resolve('examples/auditoria-i5-compatible');
+  const positive=Object.fromEntries(['main.csc','modelo.csc','contrato.csc'].map(name=>[name,readFileSync(join(example,name),'utf8')]));
+  const negative={...positive,'main.csc':readFileSync(join(example,'negativo.csc'),'utf8')};
+  const text=overrides(positive),semantic=compiler.resolveProject(file(),text),beforeSemantic=JSON.stringify(semantic);
+  const p=analyzeCompatibleTypes(semantic),before=JSON.stringify(p);
+  assert.deepEqual(p.diagnostics,[]);assertClosed(p,positive);
+  assert.equal(p.modules.length,3);assert.equal(JSON.stringify(semantic),beforeSemantic);
+  assert.equal(JSON.stringify(compiler.checkTypesProject(file(),text)),before);
+  for(const name of ['Numero'])assert.equal(p.types[symbolId(p,name)].kind,'keyword');
+  const literal=p.types[symbolId(p,'Literal')];assert.ok(literal.kind==='literal'&&literal.value===42);
+  const shape=p.types[symbolId(p,'Campos')];assert.ok(shape.kind==='object');
+  assert.deepEqual(shape.properties.map(x=>[x.name,x.optional,x.readonly]),[['getId',false,true],['getNombre',true,false]]);
+  const box=p.types[symbolId(p,'caja','value')];assert.ok(box.kind==='class-instance'&&box.typeArgumentIds);
+  for(const name of ['inferido','elegido','resultado','total'])assert.equal(symbolId(p,name,'value'),symbolId(p,'Numero'),name);
+  for(const ref of p.types.filter(t=>t.kind==='recursive-ref')){
+    const body=p.types.find(t=>t.kind==='recursive'&&t.declarationId===ref.declarationId&&
+      JSON.stringify(t.typeArgumentIds)===JSON.stringify(ref.typeArgumentIds));
+    assert.ok(body,'referencia guardada sin declaración en corpus válido');
+    assert.equal(p.isAssignable(ref.id,body.id),'yes');
+  }
+  assert.ok(p.types.some(t=>t.kind==='mapped')&&p.types.some(t=>t.kind==='key-conditional')&&p.types.some(t=>t.kind==='recursive-ref'));
+  assert.ok(p.modules.some(m=>m.flows.some(g=>g.edges.some(e=>e.kind==='true'))));
+  assert.equal(JSON.stringify(p),before);
+  const target=createCompatibleCompiler({host:noIO,target:'es2022'});
+  const compiled=target.compileProject(file(),text);
+  assert.equal(compiled.modules.size,2,'contrato exclusivamente de tipo no se emite');
+  assert.equal(compiled.modules.get(file())?.map.sourcesContent[0],positive['main.csc']);
+  text.set(file(),negative['main.csc']);
+  const bad=target.checkTypesProject(file(),text);assertClosed(bad,negative);
+  assert.deepEqual(bad.diagnostics.map(d=>d.code),[
+    ...Array(4).fill('COMPATIBLE_TYPE_NOT_ASSIGNABLE'),'COMPATIBLE_NO_MATCHING_OVERLOAD','COMPATIBLE_TYPE_NOT_ASSIGNABLE',
+  ]);
+  assert.equal(target.checkProject(file(),text).modules.size,2,'checker optativo no bloquea emisión');
+  assert.equal(JSON.stringify(p),before);text.set(file(),positive['main.csc']);
+  assert.equal(JSON.stringify(target.checkTypesProject(file(),text)),before);
+  const dir=mkdtempSync(join(tmpdir(),'craft-i5q-integrated-'));
+  try{
+    for(const [name,source] of Object.entries(positive))writeFileSync(join(dir,name.replace(/\.csc$/,'.mts')),source.replaceAll('.csc"','.mjs"'));
+    const command=[resolve('node_modules/typescript/bin/tsc'),'--ignoreConfig','--strict','--verbatimModuleSyntax','--noEmit',
+      '--target','es2022','--module','nodenext','--pretty','false',join(dir,'main.mts')];
+    const options={cwd:dir,encoding:'utf8' as const,timeout:25000};
+    const good=spawnSync(process.execPath,command,options);assert.ifError(good.error);assert.equal(good.status,0,good.stdout+good.stderr);
+    writeFileSync(join(dir,'main.mts'),negative['main.csc'].replaceAll('.csc"','.mjs"'));
+    const rejected=spawnSync(process.execPath,command,options);assert.ifError(rejected.error);assert.equal(rejected.status,1,rejected.stdout+rejected.stderr);
+    const lines=[...rejected.stdout.matchAll(/main\.mts\((\d+),\d+\): error TS\d+:/g)].map(m=>Number(m[1]));
+    assert.deepEqual(bad.diagnostics.map(d=>d.line),lines,rejected.stdout);
+  }finally{rmSync(dir,{recursive:true,force:true});}
 });

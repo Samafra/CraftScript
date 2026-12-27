@@ -456,13 +456,14 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
   acotados, intrínsecos de texto finito y contraste TS 7.0.2.
 - **I.5.O — Tipos recursivos, clases genéricas e inferencia avanzada:** recursión guardada directa, especialización de caras y bases, inferencia desde instancias y callbacks simples.
 - **I.5.P — Transformaciones, targets y capacidades pendientes:** selección explícita ES2020/ES2021/ES2022, separadores y asignaciones lógicas léxicas, fronteras de sintaxis localizada, expresiones primitivas y satisfies escalar.
-- **I.5.Q (siguiente propuesta) — Auditoría de cierre I.5.**
+- **I.5.Q — Auditoría de cierre I.5:** matriz diferencial avanzada, invariantes integrados, mapas de downlevel, comprobación CLI/VSIX y [registro de límites](AUDIT-I5Q.md). Próxima propuesta: I.6.A — resolver de módulos compatible.
 
 La selección de targets es incremental: la fusión de namespace con
 clase/función/enum, const enum, desestructuración exportada de
 namespace, this runtime, decoradores, using y downlevel general no
-se declaran completados en I.5.P. Deben inventariarse explícitamente
-en la auditoría I.5.Q antes de decidir los siguientes hitos.
+se declaran completados en I.5.P. Quedan inventariados en I.5.Q,
+para I.6 cuando dependan del resolver, o conformidad I.10 (antes si
+bloquean I.6–I.9).
 
 Desde I.5.N se agrupan entregas funcionales. Cada una exige compilación,
 regresiones completas y pruebas diferenciales específicas; el empaquetado

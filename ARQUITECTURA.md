@@ -1677,6 +1677,24 @@ satisfies escalar conserva el hecho del literal y comprueba su
 contrato. Las formas ambiguas continúan diferidas. La inferencia
 no pretende validar todos los operandos de JS o TS.
 
+### 2.56 Auditoría de cierre del bloque I.5 (I.5.Q)
+
+La matriz de I.4.I se conserva; se añade un corpus de 44 tipos
+especializados y 1936 relaciones ordenadas, contrastadas con
+TypeScript 7.0.2. El contrato de cierre exige un modelo inmutable
+con IDs/aristas cerrados, ligaduras infer y recursivas coherentes,
+especializaciones canónicas, referencias y diagnósticos de origen
+y repetibilidad entre API, CLI y grafo semántico.
+
+El ejemplo integrado separa módulos de tipo y ejecución: tres
+semánticos y dos emitidos. Se comprueba que el checker optativo
+no bloquea el pipeline histórico, mientras los límites explícitos
+de target producen diagnóstico Codegen. Los mapas V3 se validan
+con errores reales de Node tras downlevel. El verificador local
+prueba el tarball instalado y el LSP extraído del VSIX, sin
+dependencias de ejecución de TypeScript ni publicación automática.
+Las fronteras pendientes se registran en compatibility/AUDIT-I5Q.md.
+
 ## 3. Estructura del Repositorio
 
 ```text

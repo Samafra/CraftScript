@@ -154,3 +154,28 @@ it('I.5.P: resultados de expresiones primitivas, satisfies escalar y contraste T
   const q=c.checkTypesProject(file,new Map([[file,uncertain]]));
   for(const name of ['unknown','mixed','different'])assert.equal(q.types[q.modules[0].symbols.find(s=>s.name===name)!.typeId].kind,'deferred');
 }));
+
+it('I.5.Q: downlevel ES2020 conserva identidad de referencia, nombre inferido y mapa de error',()=>fixture(dir=>{
+  const original=join(dir,'entrada.csc'),output=join(dir,'salida.mjs');
+  const source=[
+    '// comentario con Unicode: 😀',
+    'let outer=0;',
+    'function f(outer:number){return outer ||= 1_000;}',
+    'let named:(()=>number)|undefined;',
+    'named ??= ()=>42;',
+    'console.log(JSON.stringify([f(0),f(7),outer,named.name]));',
+    'outer ||= (()=>{',
+    '  throw new Error("mapa I.5.Q");',
+    '})();',
+  ].join('\r\n');
+  writeFileSync(original,source);
+  const low=emitTypeScriptSource(source,original,{target:'es2020',outputFile:output});
+  assert.deepEqual(low.map.sourcesContent,[source]);
+  writeFileSync(output,low.code+'//# sourceMappingURL=salida.mjs.map\n');
+  writeFileSync(output+'.map',JSON.stringify(low.map));
+  const child=spawnSync(process.execPath,['--enable-source-maps',output],{env,encoding:'utf8',timeout:10000});
+  assert.ifError(child.error);assert.equal(child.status,1);
+  assert.deepEqual(JSON.parse(child.stdout),[1000,7,0,'named']);
+  assert.ok(child.stderr.includes(original+':8:'),child.stderr);
+  assert.ok(child.stderr.includes('Error: mapa I.5.Q'),child.stderr);
+}));

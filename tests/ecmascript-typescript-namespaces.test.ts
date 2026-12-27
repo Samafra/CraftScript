@@ -9,7 +9,7 @@ import { createCompatibleCompiler, emitEcmaProgram, emitEcmaSource, emitTypeScri
 
 const path=resolve('virtual','namespaces.csc');
 function execute(source:string):string {
-  const child=spawnSync(process.execPath,['--input-type=module','-'],{input:source,encoding:'utf8',timeout:10000});
+  const child=spawnSync(process.execPath,['--input-type=module','-'],{input:source,encoding:'utf8',timeout:10000,env:{...process.env,FORCE_COLOR:'0'}});
   assert.ifError(child.error);assert.equal(child.status,0,child.stderr+'\n'+source);
   return child.stdout.trim();
 }

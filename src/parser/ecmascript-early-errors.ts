@@ -74,7 +74,7 @@ function moduleName(node: EcmaModuleName): string {
  * Se ejecuta después de concretar los patrones de cobertura. No es el
  * binder: no resuelve referencias ordinarias, módulos, tipos ni evalúa AST.
  */
-export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail, planTypeScriptEnums = false): ReadonlyMap<TsEnumDeclaration, EnumPlan> {
+export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail, planTypeScriptEnums = false, declarationFile = false): ReadonlyMap<TsEnumDeclaration, EnumPlan> {
   const root = scope('module', null);
   const enumPlans = new Map<TsEnumDeclaration, EnumPlan>();
   const exports = new Set<string>();
@@ -364,7 +364,7 @@ export function validateEcmaEarlyErrors(program: EcmaProgram, fail: Fail, planTy
   visitStatements(program.body, root);
   // Las referencias a exportaciones locales pueden ser adelantadas. No se
   // busca fuera del módulo ni se resuelve el contenido de un reexport.
-  for (const id of localExports) {
+  for (const id of declarationFile ? [] : localExports) {
     if (!root.lexical.has(id.name) && !root.vars.has(id.name)) {
       fail(id, 'Exportación local sin declaración: ' + id.name);
     }

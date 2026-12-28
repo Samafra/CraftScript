@@ -1,3 +1,4 @@
+import { isCompatibleDeclarationFile } from '../compiler/compatible-module-resolution.js';
 import { aliasKey, resolveQualifiedReferences, type ReferenceSeed, type ReferenceWork } from './compatible-qualified.js';
 import { bindCompatibleProgram } from './compatible-binder.js';
 import { parseCompatibleSource } from '../parser/ecmascript-parser.js';
@@ -205,7 +206,7 @@ export function resolveCompatibleProgram(program: EcmaProgram, filePath: string,
         if(node.declaration) walk(node.declaration);
         else if(!node.source) for(const spec of node.specifiers) {
           if(spec.local.kind==='Identifier') {
-            const typeOnly=node.typeOnly||spec.typeOnly;
+            const typeOnly=node.typeOnly||spec.typeOnly||isCompatibleDeclarationFile(filePath);
             record([spec.local],typeOnly?'any':'value',typeOnly?'type-export':'export');
           }
         }

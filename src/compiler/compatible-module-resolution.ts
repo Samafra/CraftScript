@@ -31,6 +31,17 @@ export function classifyCompatibleModule(importer: string, specifier: string,
   return Object.freeze({ kind: 'delegated', reason: 'unsupported' });
 }
 
+/** Extensiones de declaración explícitas y correspondencia JS → declaración.
+ * No se prueban índices, extensiones implícitas ni fuentes de implementación. */
+export function isCompatibleDeclarationFile(path: string): boolean {
+  return /\.d\.(?:ts|mts|cts)$/.test(path);
+}
+function declarationForJs(path: string): string | undefined {
+  if (path.endsWith('.mjs')) return path.slice(0,-4)+'.d.mts';
+  if (path.endsWith('.cjs')) return path.slice(0,-4)+'.d.cts';
+  if (path.endsWith('.js')) return path.slice(0,-3)+'.d.ts';
+}
+
 function safeSegment(segment: string): boolean {
   return /^[a-zA-Z0-9_.-]+$/.test(segment) && segment !== '.' && segment !== '..' && segment.toLowerCase() !== 'node_modules';
 }
@@ -72,7 +83,7 @@ function select(value: unknown, mode: CompatibleModuleMode, depth = 0): Selectio
   const accepted = new Set(['import', 'node', 'default', ...(mode === 'types' ? ['types'] : [])]);
   for (const key of keys) {
     // Estas condiciones dependen de la versión y configuración del runtime.
-    if (key === 'module-sync' || key === 'node-addons') return { kind: 'deferred' };
+    if (key === 'module-sync' || key === 'node-addons' || (mode === 'types' && key.startsWith('types@'))) return { kind: 'deferred' };
     if (!accepted.has(key)) continue;
     const result = select(value[key], mode, depth + 1);
     if (result.kind !== 'unmatched') return result;
@@ -111,8 +122,22 @@ export function resolveCompatibleModule(importerFile: string, specifier: string,
     return Object.freeze({ specifier, importer, mode, request, status, target, manifest, reason,
       consulted: Object.freeze([...consulted]) });
   }
+  function sourceExists(path: string): boolean {
+    return exists(path) && (host.isFile?.(path) ?? true);
+  }
+  if (mode === 'types' && !options.hasAttributes && /^\.\.?\//.test(specifier) &&
+      !/[%?#\\\x00-\x1f\x7f]/.test(specifier)) {
+    const path = resolve(dirname(importer), specifier);
+    if (isCompatibleDeclarationFile(path))
+      return sourceExists(path) ? finish('resolved', 'explicit-declaration', path) : finish('missing', 'declaration-not-found');
+    const candidate = declarationForJs(path);
+    if (candidate) {
+      if (sourceExists(candidate)) return finish('resolved', 'declaration-substitution', candidate);
+      if (request.kind !== 'local' || isCompatibleDeclarationFile(importer)) return finish('deferred', 'implicit-declaration-not-found');
+    }
+  }
   if (request.kind === 'delegated') return finish('deferred', request.reason);
-  if (request.kind === 'local') return exists(request.path) && (host.isFile?.(request.path) ?? true) ? finish('resolved', 'explicit-local', request.path) : finish('missing', 'local-not-found');
+  if (request.kind === 'local') return sourceExists(request.path) ? finish('resolved', 'explicit-local', request.path) : finish('missing', 'local-not-found');
   function read(path: string): unknown {
     // Solo los errores de sintaxis JSON se clasifican; los errores del host
     // se propagan para no confundir permisos/lectura con paquete ausente.
@@ -158,7 +183,7 @@ export function resolveCompatibleModule(importerFile: string, specifier: string,
   else if (request.subpath !== '.') return finish('deferred', 'legacy-subpath');
   else if (mode === 'types' && Object.hasOwn(data, 'typesVersions')) return finish('deferred', 'types-versions');
   else {
-    const field = mode === 'runtime' ? 'main' : Object.hasOwn(data, 'types') ? 'types' : 'typings';
+    const field = mode === 'runtime' ? 'main' : Object.hasOwn(data, 'types') ? 'types' : Object.hasOwn(data, 'typings') ? 'typings' : 'main';
     if (!Object.hasOwn(data, field)) return finish('deferred', 'implicit-entry');
     selected = typeof data[field] === 'string' ? { kind: 'literal', value: data[field] } : { kind: 'invalid' };
   }
@@ -169,9 +194,13 @@ export function resolveCompatibleModule(importerFile: string, specifier: string,
   const relative = literal.startsWith('./') ? literal.slice(2) : literal;
   if ((exported && !literal.startsWith('./')) || !relative.split('/').every(safeSegment))
     return finish('invalid-manifest', 'unsafe-entry');
-  // No inferimos declaraciones a partir de JS ni certificamos CommonJS.
-  if (mode === 'types' ? !/\.d\.(?:ts|mts|cts)$/.test(relative) : !/\.(?:mjs|js|cjs)$/.test(relative))
-    return finish('deferred', 'unsupported-extension');
   const target = join(dirname(manifest), relative);
-  return exists(target) && (host.isFile?.(target) ?? true) ? finish('resolved', 'explicit-package-entry', target) : finish('missing', 'entry-not-found');
+  if (mode === 'types' && !isCompatibleDeclarationFile(target)) {
+    const candidate = declarationForJs(target);
+    if (candidate) return sourceExists(candidate) ? finish('resolved', 'declaration-substitution', candidate) :
+      finish('deferred', 'implicit-declaration-not-found');
+    return finish('deferred', 'unsupported-extension');
+  }
+  if (mode === 'runtime' && !/\.(?:mjs|js|cjs)$/.test(relative)) return finish('deferred', 'unsupported-extension');
+  return sourceExists(target) ? finish('resolved', 'explicit-package-entry', target) : finish('missing', 'entry-not-found');
 }

@@ -476,7 +476,10 @@ cambio los haga necesarios.
 - **I.6.A — Contratos del resolvedor:** clasificación sin IO, consulta
   explícita de paquetes instalados, exports exactos, condiciones ordenadas
   y entradas de tipos separadas. El grafo histórico conserva delegación.
-- Próximo **I.6.B:** ampliar contratos de resolución y conectar entradas
-  de declaraciones al grafo semántico con identidad y diagnósticos.
-  La carga de librerías, generación .d.ts y la interoperabilidad completa
-  se validarán en entregas agrupadas posteriores de I.6.
+- **I.6.B — Declaraciones externas:** parser ambiental independiente,
+  resolución relativa y sustitución JS→declaración acotada, grafo y
+  checker optativos, diagnósticos y CLI. No se carga JS externo.
+- Próximo **I.6.C — Resolución ampliada y bibliotecas de tipos:** ampliar
+  selección de dependencias y tipos globales/estándar; generación .d.ts,
+  consumo cruzado e interoperabilidad se validarán en entregas agrupadas
+  posteriores de I.6.

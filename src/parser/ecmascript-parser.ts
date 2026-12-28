@@ -130,13 +130,13 @@ export class EcmaParser {
   private trailingTypeParameterComma = new WeakSet<TsTypeParameterList>();
   private untypedReturnInConditional = false;
 
-  constructor(source: string, filePath: string, private readonly typescript = false) {
+  constructor(source: string, filePath: string, private readonly typescript = false, private readonly declarationFile = false) {
     this.path = resolve(filePath);
     this.scanner = createContextualScanner(source, this.path);
   }
 
   parse(): EcmaProgram {
-    const body: EcmaStatement[] = [];
+    const body: EcmaStatement[] = this.declarationFile ? this.ambientStatements(true, true) : [];
     while (!this.at(T.EOF)) body.push(this.statement(true, true));
     const eof = this.take();
     // Un objeto de cobertura puede contener una abreviatura con default
@@ -145,7 +145,7 @@ export class EcmaParser {
     this.validatePrivateUses();
     const program = this.node('Program', { start: 0, end: 0, line: 1, column: 1, endLine: 1, endColumn: 1 },
       { sourceType: 'module' as const, body }, eof);
-    validateEcmaEarlyErrors(program, (at, message) => this.error(at, message), this.hasEnums);
+    validateEcmaEarlyErrors(program, (at, message) => this.error(at, message), this.hasEnums, this.declarationFile);
     const namespacePlan = this.hasNamespaces ? planNamespaces(program, (at,message)=>this.error(at,message)) : undefined;
     if (this.hasLegacyAliases) validateLegacyAliases(program, namespacePlan, (at,message)=>this.error(at,message));
     return program;
@@ -836,16 +836,28 @@ export class EcmaParser {
    * y cláusulas de exportación se conservan como sintaxis, nunca se ejecutan. */
   private ambientBlock(externalModule = false):EcmaBlock {
     const first=this.expect(T.LBRACE,"Se esperaba '{' en cuerpo ambiental");
+    const body=this.ambientStatements(externalModule);
+    this.take();
+    return this.node('BlockStatement',first,{body});
+  }
+
+  /** La misma gramática de firmas ambientales se usa en archivos .d.*,
+   * pero no se fabrica un namespace ni se alteran los rangos originales. */
+  private ambientStatements(externalModule: boolean, file = false):EcmaStatement[] {
     const body:EcmaStatement[]=[];
     const outer=this.inNamespaceBody;
-    this.inNamespaceBody=true;
+    this.inNamespaceBody=!file;
     try {
-      while (!this.at(T.RBRACE)) {
+      while (!(file?this.at(T.EOF):this.at(T.RBRACE))) {
         const start=this.peek();
         if (this.match(T.SEMICOLON)) {body.push(this.node('EmptyStatement',start,{}));continue;}
-        if (this.startsImportEquals()) {body.push(this.importEquals(start,false,true,externalModule));continue;}
+        if (this.startsImportEquals()) {
+          if(file) this.error(start,'import = en archivos de declaración requiere interoperabilidad legacy');
+          body.push(this.importEquals(start,false,true,externalModule));continue;
+        }
         if (this.isWord('import')) {body.push(this.importDeclaration());continue;}
         if (this.isWord('export') && this.following().type===T.ASSIGN) {
+          if (file) this.error(start,'export = ambiental requiere interoperabilidad legacy en un archivo de declaraciones');
           if (!externalModule) this.error(start,'export = ambiental solo se admite en un módulo de nombre literal');
           this.take();this.take();
           const target=this.legacyEntityName();
@@ -853,20 +865,24 @@ export class EcmaParser {
           body.push(this.node('TsExportAssignment',start,{target,ambient:true as const}));
           continue;
         }
-        // Reusar la gramática ESM para las cláusulas ambientales. No
-        // introducir declaraciones de ejecución ni sus bindings.
         if (this.isWord('export') && ([T.LBRACE,T.STAR].includes(this.following().type) ||
           (this.following().raw==='type'&&[T.LBRACE,T.STAR].includes(this.following(2).type)))) {
           this.inNamespaceBody=false;
-          try {body.push(this.exportDeclaration());} finally {this.inNamespaceBody=true;}
+          try {body.push(this.exportDeclaration());} finally {this.inNamespaceBody=!file;}
           continue;
         }
         const exported=this.optionalWord('export');
-        if(exported && this.startsImportEquals()) {body.push(this.importEquals(start,true,true,externalModule));continue;}
+        if(exported && this.startsImportEquals()) {
+          if(file) this.error(start,'import = en archivos de declaración requiere interoperabilidad legacy');
+          body.push(this.importEquals(start,true,true,externalModule));continue;
+        }
         const defaultExport=exported&&this.optionalWord('default');
-        this.optionalWord('declare');
+        const declared=this.optionalWord('declare');
         if (this.isWord('type')&&!defaultExport) {body.push(this.typeAlias(start,exported));continue;}
         if (this.isWord('interface')) {body.push(this.interfaceDeclaration(start,exported,defaultExport));continue;}
+        if(file&&!exported&&!declared) this.error(start,'La declaración de valor necesita export o declare');
+        if(file&&(this.isWord('global')||(this.isWord('module')&&this.following().type===T.STRING)))
+          this.error(start,'La ampliación global o de módulo ambiental se reserva para una fase posterior');
         if (this.startsNamespace()&&!defaultExport) {body.push(this.namespaceDeclaration(start,exported,true));continue;}
         if (!['let','const','var','function','class','abstract','enum'].includes(this.peek().raw) ||
           (defaultExport&&!['function','class','abstract'].includes(this.peek().raw))) {
@@ -879,8 +895,9 @@ export class EcmaParser {
       if(assignments.length && body.some(s=>s.kind!=='TsExportAssignment' &&
         (s.kind==='ExportNamedDeclaration'||s.kind==='ExportAllDeclaration'||s.kind==='ExportDefaultDeclaration'||
           ('exported' in s && s.exported)))) this.error(assignments[0],'export = no puede combinarse con otras exportaciones explícitas');
-      this.take();
-      return this.node('BlockStatement',first,{body});
+      if(file&&!body.some(s=>s.kind==='ImportDeclaration'||s.kind==='ExportNamedDeclaration'||s.kind==='ExportAllDeclaration'||
+        ('exported' in s&&s.exported))) this.error(this.peek(),'El archivo de declaraciones debe ser un módulo explícito; globales aún no soportados');
+      return body;
     } finally {this.inNamespaceBody=outer;}
   }
 
@@ -2970,4 +2987,17 @@ export function parseTypeScriptSource(source: string, filePath: string): EcmaPro
  * propiedad del enlazador mantienen la gramática ECMAScript estricta. */
 export function parseCompatibleSource(source: string, filePath: string): EcmaProgram {
   return extname(filePath) === '.csc' ? parseTypeScriptSource(source, filePath) : parseEcmaSource(source, filePath);
+}
+
+/** Entrada separada: nunca se usa desde el parser de ejecución. */
+export function parseCompatibleDeclarationSource(source: string, filePath: string): EcmaProgram {
+  // Las referencias triples no pueden perderse como comentarios sin cargar
+  // su contrato; las directivas de librerías/globales quedan fuera de I.6.B.
+  const directive=/^[ \t]*\/\/\/[ \t]*<reference\b/m.exec(source);
+  if(directive) {
+    const error=new CraftError('Parser','Las referencias triples de declaraciones todavía no se resuelven',
+      source.slice(0,directive.index).split(/\r\n|\r|\n/).length,1);
+    error.filePath=resolve(filePath);throw error;
+  }
+  return new EcmaParser(source,filePath,true,true).parse();
 }

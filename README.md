@@ -2210,10 +2210,44 @@ motivo, consultas de existencia y un estado inmutable: resolved, missing,
 blocked, deferred o invalid-manifest. Resolved identifica un contrato
 explícito existente, no garantiza que el módulo pueda ejecutarse ni que
 sus declaraciones sean válidas. Las condiciones dependientes del runtime,
-patrones, arrays, imports #, sustitución de extensiones, @types y
+patrones, arrays, imports #, @types y
 typesVersions sin exports se difieren. El host es inyectable y no hay
 caché persistente ni acceso a red. No se altera la emisión, el CLI, Vite,
 LSP ni la delegación de dependencias externas del checker histórico.
+
+
+### Declaraciones externas (I.6.B)
+
+El opt-in permite consumir módulos explícitos de declaración sin ejecutar
+ni incorporar código de dependencias al grafo de emisión:
+
+```bash
+craftc check src/main.csc --types --external-declarations
+craftc check src/main.csc --semantic-project --external-declarations
+```
+
+Por API: `compiler.checkTypesProject(entry, overrides, {externalDeclarations:true})`.
+El parser independiente `parseCompatibleDeclarationSource` produce rangos
+originales, firmas ambientales, interfaces, aliases, clases y namespaces
+ambientales admitidos; no interpreta cuerpos ejecutables. El checker
+puede comprobar contratos tipados de imports nominales, reexports y
+consultas import()/typeof. En el grafo semántico se identifica cada
+declaración por archivo y su petición conserva `moduleResolution`.
+
+Se aceptan .d.ts/.d.mts/.d.cts explícitos y la correspondencia
+.js→.d.ts, .mjs→.d.mts, .cjs→.d.cts cuando existe el candidato.
+Las fuentes locales .csc/.mjs existentes siguen teniendo prioridad; desde
+una declaración solo se cargan otras declaraciones. Los contratos
+explícitos ausentes, bloqueados o inválidos tienen diagnóstico localizado;
+sin contrato conocido se conserva el diferimiento (p. ej. @types).
+Los alias físicos duplicados conservan el rechazo del grafo anterior.
+
+**Límites:** sin glob/patrones, rutas implícitas sin extensión, referencias
+triples, librerías globales, ampliaciones de módulos, export =, import =
+de nivel de archivo, default ambiental anónimo o export default de una
+expresión/identificador. No se certifica todo el checker de TypeScript,
+la inferencia externa de JavaScript ni CommonJS. La opción no altera
+run/build, check histórico, Vite o LSP, ni realiza descarga de paquetes.
 
 
 ## Configuración de proyectos y diagnósticos (I.1.B)

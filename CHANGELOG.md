@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.6.B: carga optativa de declaraciones externas .d.ts/.d.mts/.d.cts en el grafo semántico y checker, parser ambiental separado, sustitución JS→declaración, reexports e identidad, diagnósticos de contrato y CLI --external-declarations; sin cambios de emisión ni carga de JS. Contraste Node/TypeScript y paquete instalado.
+
 - I.6.A: resolvedor opt-in de contratos de módulos, clasificación compartida, búsqueda ascendente de paquetes, autorreferencia, exports exactos y condicionales, rutas independientes runtime/declaraciones y resultados conservadores. API pública y contraste Node/TypeScript; sin activar la carga semántica externa.
 
 - I.5.Q: auditoría de cierre del checker avanzado, matriz diferencial de 1936 relaciones, composición entre módulos, mapa de downlevel, fixtures de paquetes y registro explícito de límites pendientes.

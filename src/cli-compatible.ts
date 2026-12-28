@@ -26,6 +26,7 @@ interface CommandOptions {
   showSemanticProject: boolean;
   showTypes: boolean;
   strictLocal: boolean;
+  externalDeclarations: boolean;
   includeMap: boolean;
 }
 
@@ -273,12 +274,12 @@ export function runCompatibleCommand(options: CommandOptions): number {
   const compiler = createCompatibleCompiler({ target: options.config.target, host: createCompatibleProjectHost(options.filePath, { configFile: options.configFile, target: options.config.target }) });
   if (options.command === 'check') {
     if(options.showTypes) {
-      const {entryPath,types,modules,diagnostics}=compiler.checkTypesProject(options.filePath,undefined,{strictLocal:options.strictLocal});
+      const {entryPath,types,modules,diagnostics}=compiler.checkTypesProject(options.filePath,undefined,{strictLocal:options.strictLocal,externalDeclarations:options.externalDeclarations});
       console.log(JSON.stringify({entryPath,types,modules,diagnostics},null,2));
       return diagnostics.length?1:0;
     }
     if(options.showSemanticProject) {
-      const graph=compiler.resolveProject(options.filePath,undefined,{strictLocal:options.strictLocal});
+      const graph=compiler.resolveProject(options.filePath,undefined,{strictLocal:options.strictLocal,externalDeclarations:options.externalDeclarations});
       console.log(JSON.stringify(graph,null,2));
       return graph.diagnostics.length?1:0;
     }

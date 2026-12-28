@@ -5,7 +5,7 @@ import type { SemanticModule, SemanticProject, SemanticResolution, SemanticUse }
 import type { CompatibleCompilerHost } from '../compiler/compatible-host.js';
 import type { EcmaNode, EcmaCatchClause, EcmaRange, EcmaLiteral, EcmaVariableDeclarator, EcmaVariableDeclaration,
   EcmaExpression, EcmaAssignment, EcmaParameter, EcmaExportDefaultDeclaration, EcmaArray, EcmaObject, EcmaMember, EcmaDefaultFunctionDeclaration, EcmaFunctionExpression, EcmaArrow, EcmaCall, EcmaNewExpression, EcmaReturn, EcmaDefaultClassDeclaration, EcmaClassExpression, EcmaMethodDefinition, EcmaPropertyDefinition } from '../parser/ecmascript-ast.js';
-import type { TsType, TsTypeQuery, TsIndexedAccessType, TsTypeAliasDeclaration, TsTypeAnnotation, TsAmbientVariable, TsSignatureParameter, TsSatisfiesExpression, TsInterfaceDeclaration, TsPropertyKey, TsSignature, TsConstructorType, TsAmbientFunctionDeclaration, TsMethodSignature, TsAmbientClassDeclaration, TsClassMethodSignature, TsTypePredicate, TsTypeParameter, TsTypeParameterList, TsTypeArgumentList, TsFunctionOverloadDeclaration, TsClassMethodOverload } from '../parser/typescript-ast.js';
+import type { TsType, TsTypeQuery, TsIndexedAccessType, TsTypeAliasDeclaration, TsTypeAnnotation, TsAmbientVariable, TsAmbientVariableDeclaration, TsSignatureParameter, TsSatisfiesExpression, TsInterfaceDeclaration, TsPropertyKey, TsSignature, TsConstructorType, TsAmbientFunctionDeclaration, TsMethodSignature, TsAmbientClassDeclaration, TsClassMethodSignature, TsTypePredicate, TsTypeParameter, TsTypeParameterList, TsTypeArgumentList, TsFunctionOverloadDeclaration, TsClassMethodOverload } from '../parser/typescript-ast.js';
 import type { CompatibleTypeProject, CompatibleTypedModule, CompatibleTypeFact, CompatibleNodeType, CompatibleSymbolType,
   CompatibleTypeDiagnostic, CompatibleTypeOptions, CompatibleDeferredReason, CompatibleProperty, CompatibleCallDiagnostic, CompatibleSignatureType, CompatibleClassDiagnostic, CompatibleClassMember, CompatibleMemberVisibility, CompatibleSignatureParameter, CompatibleClassConstructorType, CompatiblePredicate, CompatibleGenericDiagnostic, CompatibleIndexDiagnostic, CompatibleGenericType } from './compatible-type-model.js';
 import { buildCompatibleFlow, refineCompatibleFlow, flowTargets, type FlowContract } from './compatible-flow.js';
@@ -458,7 +458,13 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
         table.keyword(p.asserts?'void':'boolean'),method,false,predicate));
     });
   }
-  function flowPlan(unit:Unit,n:EcmaNode,binding:Task):Plan {
+  function flowPlan(unit:Unit,n:EcmaNode,binding:Task,use?:SemanticUse):Plan {
+    const target=use?.resolution.target,owner=unit.positions.get(n)?.owner;
+    // Un contrato importado no tiene inicializador local. En flujo lineal
+    // se usa su anotación; con ramas o assertions no se inventa una
+    // precisión que este CFG todavía no puede demostrar.
+    if(target&&units.get(target.filePath)?.module.declarationFile&&owner&&
+      !unit.flowOwners.has(owner)&&!hasAssertions) return follow(binding,staticFact);
     const state=unit.flow.uses.get(n),keys=flowTargets(state);
     const targets=keys.map(key=>unit.flow.targets.get(key)!);
     return gather([binding,...targets.map(t=>nodeTask(unit,t.node,'expression'))],facts=>{
@@ -993,7 +999,7 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
         }
         if(n.kind==='MemberExpression'&&(!use||use.resolution.status==='deferred-member'))return memberPlan(unit,n);
         const plan=reference(unit,use,'value');
-        return 'dependencies' in plan?flowPlan(unit,n,plan.dependencies[0]):plan;
+        return 'dependencies' in plan?flowPlan(unit,n,plan.dependencies[0],use):plan;
       }
       case 'ConditionalExpression':return gather([nodeTask(unit,n.consequent,'expression'),nodeTask(unit,n.alternate,'expression')],([a,b])=>{
         // Los brazos ya leen sus propios hechos de flujo. No ensanchar
@@ -1256,7 +1262,11 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
       register(unit,n.id,()=>interfacePlan(unit,n));
     } else if(node.kind==='TsAmbientVariable') {
       const n=cast<TsAmbientVariable>(node);
-      register(unit,n.id,()=>follow(nodeTask(unit,n.typeAnnotation,'annotation'),f=>known(f)?table.fact(f.typeId,false,true):f));
+      // Un const declarado en un contrato externo tiene un tipo fijo.
+      // No deducimos un inicializador; un literal anotado sí es conocido.
+      const fixed=unit.module.declarationFile&&parent?.kind==='TsAmbientVariableDeclaration'&&
+        cast<TsAmbientVariableDeclaration>(parent).declarationKind==='const';
+      register(unit,n.id,()=>follow(nodeTask(unit,n.typeAnnotation,'annotation'),f=>known(f)?table.fact(f.typeId,false,!fixed||mayNarrow(f)):f));
     } else if(classes.has(node.kind)) {
       const n=cast<ClassNode>(node),pair=classTasks(unit,n);
       if(n.id||n.kind!=='ClassExpression')register(unit,n.id??n,()=>follow(pair.constructor),pair.instance);

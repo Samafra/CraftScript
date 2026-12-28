@@ -1,4 +1,5 @@
 import type { EcmaNode, EcmaProgram, EcmaRange } from '../parser/ecmascript-ast.js';
+import type { CompatibleModuleResolution } from '../compiler/compatible-module-resolution.js';
 import type { CompilerDiagnostic } from '../compiler/diagnostics.js';
 import type { BinderSpace, BinderSymbolId } from './model.js';
 import type { CompatibleResolution, ReferenceOptions, ReferenceRole, ReferenceSpace } from './reference-model.js';
@@ -7,8 +8,10 @@ export interface SemanticRequest {
   readonly id: number;
   readonly kind: 'import' | 'reexport' | 'import-type';
   readonly specifier: string;
-  /** Política I.2: solo relativos explícitos .csc/.mjs sin atributos. */
+  /** Grafo semántico: local histórico o declaración externa optativa. */
   readonly target: string | null;
+  /** Presente si I.6.B consultó el resolvedor de declaraciones. */
+  readonly moduleResolution?: CompatibleModuleResolution;
   readonly typeOnly: boolean;
   readonly range: Readonly<EcmaRange>;
 }
@@ -75,16 +78,20 @@ export interface SemanticImportType extends SemanticUse {
 export interface SemanticDiagnostic extends CompilerDiagnostic {
   readonly code: 'SEMANTIC_MODULE_NOT_FOUND' | 'SEMANTIC_EXPORT_MISSING' | 'SEMANTIC_EXPORT_AMBIGUOUS' |
     'SEMANTIC_EXPORT_CYCLE' | 'SEMANTIC_VALUE_REQUIRED' | 'SEMANTIC_REFERENCE_WRONG_SPACE' |
-    'SEMANTIC_MEMBER_MISSING' | 'SEMANTIC_MEMBER_PRIVATE';
+    'SEMANTIC_MEMBER_MISSING' | 'SEMANTIC_MEMBER_PRIVATE' | 'SEMANTIC_DECLARATION_RESOLUTION';
   readonly phase: 'ModuleLinker';
   readonly filePath: string;
   readonly line: number;
   readonly column: number;
   readonly range: Readonly<EcmaRange>;
 }
-export type SemanticProjectOptions = ReferenceOptions;
+export interface SemanticProjectOptions extends ReferenceOptions {
+  /** Opt-in: contratos .d.ts/.d.mts/.d.cts sin incorporarlos al runtime. */
+  readonly externalDeclarations?: boolean;
+}
 export interface SemanticModule {
   readonly filePath: string;
+  readonly declarationFile?: true;
   readonly ast: EcmaProgram;
   readonly binding: CompatibleResolution;
   readonly requests: readonly SemanticRequest[];

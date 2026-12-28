@@ -19,6 +19,7 @@ export function createCompatibleProjectHost(entryFile: string, options: Omit<Pro
   return {
     fileExists: path => host.fileExists(path),
     readFile: path => host.readFile(path),
+    ...(host.isFile ? { isFile: (path: string) => host.isFile!(path) } : {}),
     ...(host.canonicalPath ? { canonicalPath: (path: string) => host.canonicalPath!(path) } : {}),
     checkModule(path) {
       host.checkModule?.(path);

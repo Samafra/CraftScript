@@ -120,7 +120,7 @@ export function resolveCompatibleProject(entryFile:string,host:CompatibleCompile
     diagnostics.push(...rec.binding.diagnostics);
     const imports:SemanticImport[]=rec.imports.map(i=>{
       const initial=links.resolveRemote(i.request,i.name,i.typeOnly,{kind:'import',filePath:rec.filePath,symbolId:i.symbolId});
-      const resolution=checkNamed(rec,i.at,i.name??'*',initial,!i.typeOnly);
+      const resolution=checkNamed(rec,i.at,i.name??'*',initial,!i.typeOnly&&!rec.declarationFile);
       return Object.freeze({symbolId:i.symbolId,declarationIndex:i.declarationIndex,requestId:i.request.id,
         importedName:i.name,typeOnly:i.typeOnly,resolution});
     });
@@ -130,7 +130,7 @@ export function resolveCompatibleProject(entryFile:string,host:CompatibleCompile
       // nominales se verifican bajo verbatimModuleSyntax.
       if(entry.kind==='symbol'&&!entry.clause) continue;
       if(entry.kind==='remote'&&entry.name===null) continue;
-      checkNamed(rec,entry.at,name,links.resolveEntry(rec,name,entry),!entry.typeOnly);
+      checkNamed(rec,entry.at,name,links.resolveEntry(rec,name,entry),!entry.typeOnly&&!rec.declarationFile);
     }
     const exports=links.exportedNames(rec.filePath).map(name=>Object.freeze({name,resolution:links.resolveExport(rec.filePath,name)}));
     const references=rec.binding.references.map(ref=>reference(rec,ref));
@@ -157,7 +157,7 @@ export function resolveCompatibleProject(entryFile:string,host:CompatibleCompile
       const item:SemanticImportType=Object.freeze({requestId:request.id,path:Object.freeze(names),range:range(node),
         isTypeOf:node.isTypeOf,...result.use});byImportType.set(node,item);return item;
     });
-    const module:SemanticModule=Object.freeze({filePath:rec.filePath,ast:rec.ast,binding:rec.binding,
+    const module:SemanticModule=Object.freeze({filePath:rec.filePath,...(rec.declarationFile?{declarationFile:true as const}:{}),ast:rec.ast,binding:rec.binding,
       requests:Object.freeze(rec.requests),imports:Object.freeze(imports),exports:Object.freeze(exports),
       references:Object.freeze(references),importTypes:Object.freeze(importTypes),
       referenceOf(node:EcmaNode) {const ref=rec.binding.referenceOf(node);return ref?references[ref.id]:undefined;},

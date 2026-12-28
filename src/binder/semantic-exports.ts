@@ -1,7 +1,7 @@
 import type { BinderSpace, BinderSymbol } from './model.js';
 import type { ReferenceSpace } from './reference-model.js';
 import type { SemanticNamespaceTarget, SemanticResolution, SemanticStatus, SemanticSymbolTarget, SemanticTarget } from './semantic-model.js';
-import { own, spaces, type ExportEntry, type Record, type Request } from './semantic-graph.js';
+import { declarationResolutionError, own, spaces, type ExportEntry, type Record, type Request } from './semantic-graph.js';
 
 type Query = {kind:'export';filePath:string;name:string;typeOnly:boolean} |
   {kind:'symbol';filePath:string;symbolId:number;indices?:readonly number[];typeOnly:boolean};
@@ -49,7 +49,7 @@ export function restrictTarget(target:SemanticTarget,typeOnly:boolean):SemanticT
 export function createSemanticExports(records:ReadonlyMap<string,Record>,missing:ReadonlySet<string>) {
   const cache=new Map<string,SemanticResolution>();
   function requestStatus(request:Request):SemanticStatus|undefined {
-    if(request.target===null) return 'deferred-external';
+    if(request.target===null) return declarationResolutionError(request.moduleResolution)?'missing-module':'deferred-external';
     if(missing.has(request.target)||!records.has(request.target)) return 'missing-module';
   }
   type Start={query?:Query;result?:SemanticResolution};

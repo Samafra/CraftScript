@@ -43,6 +43,7 @@ Opciones:
   --references       Emite referencias locales JSON (check compatible, solo entrada)
   --semantic-project Emite enlace semántico JSON (check compatible, grafo local)
   --types            Emite modelo y diagnósticos de tipos JSON (check compatible)
+  --external-declarations  Carga contratos .d.ts explícitos (--semantic-project o --types)
   --strict-local     Diagnostica nombres no ligados (--references, --semantic-project o --types)
   -h, --help         Muestra esta ayuda
   -v, --version      Muestra la versión
@@ -167,6 +168,7 @@ function main(): void {
   let showSemanticProject = false;
   let showTypes = false;
   let strictLocal = false;
+  let externalDeclarations = false;
   let includeMap = true;
   let checkFormat = false;
 
@@ -192,6 +194,8 @@ function main(): void {
       showSemanticProject = true;
     } else if (arg === '--types' && command === 'check') {
       showTypes = true;
+    } else if (arg === '--external-declarations' && command === 'check') {
+      externalDeclarations = true;
     } else if (arg === '--strict-local' && command === 'check') {
       strictLocal = true;
     } else if (arg === '--ast') {
@@ -244,6 +248,10 @@ function main(): void {
     console.error("Error: '--types' es incompatible con '--symbols', '--references', '--semantic-project', '--ast' y '--diagnostics-json'.");
     process.exit(1);
   }
+  if (externalDeclarations && !showSemanticProject && !showTypes) {
+    console.error("Error: '--external-declarations' requiere '--semantic-project' o '--types'.");
+    process.exit(1);
+  }
   if (strictLocal && !showReferences && !showSemanticProject && !showTypes) {
     console.error("Error: '--strict-local' requiere '--references', '--semantic-project' o '--types'.");
     process.exit(1);
@@ -253,7 +261,7 @@ function main(): void {
     const config = loadProjectConfig(filePath, { configFile });
     if (config.profile === 'compatible') {
       process.exitCode = runCompatibleCommand({ command, filePath, config, configFile, outOption,
-        diagnosticsJson, showAst, showSymbols, showReferences, showSemanticProject, showTypes, strictLocal, includeMap });
+        diagnosticsJson, showAst, showSymbols, showReferences, showSemanticProject, showTypes, strictLocal, externalDeclarations, includeMap });
       return;
     }
     if (showSymbols || showReferences || showSemanticProject || showTypes) {

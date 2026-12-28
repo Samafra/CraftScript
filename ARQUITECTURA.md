@@ -2676,3 +2676,34 @@ No se afirma paridad NodeNext/Bundler ni se carga .d.ts todavía. Las
 rutas .js/.cjs son contratos, no selección de backend CJS; la resolución
 real de ejecución sigue en Node/Vite. I.6.B conectará el resolvedor
 de declaraciones con el grafo semántico.
+
+## I.6.B — Declaraciones en el grafo semántico
+
+`externalDeclarations` amplía exclusivamente SemanticProjectOptions y,
+por composición, CompatibleTypeOptions. La CLI requiere --types o
+--semantic-project junto a --external-declarations. Los hosts virtuales
+y overrides participan también en la resolución de manifiestos; la
+caché de peticiones pertenece a una carga del grafo. El resolvedor
+declarativo prueba la correspondencia de tres extensiones JS sin abrir
+implementaciones; no modifica el linker de ejecución. Se conserva la
+política de identidad física y comparación del destino desde el origen
+físico, aun para resoluciones de paquetes.
+
+La entrada parseCompatibleDeclarationSource reutiliza las sentencias
+ambientales del parser sin envolverlas ni cambiar offsets. No aplica
+la comprobación de existencia de bindings ESM de emisión a cláusulas
+locales de un .d.*; binder y grafo comprueban su destino en valor/tipo/
+namespace, incluido el caso de export {T} dentro de una declaración.
+Las firmas sin cuerpo representan contratos, no sobrecargas runtime.
+Los valores ambientales conservan su tipo anotado; el análisis lineal
+de una referencia a un contrato conocido usa ese tipo y en flujo
+complejo mantiene el diferimiento conservador.
+
+El snapshot marca declarationFile y conserva moduleResolution por
+petición externa consultada. Un contrato explícito bloqueado, inválido
+o ausente produce SEMANTIC_DECLARATION_RESOLUTION en la petición.
+Paquetes no encontrados y candidatos implícitos ausentes se difieren
+porque pueden depender de @types y reglas posteriores. Errores
+de lectura y sintaxis no se silencian. Las librerías globales y
+referencias triples se rechazan explícitamente en esta etapa; no hay
+emisión .d.ts ni backend CommonJS. I.6.C ampliará contratos y librerías.

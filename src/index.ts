@@ -54,3 +54,6 @@ export type * from './checker/compatible-type-model.js';
 // I.6.A: inspección opt-in de contratos de resolución de módulos.
 export { classifyCompatibleModule, resolveCompatibleModule } from './compiler/compatible-module-resolution.js';
 export type * from './compiler/compatible-module-resolution.js';
+
+// I.6.B: gramática de declaraciones separada de la emisión.
+export { parseCompatibleDeclarationSource } from './parser/ecmascript-parser.js';

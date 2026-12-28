@@ -2651,3 +2651,28 @@ se implementan en I.0; no se declara un porcentaje de paridad.
 La fase I.1 modularizará la API y establecerá la selección de perfil
 sin cambiar el comportamiento nativo. H.4.B pasa al bloque de
 compatibilidad JS (I.2). No se altera la candidata 1.2.0.
+
+## I.6.A — Contrato de resolución de módulos compatible
+
+El módulo `compiler/compatible-module-resolution.ts` separa la clasificación
+pura de specifiers de la inspección explícita de package.json. El linker
+y el grafo semántico reutilizan la clasificación para conservar la
+política local .csc/.mjs; los paquetes externos permanecen delegados.
+La consulta de contratos no carga AST ni ejecuta código de dependencias.
+
+El resolvedor recibe importador, modo runtime/types y CompilerHost.
+Inspecciona scope y node_modules ascendentes, sin saltar al paquete padre
+cuando existe un manifiesto más próximo. Los exports exactos prevalecen
+sobre main/types; las condiciones se recorren en orden de declaración.
+El resultado inmutable conserva specifier, ruta léxica, manifiesto,
+motivo y traza de consultas de existencia. El host opcional isFile
+distingue directorios; los fallos de lectura se propagan. No se oculta
+una alternativa no soportada tomando otra posterior. Rutas exportadas
+que navegan fuera del paquete o por node_modules quedan rechazadas;
+las rutas físicas de symlinks no se certifican en esta etapa.
+
+Las condiciones fijas son import/node/default y, solo en tipos, types.
+No se afirma paridad NodeNext/Bundler ni se carga .d.ts todavía. Las
+rutas .js/.cjs son contratos, no selección de backend CJS; la resolución
+real de ejecución sigue en Node/Vite. I.6.B conectará el resolvedor
+de declaraciones con el grafo semántico.

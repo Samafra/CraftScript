@@ -50,3 +50,7 @@ export type * from './binder/semantic-model.js';
 // I.4.E: tipos del perfil compatible, no activa el checker histórico.
 export { analyzeCompatibleTypes, checkCompatibleTypesProject } from './checker/compatible-type-checker.js';
 export type * from './checker/compatible-type-model.js';
+
+// I.6.A: inspección opt-in de contratos de resolución de módulos.
+export { classifyCompatibleModule, resolveCompatibleModule } from './compiler/compatible-module-resolution.js';
+export type * from './compiler/compatible-module-resolution.js';

@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
 /**
@@ -9,6 +9,8 @@ import { basename, dirname, join, resolve } from 'node:path';
 export interface CompilerHost {
   fileExists(filePath: string): boolean;
   readFile(filePath: string): string;
+  /** Opcional: distingue un archivo de un directorio para el resolvedor. */
+  isFile?(filePath: string): boolean;
   /** Identidad física opcional. Para un buffer nuevo, resolver el ancestro
    * existente sin exigir que el archivo se haya guardado. Un host virtual
    * puede omitirla y conservar la identidad léxica de sus rutas. */
@@ -38,6 +40,14 @@ export const nodeCompilerHost: CompilerHost = {
       lstatSync(filePath);
       return true;
     } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+      throw error;
+    }
+  },
+  isFile(filePath) {
+    try { return statSync(filePath).isFile(); }
+    catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === 'ENOENT' || code === 'ENOTDIR') return false;
       throw error;

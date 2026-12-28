@@ -456,7 +456,7 @@ de alias, JSX, const enum, decoradores, using y sobrecargas.
   acotados, intrínsecos de texto finito y contraste TS 7.0.2.
 - **I.5.O — Tipos recursivos, clases genéricas e inferencia avanzada:** recursión guardada directa, especialización de caras y bases, inferencia desde instancias y callbacks simples.
 - **I.5.P — Transformaciones, targets y capacidades pendientes:** selección explícita ES2020/ES2021/ES2022, separadores y asignaciones lógicas léxicas, fronteras de sintaxis localizada, expresiones primitivas y satisfies escalar.
-- **I.5.Q — Auditoría de cierre I.5:** matriz diferencial avanzada, invariantes integrados, mapas de downlevel, comprobación CLI/VSIX y [registro de límites](AUDIT-I5Q.md). Próxima propuesta: I.6.A — resolver de módulos compatible.
+- **I.5.Q — Auditoría de cierre I.5:** matriz diferencial avanzada, invariantes integrados, mapas de downlevel, comprobación CLI/VSIX y [registro de límites](AUDIT-I5Q.md).
 
 La selección de targets es incremental: la fusión de namespace con
 clase/función/enum, const enum, desestructuración exportada de
@@ -469,3 +469,14 @@ Desde I.5.N se agrupan entregas funcionales. Cada una exige compilación,
 regresiones completas y pruebas diferenciales específicas; el empaquetado
 y auditoría general se consolidan en el cierre de bloque o cuando un
 cambio los haga necesarios.
+
+
+### I.6 — Resolución, declaraciones y dependencias
+
+- **I.6.A — Contratos del resolvedor:** clasificación sin IO, consulta
+  explícita de paquetes instalados, exports exactos, condiciones ordenadas
+  y entradas de tipos separadas. El grafo histórico conserva delegación.
+- Próximo **I.6.B:** ampliar contratos de resolución y conectar entradas
+  de declaraciones al grafo semántico con identidad y diagnósticos.
+  La carga de librerías, generación .d.ts y la interoperabilidad completa
+  se validarán en entregas agrupadas posteriores de I.6.

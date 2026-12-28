@@ -2191,6 +2191,31 @@ El informe de alcance y restricciones está en
 1.2.0 son candidatos locales, no publicados. I.6 abordará la
 resolución de dependencias y declaraciones.
 
+### Resolución compatible de módulos (I.6.A)
+
+La API optativa inspecciona el contrato de un módulo sin ejecutarlo:
+
+```js
+import { resolveCompatibleModule } from 'craftscript';
+const runtime = resolveCompatibleModule('src/main.csc', 'mi-paquete', { mode: 'runtime' });
+const types = resolveCompatibleModule('src/main.csc', 'mi-paquete', { mode: 'types' });
+console.log(runtime.status, runtime.target, types.status, types.target);
+```
+
+La búsqueda usa el importador, el package.json más próximo y los
+node_modules ascendentes; distingue autorreferencia, paquetes con ámbito,
+subrutas exactas, condiciones import/node/default/types en orden y entradas
+legacy main/types/typings explícitas. Devuelve rutas léxicas, manifiesto,
+motivo, consultas de existencia y un estado inmutable: resolved, missing,
+blocked, deferred o invalid-manifest. Resolved identifica un contrato
+explícito existente, no garantiza que el módulo pueda ejecutarse ni que
+sus declaraciones sean válidas. Las condiciones dependientes del runtime,
+patrones, arrays, imports #, sustitución de extensiones, @types y
+typesVersions sin exports se difieren. El host es inyectable y no hay
+caché persistente ni acceso a red. No se altera la emisión, el CLI, Vite,
+LSP ni la delegación de dependencias externas del checker histórico.
+
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

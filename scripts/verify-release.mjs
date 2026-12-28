@@ -152,11 +152,18 @@ function smokeApi(install) {
   const script = join(install, 'api-check.mjs');
   writeFileSync(script, `
 import assert from 'node:assert/strict';
-import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram, resolveCompatibleProject, analyzeCompatibleTypes, checkCompatibleTypesProject,
+import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram, resolveCompatibleProject, analyzeCompatibleTypes, checkCompatibleTypesProject, classifyCompatibleModule, resolveCompatibleModule,
   CompilerProfileError, CraftError, formatCraftScript, scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType } from 'craftscript';
 import { resolve } from 'node:path';
 import { craftscriptVite } from 'craftscript/vite';
 assert.equal(craftscriptVite().name, 'craftscript');
+// I.6.A: el paquete instalado expone contratos diferentes de ejecución y tipos.
+const packageRuntime = resolveCompatibleModule(resolve('api-check.mjs'), 'craftscript', { mode: 'runtime' });
+const packageTypes = resolveCompatibleModule(resolve('api-check.mjs'), 'craftscript', { mode: 'types' });
+assert.equal(packageRuntime.target, resolve('node_modules/craftscript/build/index.js'));
+assert.equal(packageTypes.target, resolve('node_modules/craftscript/build/index.d.ts'));
+assert.equal(classifyCompatibleModule(resolve('api-check.mjs'), 'node:fs').kind, 'delegated');
+assert.equal(resolveCompatibleModule(resolve('api-check.mjs'), 'craftscript/private', { mode: 'runtime' }).status, 'blocked');
 const scanned = scanSource('0x2A === 4_2; 9007199254740993n', 'virtual.ts', 'compatible');
 assert.deepEqual(scanned.slice(0, -1).map(t => t.type),
   [TokenType.NUMBER, TokenType.STRICT_EQ, TokenType.NUMBER, TokenType.SEMICOLON, TokenType.BIGINT]);
@@ -520,7 +527,7 @@ process.stdout.write('API OK');
   // y verificación del paquete; no está instalado en el prefijo aislado.
   const typed = join(install, 'api-check.mts');
   writeFileSync(typed, `
-import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram, resolveCompatibleProject, analyzeCompatibleTypes, checkCompatibleTypesProject,
+import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram, resolveCompatibleProject, analyzeCompatibleTypes, checkCompatibleTypesProject, classifyCompatibleModule, resolveCompatibleModule,
   scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType, type ScannedToken,
   type CompatibleResolution, type BinderReference, type ReferenceOptions, type ReferenceTarget, type ReferenceSegment, type AliasResolution, type TargetStatus,
   type CompatibleTypeProject, type CompatibleType, type CompatibleTypedModule, type CompatibleNodeType, type CompatibleTypeOptions, type CompatibleAssignability, type CompatibleProperty, type CompatibleTupleElement, type CompatibleSignatureType, type CompatibleSignatureParameter, type CompatibleCallDiagnostic, type CompatibleClassInstanceType, type CompatibleClassConstructorType, type CompatibleClassMember, type CompatibleClassDiagnostic,
@@ -548,9 +555,13 @@ import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadPr
   type EcmaClassDeclaration, type EcmaClassElement, type EcmaPrivateIdentifier, type EcmaNewExpression,
   type ContextualScanner, type ScannerCheckpoint, type EcmaLexicalGoal,
   type RegExpLexeme, type EcmaTemplateSegment,
-  type CompilerHost, type CompilerOptions, type CompiledModule, type CompilerDiagnostic, type ProjectConfig, type TransformedModule } from 'craftscript';
+  type CompilerHost, type CompilerOptions, type CompiledModule, type CompilerDiagnostic, type ProjectConfig, type TransformedModule,
+  type CompatibleModuleSpecifier, type CompatibleModuleResolution, type CompatibleModuleResolutionOptions } from 'craftscript';
 const host: CompilerHost = { fileExists: () => false, readFile: () => { throw Error('missing'); } };
 const options: CompilerOptions = { profile: 'native', host };
+const resolverOptions: CompatibleModuleResolutionOptions = { mode: 'types', host };
+const moduleRequest: CompatibleModuleSpecifier = classifyCompatibleModule('virtual.csc', 'pkg');
+const moduleResolution: CompatibleModuleResolution = resolveCompatibleModule('virtual.csc', 'pkg', resolverOptions);
 const tokens: ScannedToken[] = scanSource('0x2a', 'virtual.ts', 'compatible');
 const tokenKind: TokenType = tokens[0].type;
 const offset: number = tokens[0].start;

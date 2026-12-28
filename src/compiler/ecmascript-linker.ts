@@ -1,5 +1,6 @@
 import { namespaceHasValue } from '../parser/typescript-namespaces.js';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
+import { classifyCompatibleModule } from './compatible-module-resolution.js';
 import type { EcmaModuleName, EcmaProgram, EcmaRange, EcmaStringLiteral } from '../parser/ecmascript-ast.js';
 import { bindingNames } from '../parser/ecmascript-early-errors.js';
 import { parseCompatibleSource } from '../parser/ecmascript-parser.js';
@@ -83,9 +84,8 @@ function fail(filePath: string, at: EcmaRange, message: string): never {
  * extensiones ni tratamos .js (posible CJS) como ECMAScript propio.
  * El specifier original se conserva en el AST y la emisión. */
 export function localEcmaTarget(filePath: string, specifier: string, hasAttributes: boolean): string | null {
-  if (hasAttributes || !/^\.\.?\//.test(specifier) || !/\.(?:csc|mjs)$/.test(specifier)
-    || /[%?#\\\x00-\x1f\x7f]/.test(specifier)) return null;
-  return resolve(dirname(filePath), specifier);
+  const request = classifyCompatibleModule(filePath, specifier, hasAttributes);
+  return request.kind === 'local' ? request.path : null;
 }
 
 function collect(filePath: string, source: string): Record {

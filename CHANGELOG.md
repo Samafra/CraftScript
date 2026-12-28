@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.6.A: resolvedor opt-in de contratos de módulos, clasificación compartida, búsqueda ascendente de paquetes, autorreferencia, exports exactos y condicionales, rutas independientes runtime/declaraciones y resultados conservadores. API pública y contraste Node/TypeScript; sin activar la carga semántica externa.
+
 - I.5.Q: auditoría de cierre del checker avanzado, matriz diferencial de 1936 relaciones, composición entre módulos, mapa de downlevel, fixtures de paquetes y registro explícito de límites pendientes.
 
 - I.5.P: targets explícitos ES2020/ES2021/ES2022 en el perfil compatible, downlevel acotado y diagnósticos de frontera, integración CLI/Vite/LSP y resultados de expresiones primitivas; contraste TS 7.0.2.

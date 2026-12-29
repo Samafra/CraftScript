@@ -1,3 +1,4 @@
+import type { CompatibleLibrary } from './compiler/compatible-libraries.js';
 import { spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { constants as osConstants, tmpdir } from 'node:os';
@@ -27,6 +28,8 @@ interface CommandOptions {
   showTypes: boolean;
   strictLocal: boolean;
   externalDeclarations: boolean;
+  libraries: CompatibleLibrary[];
+  globalDeclarations: string[];
   includeMap: boolean;
 }
 
@@ -274,12 +277,12 @@ export function runCompatibleCommand(options: CommandOptions): number {
   const compiler = createCompatibleCompiler({ target: options.config.target, host: createCompatibleProjectHost(options.filePath, { configFile: options.configFile, target: options.config.target }) });
   if (options.command === 'check') {
     if(options.showTypes) {
-      const {entryPath,types,modules,diagnostics}=compiler.checkTypesProject(options.filePath,undefined,{strictLocal:options.strictLocal,externalDeclarations:options.externalDeclarations});
+      const {entryPath,types,modules,diagnostics}=compiler.checkTypesProject(options.filePath,undefined,{strictLocal:options.strictLocal,externalDeclarations:options.externalDeclarations,libraries:options.libraries,globalDeclarations:options.globalDeclarations});
       console.log(JSON.stringify({entryPath,types,modules,diagnostics},null,2));
       return diagnostics.length?1:0;
     }
     if(options.showSemanticProject) {
-      const graph=compiler.resolveProject(options.filePath,undefined,{strictLocal:options.strictLocal,externalDeclarations:options.externalDeclarations});
+      const graph=compiler.resolveProject(options.filePath,undefined,{strictLocal:options.strictLocal,externalDeclarations:options.externalDeclarations,libraries:options.libraries,globalDeclarations:options.globalDeclarations});
       console.log(JSON.stringify(graph,null,2));
       return graph.diagnostics.length?1:0;
     }

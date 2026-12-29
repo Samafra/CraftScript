@@ -1,4 +1,5 @@
 import type { EcmaNode, EcmaProgram, EcmaRange } from '../parser/ecmascript-ast.js';
+import type { CompatibleLibrary } from '../compiler/compatible-libraries.js';
 import type { CompatibleModuleResolution } from '../compiler/compatible-module-resolution.js';
 import type { CompilerDiagnostic } from '../compiler/diagnostics.js';
 import type { BinderSpace, BinderSymbolId } from './model.js';
@@ -68,6 +69,8 @@ export interface SemanticUse {
 }
 export interface SemanticReference extends SemanticUse {
   readonly referenceId: number;
+  /** Raíz global de una ruta, incluso si el miembro es estructural. */
+  readonly globalRoot?: SemanticUse;
 }
 export interface SemanticImportType extends SemanticUse {
   readonly requestId: number;
@@ -78,7 +81,7 @@ export interface SemanticImportType extends SemanticUse {
 export interface SemanticDiagnostic extends CompilerDiagnostic {
   readonly code: 'SEMANTIC_MODULE_NOT_FOUND' | 'SEMANTIC_EXPORT_MISSING' | 'SEMANTIC_EXPORT_AMBIGUOUS' |
     'SEMANTIC_EXPORT_CYCLE' | 'SEMANTIC_VALUE_REQUIRED' | 'SEMANTIC_REFERENCE_WRONG_SPACE' |
-    'SEMANTIC_MEMBER_MISSING' | 'SEMANTIC_MEMBER_PRIVATE' | 'SEMANTIC_DECLARATION_RESOLUTION';
+    'SEMANTIC_MEMBER_MISSING' | 'SEMANTIC_MEMBER_PRIVATE' | 'SEMANTIC_DECLARATION_RESOLUTION' | 'SEMANTIC_GLOBAL_AMBIGUOUS';
   readonly phase: 'ModuleLinker';
   readonly filePath: string;
   readonly line: number;
@@ -88,10 +91,15 @@ export interface SemanticDiagnostic extends CompilerDiagnostic {
 export interface SemanticProjectOptions extends ReferenceOptions {
   /** Opt-in: contratos .d.ts/.d.mts/.d.cts sin incorporarlos al runtime. */
   readonly externalDeclarations?: boolean;
+  /** Contratos globales incorporados, sin selección automática del entorno. */
+  readonly libraries?: readonly CompatibleLibrary[];
+  /** Archivos globales .d.* explícitos; rutas relativas al cwd, no al importador. */
+  readonly globalDeclarations?: readonly string[];
 }
 export interface SemanticModule {
   readonly filePath: string;
   readonly declarationFile?: true;
+  readonly globalDeclarationFile?: true;
   readonly ast: EcmaProgram;
   readonly binding: CompatibleResolution;
   readonly requests: readonly SemanticRequest[];

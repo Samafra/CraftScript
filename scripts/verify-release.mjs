@@ -152,11 +152,13 @@ function smokeApi(install) {
   const script = join(install, 'api-check.mjs');
   writeFileSync(script, `
 import assert from 'node:assert/strict';
-import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram, resolveCompatibleProject, analyzeCompatibleTypes, checkCompatibleTypesProject, classifyCompatibleModule, resolveCompatibleModule, parseCompatibleDeclarationSource,
+import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram, resolveCompatibleProject, analyzeCompatibleTypes, checkCompatibleTypesProject, classifyCompatibleModule, resolveCompatibleModule, parseCompatibleDeclarationSource, isCompatibleLibrary,
   CompilerProfileError, CraftError, formatCraftScript, scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType } from 'craftscript';
 import { resolve } from 'node:path';
 import { craftscriptVite } from 'craftscript/vite';
 assert.equal(craftscriptVite().name, 'craftscript');
+assert.ok(isCompatibleLibrary('es-core'));
+assert.ok(!isCompatibleLibrary('dom'));
 // I.6.A: el paquete instalado expone contratos diferentes de ejecución y tipos.
 const packageRuntime = resolveCompatibleModule(resolve('api-check.mjs'), 'craftscript', { mode: 'runtime' });
 const packageTypes = resolveCompatibleModule(resolve('api-check.mjs'), 'craftscript', { mode: 'types' });
@@ -557,7 +559,7 @@ import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadPr
   type ContextualScanner, type ScannerCheckpoint, type EcmaLexicalGoal,
   type RegExpLexeme, type EcmaTemplateSegment,
   type CompilerHost, type CompilerOptions, type CompiledModule, type CompilerDiagnostic, type ProjectConfig, type TransformedModule,
-  type CompatibleModuleSpecifier, type CompatibleModuleResolution, type CompatibleModuleResolutionOptions } from 'craftscript';
+  type CompatibleModuleSpecifier, type CompatibleModuleResolution, type CompatibleModuleResolutionOptions, type CompatibleLibrary } from 'craftscript';
 const host: CompilerHost = { fileExists: () => false, readFile: () => { throw Error('missing'); } };
 const options: CompilerOptions = { profile: 'native', host };
 const resolverOptions: CompatibleModuleResolutionOptions = { mode: 'types', host };
@@ -733,7 +735,8 @@ const semanticModule: SemanticModule | undefined = semanticGraph.moduleOf(semant
 const semanticReference: SemanticReference | undefined = semanticModule?.references[0];
 const semanticResolution: SemanticResolution = semanticGraph.resolveExport(semanticPath,'X');
 const semanticTarget: SemanticTarget | null = semanticResolution.target;
-const typeOptions: CompatibleTypeOptions = {};
+const library: CompatibleLibrary = 'es-core';
+const typeOptions: CompatibleTypeOptions = {libraries:[library]};
 const typeModel: CompatibleTypeProject = compatible.checkTypesProject(semanticPath, new Map(), typeOptions);
 const typedModule: CompatibleTypedModule | undefined = typeModel.moduleOf(semanticPath);
 const indexedType: CompatibleType | undefined = typeModel.types[0];
@@ -1848,6 +1851,19 @@ main();\n`);
   assert.deepEqual(JSON.parse(i6bNegative.stdout).diagnostics.map(d=>d.code),['COMPATIBLE_TYPE_NOT_ASSIGNABLE']);
   successful(run('check',i6bBad,'--types'),'sin opt-in los tipos externos siguen diferidos');
   assert.equal(successful(run('run',i6bMain),'runtime externo I.6.B').trim(),'42');
+
+  // I.6.C: bibliotecas integradas y declaraciones ambientales sin emisión.
+  const globals=join(i6bDir,'globals.d.ts'), i6cMain=join(i6bDir,'globals.csc'),i6cBad=join(i6bDir,'globals-bad.csc');
+  writeFileSync(globals,'declare const label:string;');
+  writeFileSync(i6cMain,'const n:number=Math.floor(42.8); console.log(n);');
+  writeFileSync(i6cBad,'const bad:number=label; parseInt(1);');
+  const i6cChecked=JSON.parse(successful(run('check',i6cMain,'--types','--lib','es-core','--lib-declaration',globals),'bibliotecas instaladas'));
+  assert.equal(i6cChecked.modules.length,3);
+  assert.deepEqual(i6cChecked.diagnostics,[]);
+  const i6cNegative=run('check',i6cBad,'--types','--lib','es-core','--lib-declaration',globals);
+  assert.equal(i6cNegative.status,1);
+  assert.equal(JSON.parse(i6cNegative.stdout).diagnostics.length,2);
+  assert.equal(successful(run('run',i6cMain),'runtime I.6.C').trim(),'42');
 
   return { i5qMain, i5qNegative, i5pMain, i5pBlocked, binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }

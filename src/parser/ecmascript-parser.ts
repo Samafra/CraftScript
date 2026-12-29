@@ -130,7 +130,7 @@ export class EcmaParser {
   private trailingTypeParameterComma = new WeakSet<TsTypeParameterList>();
   private untypedReturnInConditional = false;
 
-  constructor(source: string, filePath: string, private readonly typescript = false, private readonly declarationFile = false) {
+  constructor(source: string, filePath: string, private readonly typescript = false, private readonly declarationFile = false, private readonly globalDeclarationFile = false) {
     this.path = resolve(filePath);
     this.scanner = createContextualScanner(source, this.path);
   }
@@ -895,8 +895,12 @@ export class EcmaParser {
       if(assignments.length && body.some(s=>s.kind!=='TsExportAssignment' &&
         (s.kind==='ExportNamedDeclaration'||s.kind==='ExportAllDeclaration'||s.kind==='ExportDefaultDeclaration'||
           ('exported' in s && s.exported)))) this.error(assignments[0],'export = no puede combinarse con otras exportaciones explícitas');
-      if(file&&!body.some(s=>s.kind==='ImportDeclaration'||s.kind==='ExportNamedDeclaration'||s.kind==='ExportAllDeclaration'||
-        ('exported' in s&&s.exported))) this.error(this.peek(),'El archivo de declaraciones debe ser un módulo explícito; globales aún no soportados');
+      if(file) {
+        const moduleStatement=body.find(s=>s.kind==='ImportDeclaration'||s.kind==='ExportNamedDeclaration'||s.kind==='ExportAllDeclaration'||
+          ('exported' in s&&s.exported));
+        if(this.globalDeclarationFile&&moduleStatement) this.error(moduleStatement,'Una biblioteca global no admite importaciones ni exportaciones de módulo');
+        if(!this.globalDeclarationFile&&!moduleStatement) this.error(this.peek(),'El archivo de declaraciones debe ser un módulo explícito; selecciona una biblioteca global de forma explícita');
+      }
       return body;
     } finally {this.inNamespaceBody=outer;}
   }
@@ -2990,7 +2994,7 @@ export function parseCompatibleSource(source: string, filePath: string): EcmaPro
 }
 
 /** Entrada separada: nunca se usa desde el parser de ejecución. */
-export function parseCompatibleDeclarationSource(source: string, filePath: string): EcmaProgram {
+export function parseCompatibleDeclarationSource(source: string, filePath: string, global = false): EcmaProgram {
   // Las referencias triples no pueden perderse como comentarios sin cargar
   // su contrato; las directivas de librerías/globales quedan fuera de I.6.B.
   const directive=/^[ \t]*\/\/\/[ \t]*<reference\b/m.exec(source);
@@ -2999,5 +3003,5 @@ export function parseCompatibleDeclarationSource(source: string, filePath: strin
       source.slice(0,directive.index).split(/\r\n|\r|\n/).length,1);
     error.filePath=resolve(filePath);throw error;
   }
-  return new EcmaParser(source,filePath,true,true).parse();
+  return new EcmaParser(source,filePath,true,true,global).parse();
 }

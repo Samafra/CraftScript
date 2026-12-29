@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { isCompatibleLibrary, type CompatibleLibrary } from './compiler/compatible-libraries.js';
 
 import { spawnSync } from 'node:child_process';
 import {
@@ -44,6 +45,8 @@ Opciones:
   --semantic-project Emite enlace semántico JSON (check compatible, grafo local)
   --types            Emite modelo y diagnósticos de tipos JSON (check compatible)
   --external-declarations  Carga contratos .d.ts explícitos (--semantic-project o --types)
+  --lib es-core       Selecciona biblioteca global parcial incorporada
+  --lib-declaration <ruta>  Añade biblioteca global .d.* (repetible)
   --strict-local     Diagnostica nombres no ligados (--references, --semantic-project o --types)
   -h, --help         Muestra esta ayuda
   -v, --version      Muestra la versión
@@ -169,6 +172,8 @@ function main(): void {
   let showTypes = false;
   let strictLocal = false;
   let externalDeclarations = false;
+  const libraries:CompatibleLibrary[]=[];
+  const globalDeclarations:string[]=[];
   let includeMap = true;
   let checkFormat = false;
 
@@ -194,6 +199,13 @@ function main(): void {
       showSemanticProject = true;
     } else if (arg === '--types' && command === 'check') {
       showTypes = true;
+    } else if ((arg === '--lib'||arg === '--lib-declaration') && command === 'check') {
+      const next=args[++i];
+      if(!next||next.startsWith('-')) {console.error("Error: '"+arg+"' requiere un argumento.");process.exit(1);}
+      if(arg==='--lib') {
+        if(!isCompatibleLibrary(next)) {console.error('Biblioteca compatible desconocida: '+next);process.exit(1);}
+        libraries.push(next);
+      } else globalDeclarations.push(next);
     } else if (arg === '--external-declarations' && command === 'check') {
       externalDeclarations = true;
     } else if (arg === '--strict-local' && command === 'check') {
@@ -248,8 +260,8 @@ function main(): void {
     console.error("Error: '--types' es incompatible con '--symbols', '--references', '--semantic-project', '--ast' y '--diagnostics-json'.");
     process.exit(1);
   }
-  if (externalDeclarations && !showSemanticProject && !showTypes) {
-    console.error("Error: '--external-declarations' requiere '--semantic-project' o '--types'.");
+  if ((externalDeclarations||libraries.length||globalDeclarations.length) && !showSemanticProject && !showTypes) {
+    console.error("Error: '--external-declarations', '--lib' y '--lib-declaration' requieren '--semantic-project' o '--types'.");
     process.exit(1);
   }
   if (strictLocal && !showReferences && !showSemanticProject && !showTypes) {
@@ -261,7 +273,7 @@ function main(): void {
     const config = loadProjectConfig(filePath, { configFile });
     if (config.profile === 'compatible') {
       process.exitCode = runCompatibleCommand({ command, filePath, config, configFile, outOption,
-        diagnosticsJson, showAst, showSymbols, showReferences, showSemanticProject, showTypes, strictLocal, externalDeclarations, includeMap });
+        diagnosticsJson, showAst, showSymbols, showReferences, showSemanticProject, showTypes, strictLocal, externalDeclarations, libraries, globalDeclarations, includeMap });
       return;
     }
     if (showSymbols || showReferences || showSemanticProject || showTypes) {

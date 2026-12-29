@@ -990,6 +990,11 @@ export function analyzeCompatibleTypes(project:SemanticProject):CompatibleTypePr
           // Una raíz léxica de una ruta de propiedades conserva SU tipo,
           // no el tipo terminal del miembro resuelto por el grafo.
           const root=unit.module.binding.referenceOf(n);
+          const global=unit.module.referenceOf(n)?.globalRoot;
+          if(global) {
+            const plan=reference(unit,global,'value');
+            return 'dependencies' in plan?flowPlan(unit,n,plan.dependencies[0],global):plan;
+          }
           if(root&&root.path.length>1&&root.symbolId!==null&&root.matchedSpace==='value'&&
             (root.status==='resolved'||root.status==='deferred-alias')) {
             const s=unit.module.binding.symbols[root.symbolId];

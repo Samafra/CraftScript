@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import type { EcmaNode, EcmaRange } from '../parser/ecmascript-ast.js';
 import type { CompatibleCompilerHost } from '../compiler/compatible-host.js';
 import { nodeCompilerHost } from '../compiler/host.js';
-import { diagnostic, loadSemanticGraph, range, spaces, type Record } from './semantic-graph.js';
+import { diagnostic, loadSemanticGraph, own, range, spaces, type Record } from './semantic-graph.js';
 import { createSemanticExports, state, symbolTarget } from './semantic-exports.js';
 import type { BinderSpace } from './model.js';
 import type { BinderReference, ReferenceRole, ReferenceSpace, TargetStatus } from './reference-model.js';
@@ -94,9 +94,10 @@ export function resolveCompatibleProject(entryFile:string,host:CompatibleCompile
       else if(status==='cycle') report(rec,at,'SEMANTIC_EXPORT_CYCLE','Ciclo de alias/reexportaciones sin destino: '+names[index]);
     }
   }
+  const globals=[...records.values()].filter(r=>r.globalDeclarationFile);
   function reference(rec:Record,ref:BinderReference):SemanticReference {
     const local=ref.target,role=local.role,space=local.space;
-    let linked:SemanticUse;
+    let linked:SemanticUse,globalRoot:SemanticUse|undefined;
     if(local.status==='resolved'&&local.symbolId!==null) {
       const target=symbolTarget(rec,rec.binding.symbols[local.symbolId],undefined,local.typeOnly);
       linked=use(role,space,state('resolved',target),null,local.matchedSpace,local.declarationIndices);
@@ -112,12 +113,34 @@ export function resolveCompatibleProject(entryFile:string,host:CompatibleCompile
         // su propio enlace falló. Aquí solo se diagnostican usos nuevos.
         if(initial.status==='resolved') reportUse(rec,ref.path,ref.pathRanges,result,start);
       }
+    } else if(local.status==='unresolved'&&role!=='predicate'&&globals.length) {
+      // Un nombre global solo participa si no hay binding léxico.
+      // No fusionar contribuciones de distintos archivos: conflicto
+      // en el mismo espacio se conserva como ambigüedad.
+      const rootSpace=ref.path.length===1?space:
+        ref.role==='namespace-qualifier'||ref.role==='alias-target'?'namespace':ref.space;
+      const candidates=globals.flatMap(g=>{
+        const symbol=own(g,g.binding.rootScopeId,ref.path[0]);
+        if(!symbol)return [];
+        const target=symbolTarget(g,symbol);
+        const selected=select(target,rootSpace,role,records);
+        return selected?[{target,selected}]:[];
+      });
+      if(candidates.length===1) {
+        const {target,selected}=candidates[0];
+        globalRoot=use(role,rootSpace,state('resolved',target),null,selected.space,selected.indices);
+        const result=path(globalRoot.resolution,ref.path,0,role,space,rootSpace);
+        linked=result.use;reportUse(rec,ref.path,ref.pathRanges,result,0);
+      } else if(candidates.length>1) {
+        globalRoot=use(role,rootSpace,state('ambiguous'),0);
+        linked=use(role,space,state('ambiguous'),0);
+        report(rec,ref.range,'SEMANTIC_GLOBAL_AMBIGUOUS','Nombre global ambiguo: '+ref.path[0]);
+      } else linked=use(role,space,state(localStatus(local.status)),local.failureIndex);
     } else linked=use(role,space,state(localStatus(local.status)),local.failureIndex);
-    return Object.freeze({referenceId:ref.id,...linked});
+    return Object.freeze({referenceId:ref.id,...linked,...(globalRoot?{globalRoot}:{})});
   }
 
   for(const rec of records.values()) {
-    diagnostics.push(...rec.binding.diagnostics);
     const imports:SemanticImport[]=rec.imports.map(i=>{
       const initial=links.resolveRemote(i.request,i.name,i.typeOnly,{kind:'import',filePath:rec.filePath,symbolId:i.symbolId});
       const resolution=checkNamed(rec,i.at,i.name??'*',initial,!i.typeOnly&&!rec.declarationFile);
@@ -134,6 +157,9 @@ export function resolveCompatibleProject(entryFile:string,host:CompatibleCompile
     }
     const exports=links.exportedNames(rec.filePath).map(name=>Object.freeze({name,resolution:links.resolveExport(rec.filePath,name)}));
     const references=rec.binding.references.map(ref=>reference(rec,ref));
+    // strictLocal se resuelve primero por unidad; una raíz global
+    // encontrada no debe conservar un diagnóstico de nombre ausente.
+    diagnostics.push(...rec.binding.diagnostics.filter(d=>d.code!=='BINDER_UNRESOLVED_REFERENCE'||!references[d.referenceId]?.globalRoot));
     const byImportType=new WeakMap<EcmaNode,SemanticImportType>();
     const importTypes=rec.typeImports.map(({node,request})=>{
       const names=node.qualifier.map(n=>n.name),role:ReferenceRole=node.isTypeOf?'type-query':'type';
@@ -157,7 +183,7 @@ export function resolveCompatibleProject(entryFile:string,host:CompatibleCompile
       const item:SemanticImportType=Object.freeze({requestId:request.id,path:Object.freeze(names),range:range(node),
         isTypeOf:node.isTypeOf,...result.use});byImportType.set(node,item);return item;
     });
-    const module:SemanticModule=Object.freeze({filePath:rec.filePath,...(rec.declarationFile?{declarationFile:true as const}:{}),ast:rec.ast,binding:rec.binding,
+    const module:SemanticModule=Object.freeze({filePath:rec.filePath,...(rec.declarationFile?{declarationFile:true as const}:{}),...(rec.globalDeclarationFile?{globalDeclarationFile:true as const}:{}),ast:rec.ast,binding:rec.binding,
       requests:Object.freeze(rec.requests),imports:Object.freeze(imports),exports:Object.freeze(exports),
       references:Object.freeze(references),importTypes:Object.freeze(importTypes),
       referenceOf(node:EcmaNode) {const ref=rec.binding.referenceOf(node);return ref?references[ref.id]:undefined;},

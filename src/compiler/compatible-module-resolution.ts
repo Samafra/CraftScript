@@ -97,8 +97,21 @@ function selectExports(exports: unknown, subpath: string, mode: CompatibleModule
     if (keys.some(key => key.startsWith('.'))) {
       if (keys.some(key => key !== '.' && !key.startsWith('./'))) return { kind: 'invalid' };
       if (Object.hasOwn(exports, subpath)) return select(exports[subpath], mode);
-      // Los patrones y mapas de directorios pertenecen a I.6 posterior.
-      return keys.some(key => key.includes('*') || key.endsWith('/')) ? { kind: 'deferred' } : { kind: 'blocked' };
+      // Prioridad Node: prefijo más largo y después clave más específica.
+      // Solo un asterisco en la clave; la captura ya pasó safeSegment.
+      const patterns=keys.filter(key=>key.split('*').length===2).map(key=>{
+        const [prefix,suffix]=key.split('*');
+        return {key,prefix,suffix};
+      }).filter(({prefix,suffix})=>subpath.startsWith(prefix)&&subpath.endsWith(suffix)&&
+        subpath.length>prefix.length+suffix.length)
+        .sort((a,b)=>b.prefix.length-a.prefix.length||b.key.length-a.key.length);
+      const best=patterns[0];
+      if(best) {
+        const captured=subpath.slice(best.prefix.length,subpath.length-best.suffix.length);
+        const selected=select(exports[best.key],mode);
+        return selected.kind==='literal'?{kind:'literal',value:selected.value.replaceAll('*',captured)}:selected;
+      }
+      return keys.some(key=>key.split('*').length>2||key.endsWith('/')) ? {kind:'deferred'}:{kind:'blocked'};
     }
   }
   return subpath === '.' ? select(exports, mode) : { kind: 'blocked' };
@@ -107,8 +120,24 @@ function selectExports(exports: unknown, subpath: string, mode: CompatibleModule
 /** Inspección opt-in de contratos explícitos instalados: no carga módulos,
  * no ejecuta package.json, no realiza red ni invoca el resolver de Node/TS.
  * Las rutas de runtime y tipos se consultan por separado. Sin inferencia,
- * sustitución de extensiones, @types, patterns, arrays o backend CJS. */
+ * ejecución de JS, arrays de exports o backend CJS. */
 export function resolveCompatibleModule(importerFile: string, specifier: string,
+  options: CompatibleModuleResolutionOptions): CompatibleModuleResolution {
+  const primary=resolveContract(importerFile,specifier,options);
+  const request=primary.request;
+  if(options.mode!=='types'||request.kind!=='package'||request.packageName.startsWith('@types/')||
+    !['package-not-found','package-without-manifest','implicit-entry','implicit-declaration-not-found','unsupported-extension','legacy-subpath'].includes(primary.reason)) return primary;
+  // No saltar exports bloqueados, manifiestos inválidos ni entradas
+  // explícitas rotas. @types solo es un contrato alternativo de tipos.
+  const name=request.packageName.startsWith('@')?request.packageName.slice(1).replace('/','__'):request.packageName;
+  const fallback=resolveContract(importerFile,'@types/'+name+(request.subpath==='.'?'':request.subpath.slice(1)),options);
+  const consulted=Object.freeze([...primary.consulted,...fallback.consulted]);
+  if(fallback.status!=='resolved') return Object.freeze({...primary,consulted});
+  return Object.freeze({...primary,status:'resolved',target:fallback.target,manifest:fallback.manifest,
+    reason:'types-package-fallback',consulted});
+}
+
+function resolveContract(importerFile: string, specifier: string,
   options: CompatibleModuleResolutionOptions): CompatibleModuleResolution {
   const importer = resolve(importerFile), { mode } = options;
   if (mode !== 'runtime' && mode !== 'types') throw new TypeError('Modo de resolución no válido');
@@ -125,6 +154,15 @@ export function resolveCompatibleModule(importerFile: string, specifier: string,
   function sourceExists(path: string): boolean {
     return exists(path) && (host.isFile?.(path) ?? true);
   }
+  function implicitDeclaration(path:string):string|undefined {
+    if (isCompatibleDeclarationFile(path)) return sourceExists(path)?path:undefined;
+    const substitute=declarationForJs(path);
+    if(substitute) return sourceExists(substitute)?substitute:undefined;
+    // Solo nombres sin extensión; no reinterpretar .json, .css, etc.
+    if(!basename(path).includes('.')) {
+      for(const candidate of [path+'.d.ts',join(path,'index.d.ts')]) if(sourceExists(candidate)) return candidate;
+    }
+  }
   if (mode === 'types' && !options.hasAttributes && /^\.\.?\//.test(specifier) &&
       !/[%?#\\\x00-\x1f\x7f]/.test(specifier)) {
     const path = resolve(dirname(importer), specifier);
@@ -134,6 +172,9 @@ export function resolveCompatibleModule(importerFile: string, specifier: string,
     if (candidate) {
       if (sourceExists(candidate)) return finish('resolved', 'declaration-substitution', candidate);
       if (request.kind !== 'local' || isCompatibleDeclarationFile(importer)) return finish('deferred', 'implicit-declaration-not-found');
+    } else if(!basename(path).includes('.')&&!specifier.endsWith('/')) {
+      const implicit=implicitDeclaration(path);
+      if(implicit) return finish('resolved','implicit-declaration',implicit);
     }
   }
   if (request.kind === 'delegated') return finish('deferred', request.reason);
@@ -169,6 +210,11 @@ export function resolveCompatibleModule(importerFile: string, specifier: string,
         const packageDir = join(dir, 'node_modules', request.packageName);
         const candidate = join(packageDir, 'package.json');
         if (exists(candidate)) { manifest = candidate; break; }
+        if(mode==='types') {
+          const index=join(packageDir,'index.d.ts');
+          const candidate=request.subpath==='.'?(sourceExists(index)?index:undefined):implicitDeclaration(join(packageDir,request.subpath.slice(2)));
+          if(candidate) return finish('resolved','implicit-declaration',candidate);
+        }
         if (exists(packageDir)) return finish('deferred', 'package-without-manifest');
       }
       const parent = dirname(dir); if (parent === dir) break; dir = parent;
@@ -180,11 +226,23 @@ export function resolveCompatibleModule(importerFile: string, specifier: string,
   const exported = Object.hasOwn(data, 'exports') && data.exports !== null;
   let selected: Selection;
   if (exported) selected = selectExports(data.exports, request.subpath, mode);
-  else if (request.subpath !== '.') return finish('deferred', 'legacy-subpath');
   else if (mode === 'types' && Object.hasOwn(data, 'typesVersions')) return finish('deferred', 'types-versions');
+  else if (request.subpath !== '.') {
+    if(mode==='types') {
+      const candidate=implicitDeclaration(join(dirname(manifest),request.subpath.slice(2)));
+      if(candidate) return finish('resolved','implicit-declaration',candidate);
+    }
+    return finish('deferred', 'legacy-subpath');
+  }
   else {
     const field = mode === 'runtime' ? 'main' : Object.hasOwn(data, 'types') ? 'types' : Object.hasOwn(data, 'typings') ? 'typings' : 'main';
-    if (!Object.hasOwn(data, field)) return finish('deferred', 'implicit-entry');
+    if (!Object.hasOwn(data, field)) {
+      if(mode==='types') {
+        const candidate=join(dirname(manifest),'index.d.ts');
+        if(sourceExists(candidate)) return finish('resolved','implicit-declaration',candidate);
+      }
+      return finish('deferred', 'implicit-entry');
+    }
     selected = typeof data[field] === 'string' ? { kind: 'literal', value: data[field] } : { kind: 'invalid' };
   }
   if (selected.kind === 'blocked') return finish('blocked', 'not-exported');
@@ -199,6 +257,10 @@ export function resolveCompatibleModule(importerFile: string, specifier: string,
     const candidate = declarationForJs(target);
     if (candidate) return sourceExists(candidate) ? finish('resolved', 'declaration-substitution', candidate) :
       finish('deferred', 'implicit-declaration-not-found');
+    if(!exported) {
+      const implicit=implicitDeclaration(target);
+      if(implicit) return finish('resolved','implicit-declaration',implicit);
+    }
     return finish('deferred', 'unsupported-extension');
   }
   if (mode === 'runtime' && !/\.(?:mjs|js|cjs)$/.test(relative)) return finish('deferred', 'unsupported-extension');

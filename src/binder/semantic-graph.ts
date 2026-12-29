@@ -4,6 +4,7 @@ import type { TsImportType } from '../parser/typescript-ast.js';
 import { parseCompatibleSource, parseCompatibleDeclarationSource } from '../parser/ecmascript-parser.js';
 import { resolveCompatibleProgram } from './compatible-resolver.js';
 import { localEcmaTarget } from '../compiler/ecmascript-linker.js';
+import { compatibleLibrarySource } from '../compiler/compatible-libraries.js';
 import { isCompatibleDeclarationFile, resolveCompatibleModule, type CompatibleModuleResolution } from '../compiler/compatible-module-resolution.js';
 import type { CompatibleCompilerHost } from '../compiler/compatible-host.js';
 import { CraftError } from '../utils/errors.js';
@@ -26,7 +27,7 @@ export type ExportEntry =
   {kind:'missing';typeOnly:boolean;at:Readonly<EcmaRange>};
 export interface TypeEntry {node:TsImportType;request:Request}
 export interface Record {
-  filePath:string;declarationFile:boolean;ast:EcmaProgram;binding:CompatibleResolution;requests:Request[];
+  filePath:string;declarationFile:boolean;globalDeclarationFile:boolean;ast:EcmaProgram;binding:CompatibleResolution;requests:Request[];
   imports:ImportEntry[];importsBySymbol:Map<number,ImportEntry[]>;
   explicit:Map<string,ExportEntry[]>;stars:Request[];typeImports:TypeEntry[];
   members:Map<number,number[]>;privateNames:Map<number,Set<string>>;
@@ -40,11 +41,11 @@ export function own(rec:Record,scope:number,n:string):BinderSymbol|undefined {
 }
 type RequestTarget = Pick<SemanticRequest,'target'|'moduleResolution'>;
 function collect(path:string,source:string,options:SemanticProjectOptions,
-  resolveRequest:(path:string,specifier:string,attributes:boolean)=>RequestTarget):Record {
-  const declarationFile=!!options.externalDeclarations&&isCompatibleDeclarationFile(path);
-  const ast=declarationFile?parseCompatibleDeclarationSource(source,path):parseCompatibleSource(source,path);
+  resolveRequest:(path:string,specifier:string,attributes:boolean)=>RequestTarget,globalDeclarationFile=false):Record {
+  const declarationFile=globalDeclarationFile||!!options.externalDeclarations&&isCompatibleDeclarationFile(path);
+  const ast=declarationFile?parseCompatibleDeclarationSource(source,path,globalDeclarationFile):parseCompatibleSource(source,path);
   const binding=resolveCompatibleProgram(ast,path,options);
-  const rec:Record={filePath:path,declarationFile,ast,binding,requests:[],imports:[],importsBySymbol:new Map(),
+  const rec:Record={filePath:path,declarationFile,globalDeclarationFile,ast,binding,requests:[],imports:[],importsBySymbol:new Map(),
     explicit:new Map(),stars:[],typeImports:[],members:new Map(),privateNames:new Map()};
   function request(node:EcmaStringLiteral,kind:Request['kind'],typeOnly:boolean,attributes:boolean):Request {
     const item:Request={id:-1,kind,specifier:node.value,...resolveRequest(path,node.value,attributes),
@@ -154,11 +155,24 @@ export function loadSemanticGraph(entryFile:string,host:CompatibleCompilerHost,
   overrides:ReadonlyMap<string,string>|undefined,options:SemanticProjectOptions) {
   const entryPath=resolve(entryFile);
   if(!overrides?.has(entryPath)&&!host.fileExists(entryPath)) throw new Error("No se encontró el archivo: '"+entryFile+"'");
+  const globalPaths=new Set((options.globalDeclarations??[]).map(path=>resolve(path)));
+  const builtinSources=new Map<string,string>();
+  for(const name of options.libraries??[]) {
+    const {filePath,source}=compatibleLibrarySource(name);
+    if(globalPaths.has(filePath)&&!builtinSources.has(filePath)) throw new Error('Colisión de biblioteca global: '+filePath);
+    globalPaths.add(filePath);builtinSources.set(filePath,source);
+  }
+  for(const path of globalPaths) {
+    if(path===entryPath||!isCompatibleDeclarationFile(path)) throw new Error('Biblioteca global .d.* inválida: '+path);
+    if(builtinSources.has(path)) {
+      if(overrides?.has(path)) throw new Error('No se puede sustituir una biblioteca incorporada: '+path);
+    } else if(!overrides?.has(path)&&!host.fileExists(path)) throw new Error('No se encontró la biblioteca global: '+path);
+  }
   const records=new Map<string,Record>(),missing=new Set<string>(),diagnostics:SemanticDiagnostic[]=[];
   const physicalPaths=new Map<string,string>(),identities=new Map<string,string>();
   function canonical(path:string):string {
     const found=physicalPaths.get(path);if(found!==undefined) return found;
-    const physical=host.canonicalPath?.(path)??path;physicalPaths.set(path,physical);return physical;
+    const physical=builtinSources.has(path)?path:host.canonicalPath?.(path)??path;physicalPaths.set(path,physical);return physical;
   }
   const lookupHost:CompatibleCompilerHost={
     fileExists:path=>!!overrides?.has(path)||host.fileExists(path),
@@ -181,12 +195,12 @@ export function loadSemanticGraph(entryFile:string,host:CompatibleCompilerHost,
       ?moduleResolution.target:declaration?null:local;
     const result={target,moduleResolution};lookupCache.set(key,result);return result;
   }
-  const queue=[entryPath],scheduled=new Set(queue);
+  const queue=[entryPath,...globalPaths],scheduled=new Set(queue);
   for(let i=0;i<queue.length;i++) {
     const path=queue[i],physical=canonical(path),previous=identities.get(physical);
     if(previous!==undefined&&previous!==path) fail(path,undefined,"Dos rutas del grafo compatible identifican el mismo archivo físico: '"+previous+"' y '"+path+"'");
-    identities.set(physical,path);host.checkModule?.(path);
-    const rec=collect(path,overrides?.get(path)??host.readFile(path),options,resolveRequest);records.set(path,rec);
+    identities.set(physical,path);if(!builtinSources.has(path))host.checkModule?.(path);
+    const rec=collect(path,builtinSources.get(path)??overrides?.get(path)??host.readFile(path),options,resolveRequest,globalPaths.has(path));records.set(path,rec);
     for(const req of rec.requests) {
       const target=req.target;
       if(target===null) {
@@ -194,6 +208,7 @@ export function loadSemanticGraph(entryFile:string,host:CompatibleCompilerHost,
           'No se pudo resolver el contrato de declaraciones '+req.specifier+': '+req.moduleResolution!.reason));
         continue;
       }
+      if(globalPaths.has(target)) fail(path,req.range,'Una biblioteca global no puede importarse como módulo: '+req.specifier);
       if(!scheduled.has(target)&&!missing.has(target)&&!overrides?.has(target)&&!host.fileExists(target)) missing.add(target);
       if(missing.has(target)) {
         diagnostics.push(diagnostic(path,req.range,'SEMANTIC_MODULE_NOT_FOUND','No se encontró el módulo local: '+req.specifier));continue;

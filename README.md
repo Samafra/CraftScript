@@ -2210,8 +2210,8 @@ motivo, consultas de existencia y un estado inmutable: resolved, missing,
 blocked, deferred o invalid-manifest. Resolved identifica un contrato
 explícito existente, no garantiza que el módulo pueda ejecutarse ni que
 sus declaraciones sean válidas. Las condiciones dependientes del runtime,
-patrones, arrays, imports #, @types y
-typesVersions sin exports se difieren. El host es inyectable y no hay
+arrays, imports # y typesVersions sin exports se difieren. Los patrones
+y @types se amplían en I.6.C. El host es inyectable y no hay
 caché persistente ni acceso a red. No se altera la emisión, el CLI, Vite,
 LSP ni la delegación de dependencias externas del checker histórico.
 
@@ -2239,16 +2239,40 @@ Se aceptan .d.ts/.d.mts/.d.cts explícitos y la correspondencia
 Las fuentes locales .csc/.mjs existentes siguen teniendo prioridad; desde
 una declaración solo se cargan otras declaraciones. Los contratos
 explícitos ausentes, bloqueados o inválidos tienen diagnóstico localizado;
-sin contrato conocido se conserva el diferimiento (p. ej. @types).
+sin contrato conocido se conserva el diferimiento.
 Los alias físicos duplicados conservan el rechazo del grafo anterior.
 
-**Límites:** sin glob/patrones, rutas implícitas sin extensión, referencias
-triples, librerías globales, ampliaciones de módulos, export =, import =
+**Límites de I.6.B (ampliados en I.6.C):** referencias
+triples, ampliaciones de módulos, export =, import =
 de nivel de archivo, default ambiental anónimo o export default de una
 expresión/identificador. No se certifica todo el checker de TypeScript,
 la inferencia externa de JavaScript ni CommonJS. La opción no altera
 run/build, check histórico, Vite o LSP, ni realiza descarga de paquetes.
 
+
+### Resolución ampliada y bibliotecas de tipos (I.6.C)
+
+El resolvedor admite patrones simples de exports (exactos antes de
+patrones, y prefijo más específico primero), declaraciones implícitas
+sin extensión y directorios index.d.ts, y fallback @types, incluido
+@types/ámbito__paquete, sin abrir JavaScript. No se saltan exports
+bloqueados, manifiestos inválidos ni declaraciones explícitas ausentes.
+
+```bash
+craftc check src/main.csc --types --external-declarations --lib es-core
+craftc check src/main.csc --types --lib es-core --lib-declaration types/globals.d.ts
+```
+
+Por API: `{externalDeclarations:true, libraries:['es-core'], globalDeclarations:['types/globals.d.ts']}`.
+Las rutas globales son relativas al directorio de trabajo o absolutas.
+La biblioteca original y parcial es-core incluye Math, JSON y algunas
+funciones/constantes numéricas. Los .d.* globales se seleccionan
+explícitamente: sin imports/exports de nivel superior, con prioridad
+de símbolos locales y diagnóstico de ambigüedad entre archivos.
+No se emiten ni ejecutan los contratos. No hay descubrimiento
+automático, fusión global entre archivos, librerías DOM/Node completas,
+referencias triples, typesVersions, aliases de workspace, imports #,
+arrays de exports ni backend CommonJS.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

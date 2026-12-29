@@ -479,7 +479,9 @@ cambio los haga necesarios.
 - **I.6.B — Declaraciones externas:** parser ambiental independiente,
   resolución relativa y sustitución JS→declaración acotada, grafo y
   checker optativos, diagnósticos y CLI. No se carga JS externo.
-- Próximo **I.6.C — Resolución ampliada y bibliotecas de tipos:** ampliar
-  selección de dependencias y tipos globales/estándar; generación .d.ts,
-  consumo cruzado e interoperabilidad se validarán en entregas agrupadas
-  posteriores de I.6.
+- **I.6.C — Resolución ampliada y bibliotecas de tipos:** patrones de
+  exports, declaraciones implícitas, fallback @types, biblioteca parcial
+  es-core y globales ambient optativos. Sin paridad completa DOM/Node.
+- Próximo **I.6.D — Emisión de declaraciones y consumo cruzado:** generar
+  contratos .d.ts y contrastar su consumo; completar bibliotecas y reglas
+  restantes en el bloque I.6 antes de su cierre.

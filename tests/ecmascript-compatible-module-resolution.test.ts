@@ -53,7 +53,7 @@ it('I.6.A: node_modules cercano, exports exactos y condiciones ordenadas, tipos 
   assert.equal(types.manifest, join(root, pkg, 'package.json'));
   assert.equal(get('@scope/pkg/sub', 'types').status, 'deferred'); // default primero
   assert.equal(get('@scope/pkg/blocked').status, 'blocked');
-  assert.equal(get('@scope/pkg/pattern/a').status, 'deferred');
+  assert.equal(get('@scope/pkg/pattern/a').status, 'missing'); // I.6.C resuelve el patrón exacto
   assert.equal(get('./dep.mjs').target, join(root, 'app/src/dep.mjs'));
   assert.equal(get('./absent.csc').status, 'missing');
   assert.ok(Object.isFrozen(runtime) && Object.isFrozen(runtime.consulted));

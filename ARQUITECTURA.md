@@ -2707,3 +2707,24 @@ porque pueden depender de @types y reglas posteriores. Errores
 de lectura y sintaxis no se silencian. Las librerías globales y
 referencias triples se rechazan explícitamente en esta etapa; no hay
 emisión .d.ts ni backend CommonJS. I.6.C ampliará contratos y librerías.
+
+## I.6.C — Resolución ampliada y bibliotecas de tipos
+
+La selección de exports reconoce un comodín por clave y aplica la
+precedencia de clave exacta y especificidad de prefijo/sufijo. Los
+candidatos implícitos .d.ts/index.d.ts solo intervienen en modo types.
+El fallback @types conserva la petición original y ambas trazas, sin
+alterar decisiones de bloqueo ni contratos de declaración explícitos.
+
+SemanticProjectOptions incorpora libraries y globalDeclarations.
+Los contratos originales de es-core tienen identidad sintética estable
+y no se consultan mediante el host. Los archivos globales externos
+conservan identidad física y rangos, y no son módulos importables.
+El binder resuelve por espacio local antes de consultar globales;
+una coincidencia múltiple produce SEMANTIC_GLOBAL_AMBIGUOUS.
+La referencia global conserva el símbolo raíz para el análisis de
+miembros estructurales. No hay fusión entre archivos globales.
+El linker, la emisión y la ejecución permanecen independientes.
+es-core es parcial; DOM/Node, descubrimiento automático de librerías,
+referencias triples, typesVersions, imports # y demás reglas avanzadas
+siguen pendientes. I.6.D abordará la emisión de declaraciones.

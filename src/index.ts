@@ -57,3 +57,6 @@ export type * from './compiler/compatible-module-resolution.js';
 
 // I.6.B: gramática de declaraciones separada de la emisión.
 export { parseCompatibleDeclarationSource } from './parser/ecmascript-parser.js';
+
+export { isCompatibleLibrary } from './compiler/compatible-libraries.js';
+export type { CompatibleLibrary } from './compiler/compatible-libraries.js';

@@ -60,3 +60,7 @@ export { parseCompatibleDeclarationSource } from './parser/ecmascript-parser.js'
 
 export { isCompatibleLibrary } from './compiler/compatible-libraries.js';
 export type { CompatibleLibrary } from './compiler/compatible-libraries.js';
+
+// I.6.D: emisión declarativa ESM independiente del runtime.
+export { emitCompatibleDeclarations } from './codegen/compatible-declarations.js';
+export type { CompatibleDeclarationEmission, CompatibleDeclarationOptions } from './codegen/compatible-declarations.js';

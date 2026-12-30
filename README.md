@@ -2274,6 +2274,46 @@ automático, fusión global entre archivos, librerías DOM/Node completas,
 referencias triples, typesVersions, aliases de workspace, imports #,
 arrays de exports ni backend CommonJS.
 
+### Emisión de declaraciones e interoperabilidad ESM (I.6.D)
+
+```bash
+craftc build src/main.csc --declaration -o dist
+```
+
+La opción compatible genera junto a cada .mjs su contrato .d.mts
+(variante ESM de .d.ts). Incluye dependencias locales de tipos aunque
+no tengan salida JavaScript; reubica imports, reexports e import()
+de tipo hacia los .mjs correspondientes. No copia paquetes externos.
+Antes de escribir comprueba todas las rutas JS, mapas y declaraciones.
+Sin la opción, build conserva su comportamiento anterior.
+
+Para distribuir un módulo ESM, su package.json puede señalar ambos
+artefactos:
+
+```json
+{"type":"module","exports":{"types":"./dist/main.d.mts","import":"./dist/main.mjs"}}
+```
+
+Consumo: TypeScript usa su resolución ESM; CraftScript puede comprobar
+el paquete con `craftc check consumidor.csc --types --external-declarations`.
+La API `emitCompatibleDeclarations(source, filePath, options?)` y el método
+`compiler.emitDeclarations` generan el texto de un archivo en memoria,
+sin consultar el host; la opción rewriteModuleSpecifier permite al
+integrador reubicar specifiers. Conservan tipos y bindings privados
+necesarios, firmas explícitas, interfaces, aliases, genéricos, clases
+con miembros tipados, sobrecargas, enums de valores constantes y
+exportaciones ESM. Las variables de inicializador primitivo tienen
+inferencia limitada (literal para const, ampliada para let/var).
+
+**Límites:** no se infieren cuerpos de funciones, objetos ni tipos
+complejos; las firmas deben estar anotadas. No se inventa any.
+Namespaces ejecutables, accesores, claves computadas/#privadas, enums
+de valores dinámicos, destructuración exportada, default anónimo,
+ampliaciones ambientales y CommonJS se difieren. No hay mapas de
+declaraciones, declaración-only ni comprobación completa de tipos
+durante build; usa el checker optativo. Generar un contrato no certifica
+por sí solo que todas las anotaciones coincidan con el runtime.
+
 ## Configuración de proyectos y diagnósticos (I.1.B)
 
 Crea un archivo `craftscript.json` en la raíz del proyecto:

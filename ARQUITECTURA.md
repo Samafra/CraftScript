@@ -2728,3 +2728,28 @@ El linker, la emisión y la ejecución permanecen independientes.
 es-core es parcial; DOM/Node, descubrimiento automático de librerías,
 referencias triples, typesVersions, imports # y demás reglas avanzadas
 siguen pendientes. I.6.D abordará la emisión de declaraciones.
+
+## I.6.D — Emisión de declaraciones y consumo cruzado
+
+El emisor codegen/compatible-declarations.ts usa AST, rangos y símbolos
+del binder para construir una clausura de declaraciones públicas y
+dependencias léxicas privadas. Solo copia fragmentos de sintaxis de
+tipos y cláusulas; construye firmas sin cuerpos ni inicializadores.
+Los enums de valores constantes reutilizan el plan de evaluación del
+parser; una operación no representable se rechaza, no se ejecuta.
+No se inventan tipos any. La salida ESM se vuelve a analizar como
+.d.mts y resolveCompatibleProgram detecta contratos locales rotos.
+
+build --declaration reúne grafo runtime y grafo semántico local en
+una única distribución de rutas; los nodos exclusivos de tipos tienen
+solo .d.mts. La reescritura se limita a literales AST de solicitudes,
+incluido import() de tipos. Valida colisiones y archivos existentes
+para .mjs, mapas y .d.mts antes de escribir. Las dependencias externas
+no se empaquetan ni se cargan como implementación. La emisión es
+optativa; build y run históricos no activan esta canalización.
+
+La API no usa TypeScript para generar código; el oráculo TypeScript
+solo interviene en las pruebas diferenciales. Quedan pendientes
+inferencia declarativa avanzada, namespaces ejecutables, accesores,
+claves computadas/privadas #, valores enum dinámicos y otros límites
+registrados en README. La comprobación de anotaciones sigue separada.

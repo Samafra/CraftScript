@@ -62,7 +62,7 @@ function fileExists(path: string): boolean {
 
 // Comprobar todas las rutas antes de escribir para no destruir JavaScript
 // ajeno ni seguir enlaces simbólicos al sobrescribir archivos de salida.
-export function validateBuildTargets(outputs: OutputModule[], includeMap: boolean): void {
+export function validateBuildTargets(outputs: readonly {target:string}[], includeMap: boolean): void {
   for (const { target } of outputs) {
     const existing = fileExists(target);
     if (existing && !readFileSync(target, 'utf8').startsWith('// Generado automáticamente por CraftScript ')) {

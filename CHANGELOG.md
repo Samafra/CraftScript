@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.6.D: emisión propia conservadora de contratos .d.mts ESM, API emitCompatibleDeclarations y build --declaration; firmas, dependencias privadas, genéricos, sobrecargas, clases, enums constantes, reubicación de imports de tipo y validación de salidas. Consumo cruzado TypeScript/CraftScript/Node sin dependencia runtime de TypeScript.
+
 - I.6.C: patrones de exports, candidatos declarativos implícitos, fallback @types, biblioteca original parcial es-core y declaraciones globales optativas con prioridad local, diagnósticos de ambigüedad y CLI --lib/--lib-declaration. Sin emisión de contratos ni ejecución externa.
 
 - I.6.B: carga optativa de declaraciones externas .d.ts/.d.mts/.d.cts en el grafo semántico y checker, parser ambiental separado, sustitución JS→declaración, reexports e identidad, diagnósticos de contrato y CLI --external-declarations; sin cambios de emisión ni carga de JS. Contraste Node/TypeScript y paquete instalado.

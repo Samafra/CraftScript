@@ -38,6 +38,7 @@ Opciones:
                     profile: native (por defecto) o compatible (experimental)
   --diagnostics-json  Salida de diagnósticos JSON (solo 'check', incompatible con --ast)
   --no-map           No generar archivos de mapas en 'build'
+  --declaration      Genera contratos .d.mts junto a .mjs (build compatible)
   --check            Comprueba formato sin escribir (solo 'fmt'; 0 correcto, 1 cambios/error)
   --ast              Muestra el AST del archivo de entrada en consola
   --symbols          Emite tablas del binder JSON (check compatible, solo entrada)
@@ -175,6 +176,7 @@ function main(): void {
   const libraries:CompatibleLibrary[]=[];
   const globalDeclarations:string[]=[];
   let includeMap = true;
+  let declarations = false;
   let checkFormat = false;
 
   for (let i = 1; i < args.length; i++) {
@@ -212,6 +214,8 @@ function main(): void {
       strictLocal = true;
     } else if (arg === '--ast') {
       showAst = true;
+    } else if (arg === '--declaration' && command === 'build') {
+      declarations = true;
     } else if (arg === '--no-map' && command === 'build') {
       includeMap = false;
     } else if ((arg === '-o' || arg === '--out') && command === 'build') {
@@ -273,9 +277,10 @@ function main(): void {
     const config = loadProjectConfig(filePath, { configFile });
     if (config.profile === 'compatible') {
       process.exitCode = runCompatibleCommand({ command, filePath, config, configFile, outOption,
-        diagnosticsJson, showAst, showSymbols, showReferences, showSemanticProject, showTypes, strictLocal, externalDeclarations, libraries, globalDeclarations, includeMap });
+        diagnosticsJson, showAst, showSymbols, showReferences, showSemanticProject, showTypes, strictLocal, externalDeclarations, libraries, globalDeclarations, includeMap, declarations });
       return;
     }
+    if(declarations) {console.error("Error: '--declaration' requiere el perfil compatible.");process.exitCode=1;return;}
     if (showSymbols || showReferences || showSemanticProject || showTypes) {
       console.error("Error: '"+(showTypes?"--types":showSemanticProject?"--semantic-project":showReferences?"--references":"--symbols")+"' requiere el perfil compatible.");
       process.exitCode = 1;

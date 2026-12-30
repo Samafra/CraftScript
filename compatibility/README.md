@@ -482,6 +482,9 @@ cambio los haga necesarios.
 - **I.6.C — Resolución ampliada y bibliotecas de tipos:** patrones de
   exports, declaraciones implícitas, fallback @types, biblioteca parcial
   es-core y globales ambient optativos. Sin paridad completa DOM/Node.
-- Próximo **I.6.D — Emisión de declaraciones y consumo cruzado:** generar
-  contratos .d.ts y contrastar su consumo; completar bibliotecas y reglas
-  restantes en el bloque I.6 antes de su cierre.
+- **I.6.D — Emisión de declaraciones y consumo cruzado:** emisión
+  conservadora .d.mts ESM por API/CLI, dependencias de tipo locales y
+  contraste TypeScript/CraftScript/Node, sin inferencia general.
+- Próximo **I.6.E — Bibliotecas estándar y resolución avanzada:** ampliar
+  contratos y reglas pendientes del bloque I.6, después de lo cual se
+  auditará el cierre de interoperabilidad.

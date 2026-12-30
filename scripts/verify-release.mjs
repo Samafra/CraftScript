@@ -152,13 +152,15 @@ function smokeApi(install) {
   const script = join(install, 'api-check.mjs');
   writeFileSync(script, `
 import assert from 'node:assert/strict';
-import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram, resolveCompatibleProject, analyzeCompatibleTypes, checkCompatibleTypesProject, classifyCompatibleModule, resolveCompatibleModule, parseCompatibleDeclarationSource, isCompatibleLibrary,
+import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram, resolveCompatibleProject, analyzeCompatibleTypes, checkCompatibleTypesProject, classifyCompatibleModule, resolveCompatibleModule, parseCompatibleDeclarationSource, isCompatibleLibrary, emitCompatibleDeclarations,
   CompilerProfileError, CraftError, formatCraftScript, scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType } from 'craftscript';
 import { resolve } from 'node:path';
 import { craftscriptVite } from 'craftscript/vite';
 assert.equal(craftscriptVite().name, 'craftscript');
 assert.ok(isCompatibleLibrary('es-core'));
 assert.ok(!isCompatibleLibrary('dom'));
+assert.ok(emitCompatibleDeclarations('export const answer=42;', 'api.csc').code.includes('answer: 42'));
+assert.ok(createCompatibleCompiler().emitDeclarations('export function double(n:number):number{return n*2;}', 'api.csc').code.includes('double(n: number): number;'));
 // I.6.A: el paquete instalado expone contratos diferentes de ejecución y tipos.
 const packageRuntime = resolveCompatibleModule(resolve('api-check.mjs'), 'craftscript', { mode: 'runtime' });
 const packageTypes = resolveCompatibleModule(resolve('api-check.mjs'), 'craftscript', { mode: 'types' });
@@ -530,7 +532,7 @@ process.stdout.write('API OK');
   // y verificación del paquete; no está instalado en el prefijo aislado.
   const typed = join(install, 'api-check.mts');
   writeFileSync(typed, `
-import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram, resolveCompatibleProject, analyzeCompatibleTypes, checkCompatibleTypesProject, classifyCompatibleModule, resolveCompatibleModule, parseCompatibleDeclarationSource,
+import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadProjectConfig, toCompilerDiagnostic, bindCompatibleSource, bindCompatibleProgram, resolveCompatibleSource, resolveCompatibleProgram, resolveCompatibleProject, analyzeCompatibleTypes, checkCompatibleTypesProject, classifyCompatibleModule, resolveCompatibleModule, parseCompatibleDeclarationSource, emitCompatibleDeclarations,
   scanSource, createContextualScanner, parseEcmaSource, parseTypeScriptSource, emitEcmaProgram, emitEcmaSource, emitTypeScriptSource, TokenType, type ScannedToken,
   type CompatibleResolution, type BinderReference, type ReferenceOptions, type ReferenceTarget, type ReferenceSegment, type AliasResolution, type TargetStatus,
   type CompatibleTypeProject, type CompatibleType, type CompatibleTypedModule, type CompatibleNodeType, type CompatibleTypeOptions, type CompatibleAssignability, type CompatibleProperty, type CompatibleTupleElement, type CompatibleSignatureType, type CompatibleSignatureParameter, type CompatibleCallDiagnostic, type CompatibleClassInstanceType, type CompatibleClassConstructorType, type CompatibleClassMember, type CompatibleClassDiagnostic,
@@ -559,12 +561,14 @@ import { createCompiler, createCompatibleCompiler, createProjectCompiler, loadPr
   type ContextualScanner, type ScannerCheckpoint, type EcmaLexicalGoal,
   type RegExpLexeme, type EcmaTemplateSegment,
   type CompilerHost, type CompilerOptions, type CompiledModule, type CompilerDiagnostic, type ProjectConfig, type TransformedModule,
-  type CompatibleModuleSpecifier, type CompatibleModuleResolution, type CompatibleModuleResolutionOptions, type CompatibleLibrary } from 'craftscript';
+  type CompatibleModuleSpecifier, type CompatibleModuleResolution, type CompatibleModuleResolutionOptions, type CompatibleLibrary, type CompatibleDeclarationEmission, type CompatibleDeclarationOptions } from 'craftscript';
 const host: CompilerHost = { fileExists: () => false, readFile: () => { throw Error('missing'); } };
 const options: CompilerOptions = { profile: 'native', host };
 const resolverOptions: CompatibleModuleResolutionOptions = { mode: 'types', host };
 const moduleRequest: CompatibleModuleSpecifier = classifyCompatibleModule('virtual.csc', 'pkg');
 const moduleResolution: CompatibleModuleResolution = resolveCompatibleModule('virtual.csc', 'pkg', resolverOptions);
+const emissionOptions: CompatibleDeclarationOptions = {};
+const declarationEmission: CompatibleDeclarationEmission = emitCompatibleDeclarations('export const n=42;', 'api.csc', emissionOptions);
 const declarationAst: EcmaProgram = parseCompatibleDeclarationSource('export declare const n:42;', 'api.d.ts');
 const declarationOptions: SemanticProjectOptions = { externalDeclarations: true };
 const tokens: ScannedToken[] = scanSource('0x2a', 'virtual.ts', 'compatible');
@@ -1864,6 +1868,19 @@ main();\n`);
   assert.equal(i6cNegative.status,1);
   assert.equal(JSON.parse(i6cNegative.stdout).diagnostics.length,2);
   assert.equal(successful(run('run',i6cMain),'runtime I.6.C').trim(),'42');
+
+  // I.6.D: producir un paquete ESM y consumir su contrato con el checker instalado.
+  const i6dDir=join(workspace,'compatible-i6d'),i6dPackage=join(i6dDir,'node_modules','generated');
+  mkdirSync(i6dPackage,{recursive:true});
+  writeFileSync(join(i6dDir,'craftscript.json'),'{"profile":"compatible"}');
+  const i6dSource=join(i6dDir,'main.csc'),i6dConsumer=join(i6dDir,'consumer.csc');
+  writeFileSync(i6dSource,'export function double(n:number):number{return n*2;}');
+  writeFileSync(join(i6dPackage,'package.json'),'{"type":"module","exports":{"types":"./main.d.mts","import":"./main.mjs"}}');
+  successful(run('build',i6dSource,'--declaration','-o',i6dPackage),'emisión declarativa instalada');
+  assert.match(readFileSync(join(i6dPackage,'main.d.mts'),'utf8'),/double\(n: number\): number;/);
+  writeFileSync(i6dConsumer,'import {double} from "generated"; const n:number=double(21); console.log(n);');
+  assert.deepEqual(JSON.parse(successful(run('check',i6dConsumer,'--types','--external-declarations'),'consumo declarativo instalado')).diagnostics,[]);
+  assert.equal(successful(run('run',i6dConsumer),'runtime de paquete generado').trim(),'42');
 
   return { i5qMain, i5qNegative, i5pMain, i5pBlocked, binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }

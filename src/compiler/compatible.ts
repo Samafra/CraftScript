@@ -7,6 +7,7 @@ import type { SemanticProject, SemanticProjectOptions } from '../binder/semantic
 import { resolveCompatibleSource } from '../binder/compatible-resolver.js';
 import type { CompatibleResolution, ReferenceOptions } from '../binder/reference-model.js';
 import type { CompatibleBinding } from '../binder/model.js';
+import { emitCompatibleDeclarations, type CompatibleDeclarationOptions, type CompatibleDeclarationEmission } from '../codegen/compatible-declarations.js';
 import { emitEcmaProgram, type EcmaEmitResult } from '../codegen/ecmascript-emitter.js';
 import { validateEcmaTarget, type EcmaTarget } from '../codegen/ecmascript-target.js';
 import { parseCompatibleSource } from '../parser/ecmascript-parser.js';
@@ -48,6 +49,7 @@ export interface CompatibleCompiler {
   checkProject(entryFile: string, overrides?: ReadonlyMap<string, string>): EcmaLinkedProject;
   compileProject(entryFile: string, overrides?: ReadonlyMap<string, string>): EcmaCompiledProject;
   compileSource(source: string, filePath: string): EcmaCompiledModule;
+  emitDeclarations(source:string,filePath:string,options?:CompatibleDeclarationOptions):CompatibleDeclarationEmission;
   transformSource(source: string, filePath: string, overrides?: ReadonlyMap<string, string>): EcmaTransformedModule;
 }
 
@@ -77,6 +79,7 @@ export function createCompatibleCompiler(options: CompatibleCompilerOptions = {}
   const compiler: CompatibleCompiler = {
     profile: 'compatible',
     parseSource: parseCompatibleSource,
+    emitDeclarations: emitCompatibleDeclarations,
     bindSource: bindCompatibleSource,
     resolveSource: resolveCompatibleSource,
     resolveProject: (entryFile, overrides, options) => resolveCompatibleProject(entryFile, host, overrides, options),

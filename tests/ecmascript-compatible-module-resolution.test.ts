@@ -24,7 +24,7 @@ it('I.6.A: clasificación pura, relativas históricas, paquetes y delegación si
   assert.deepEqual(classifyCompatibleModule(entry, '@scope/pkg/util'), { kind: 'package', packageName: '@scope/pkg', subpath: './util' });
   assert.deepEqual(classifyCompatibleModule(entry, 'pkg'), { kind: 'package', packageName: 'pkg', subpath: '.' });
   const never: CompatibleCompilerHost = { fileExists() { throw Error('IO inesperado'); }, readFile() { throw Error('IO inesperado'); } };
-  for (const [specifier, reason] of [['fs', 'builtin'], ['node:fs', 'builtin'], ['#alias', 'package-import'],
+  for (const [specifier, reason] of [['fs', 'builtin'], ['node:fs', 'builtin'],
     ['./file.js', 'relative'], ['./x.csc?raw', 'relative'], ['https://example.test/x', 'url'],
     ['/tmp/x.csc', 'absolute'], ['C:/x.csc', 'absolute'], ['pkg/../other', 'unsupported'],
     ['pkg/%2e', 'unsupported'], ['@scope', 'unsupported'], ['pkg/node_modules/x', 'unsupported']]) {
@@ -32,6 +32,7 @@ it('I.6.A: clasificación pura, relativas históricas, paquetes y delegación si
     assert.equal(result.status, 'deferred', specifier); assert.equal(result.reason, reason);
     assert.deepEqual(result.consulted, []); assert.ok(Object.isFrozen(result.request));
   }
+  assert.deepEqual(classifyCompatibleModule(entry,'#alias'),{kind:'delegated',reason:'package-import'});
   assert.equal(resolveCompatibleModule(entry, 'pkg', { host: never, mode: 'runtime', hasAttributes: true }).reason, 'attributes');
 });
 
@@ -83,7 +84,8 @@ it('I.6.A: autorreferencia, legacy explícito, ausencia, errores y límites cons
   assert.equal(get('legacy/sub').status, 'deferred');
   assert.equal(get('unknown').status, 'missing');
   for (const pkg of ['bad', 'escape', 'mixed']) assert.equal(get(pkg).status, 'invalid-manifest', pkg);
-  for (const pkg of ['array', 'conditional']) assert.equal(get(pkg).status, 'deferred', pkg);
+  assert.equal(get('array').status,'missing');
+  assert.equal(get('conditional').status,'deferred');
   assert.equal(get('versions', 'types').reason, 'types-versions');
   assert.equal(get('closed/sub').status, 'blocked');
   const error = Error('EACCES');

@@ -485,6 +485,9 @@ cambio los haga necesarios.
 - **I.6.D — Emisión de declaraciones y consumo cruzado:** emisión
   conservadora .d.mts ESM por API/CLI, dependencias de tipo locales y
   contraste TypeScript/CraftScript/Node, sin inferencia general.
-- Próximo **I.6.E — Bibliotecas estándar y resolución avanzada:** ampliar
-  contratos y reglas pendientes del bloque I.6, después de lo cual se
-  auditará el cierre de interoperabilidad.
+- **I.6.E — Bibliotecas estándar y resolución avanzada:** bibliotecas
+  ES/DOM/Node parciales, módulos Node seleccionados, imports #,
+  arrays y condiciones, typesVersions wildcard; límites explícitos.
+- Próximo **I.6.F — Auditoría de cierre e interoperabilidad:** verificar
+  conjuntamente resolvedor, declaraciones, bibliotecas y consumo
+  cruzado; inventariar las fronteras de conformidad antes de JSX/I.7.

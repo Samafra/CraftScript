@@ -2753,3 +2753,25 @@ solo interviene en las pruebas diferenciales. Quedan pendientes
 inferencia declarativa avanzada, namespaces ejecutables, accesores,
 claves computadas/privadas #, valores enum dinámicos y otros límites
 registrados en README. La comprobación de anotaciones sigue separada.
+
+## I.6.E — Bibliotecas estándar y resolución avanzada
+
+La selección de bibliotecas es explícita. expandCompatibleLibraries
+deduplica las dependencias host y es-async, sin añadir declaraciones
+globales ajenas automáticamente. Los contratos de módulos Node cubiertos
+se incorporan bajo identidad sintética .d.mts solo al solicitarlos con
+la biblioteca node; las variantes node: y bare comparten identidad.
+No se lee el código de implementación ni se altera el grafo runtime.
+
+El resolvedor mantiene clasificación pura (imports # todavía se
+delegan en runtime linker), consulta scope para imports, patrones
+exactos y comodines, condiciones por orden de manifiesto y targets
+relativos seguros o paquetes bare. Arrays separan contrato runtime
+de búsqueda types: runtime no prueba rutas por existencia; types puede
+probar declaraciones locales alternativas y trata null como bloqueo.
+El mapa typesVersions único "*" es independiente de una versión de TS;
+rangos versionados siguen diferidos. Condiciones adicionales se
+transmiten por SemanticProjectOptions y CLI check opt-in. No hay
+paridad general NodeNext/Bundler, ni resolución tsconfig paths o CJS.
+Las declaraciones de librerías originales son parciales, y el checker
+conserva su diferimiento para relaciones genéricas no representables.

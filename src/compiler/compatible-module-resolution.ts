@@ -54,6 +54,8 @@ export interface CompatibleModuleResolutionOptions {
   readonly mode: CompatibleModuleMode;
   readonly host?: CompilerHost;
   readonly hasAttributes?: boolean;
+  /** Condiciones adicionales del consumidor, en orden del manifiesto. */
+  readonly conditions?: readonly string[];
 }
 export interface CompatibleModuleResolution {
   readonly specifier: string;
@@ -70,57 +72,63 @@ export interface CompatibleModuleResolution {
 }
 type Selection = { kind: 'literal'; value: string } | { kind: 'blocked' | 'deferred' | 'invalid' | 'unmatched' };
 
-/** Exports exactos y objetos condicionales ordenados. Una alternativa no
- * implementada se difiere, nunca se sustituye por una alternativa posterior. */
-function select(value: unknown, mode: CompatibleModuleMode, depth = 0): Selection {
-  if (depth > 32) return { kind: 'deferred' };
-  if (typeof value === 'string') return { kind: 'literal', value };
-  if (value === null) return { kind: 'blocked' };
-  if (Array.isArray(value)) return { kind: 'deferred' };
-  if (!record(value)) return { kind: 'invalid' };
-  const keys = Object.keys(value);
-  if (keys.some(key => key.startsWith('.') || /^(?:0|[1-9]\d*)$/.test(key))) return { kind: 'invalid' };
-  const accepted = new Set(['import', 'node', 'default', ...(mode === 'types' ? ['types'] : [])]);
-  for (const key of keys) {
-    // Estas condiciones dependen de la versión y configuración del runtime.
-    if (key === 'module-sync' || key === 'node-addons' || (mode === 'types' && key.startsWith('types@'))) return { kind: 'deferred' };
-    if (!accepted.has(key)) continue;
-    const result = select(value[key], mode, depth + 1);
-    if (result.kind !== 'unmatched') return result;
-  }
-  return { kind: 'unmatched' };
-}
-
-function selectExports(exports: unknown, subpath: string, mode: CompatibleModuleMode): Selection {
-  if (record(exports)) {
-    const keys = Object.keys(exports);
-    if (keys.some(key => key.startsWith('.'))) {
-      if (keys.some(key => key !== '.' && !key.startsWith('./'))) return { kind: 'invalid' };
-      if (Object.hasOwn(exports, subpath)) return select(exports[subpath], mode);
-      // Prioridad Node: prefijo más largo y después clave más específica.
-      // Solo un asterisco en la clave; la captura ya pasó safeSegment.
-      const patterns=keys.filter(key=>key.split('*').length===2).map(key=>{
-        const [prefix,suffix]=key.split('*');
-        return {key,prefix,suffix};
-      }).filter(({prefix,suffix})=>subpath.startsWith(prefix)&&subpath.endsWith(suffix)&&
-        subpath.length>prefix.length+suffix.length)
-        .sort((a,b)=>b.prefix.length-a.prefix.length||b.key.length-a.key.length);
-      const best=patterns[0];
-      if(best) {
-        const captured=subpath.slice(best.prefix.length,subpath.length-best.suffix.length);
-        const selected=select(exports[best.key],mode);
-        return selected.kind==='literal'?{kind:'literal',value:selected.value.replaceAll('*',captured)}:selected;
-      }
-      return keys.some(key=>key.split('*').length>2||key.endsWith('/')) ? {kind:'deferred'}:{kind:'blocked'};
+/** Arrays: runtime selecciona el primer destino válido sin probar
+ * existencias; types prueba alternativas declarativas locales y null bloquea. */
+function select(value:unknown,mode:CompatibleModuleMode,accepted:ReadonlySet<string>,
+  validate:(literal:string)=>boolean,available:(literal:string)=>boolean,depth=0):Selection {
+  if(depth>32)return {kind:'deferred'};
+  if(typeof value==='string')return validate(value)?{kind:'literal',value}:{kind:'invalid'};
+  if(value===null)return {kind:'blocked'};
+  if(Array.isArray(value)){
+    if(!value.length)return {kind:'blocked'};
+    let last:Selection={kind:'unmatched'};
+    for(const entry of value){
+      const result=select(entry,mode,accepted,validate,available,depth+1);
+      if(result.kind==='deferred'||mode==='types'&&result.kind==='blocked')return result;
+      if(result.kind==='literal'&&(mode==='runtime'||available(result.value)))return result;
+      if(result.kind!=='unmatched')last=result;
     }
+    return last.kind==='unmatched'?{kind:'blocked'}:last;
   }
-  return subpath === '.' ? select(exports, mode) : { kind: 'blocked' };
+  if(!record(value))return {kind:'invalid'};
+  const keys=Object.keys(value);
+  if(keys.some(key=>key.startsWith('.')||key.startsWith('#')||/^(?:0|[1-9]\d*)$/.test(key)))return {kind:'invalid'};
+  for(const key of keys){
+    if(key==='module-sync'||key==='node-addons'||(mode==='types'&&key.startsWith('types@')))return {kind:'deferred'};
+    if(!accepted.has(key))continue;
+    const result=select(value[key],mode,accepted,validate,available,depth+1);
+    if(result.kind!=='unmatched')return result;
+  }
+  return {kind:'unmatched'};
 }
-
+function selectMap(map:Record<string,unknown>,subpath:string,choose:(value:unknown,capture?:string)=>Selection):Selection {
+  if(Object.hasOwn(map,subpath))return choose(map[subpath]);
+  const keys=Object.keys(map);
+  const patterns=keys.filter(key=>key.split('*').length===2).map(key=>{
+    const [prefix,suffix]=key.split('*');return {key,prefix,suffix};
+  }).filter(({prefix,suffix})=>subpath.startsWith(prefix)&&subpath.endsWith(suffix)&&subpath.length>prefix.length+suffix.length)
+    .sort((a,b)=>b.prefix.length-a.prefix.length||b.key.length-a.key.length);
+  const best=patterns[0];
+  if(best)return choose(map[best.key],subpath.slice(best.prefix.length,subpath.length-best.suffix.length));
+  return keys.some(key=>key.split('*').length>2||key.endsWith('/'))?{kind:'deferred'}:{kind:'blocked'};
+}
+function selectExports(exports:unknown,subpath:string,choose:(value:unknown,capture?:string)=>Selection):Selection {
+  if(record(exports)&&Object.keys(exports).some(key=>key.startsWith('.'))){
+    if(Object.keys(exports).some(key=>key!=='.'&&!key.startsWith('./')))return {kind:'invalid'};
+    return selectMap(exports,subpath,choose);
+  }
+  return subpath==='.'?choose(exports):{kind:'blocked'};
+}
+function validInternalTarget(literal:string):boolean {
+  return literal.startsWith('./')&&literal.slice(2).split('/').every(safeSegment);
+}
+function validImportName(specifier:string):boolean {
+  return specifier.startsWith('#')&&specifier.length>1&&specifier.slice(1).split('/').every(safeSegment);
+}
 /** Inspección opt-in de contratos explícitos instalados: no carga módulos,
  * no ejecuta package.json, no realiza red ni invoca el resolver de Node/TS.
  * Las rutas de runtime y tipos se consultan por separado. Sin inferencia,
- * ejecución de JS, arrays de exports o backend CJS. */
+ * ejecución de JS o backend CJS. */
 export function resolveCompatibleModule(importerFile: string, specifier: string,
   options: CompatibleModuleResolutionOptions): CompatibleModuleResolution {
   const primary=resolveContract(importerFile,specifier,options);
@@ -143,6 +151,20 @@ function resolveContract(importerFile: string, specifier: string,
   if (mode !== 'runtime' && mode !== 'types') throw new TypeError('Modo de resolución no válido');
   const host = options.host ?? nodeCompilerHost;
   const request = classifyCompatibleModule(importer, specifier, options.hasAttributes);
+  const accepted=new Set(['import','node','default',...(mode==='types'?['types']:[]),...(options.conditions??[]).filter(c=>c!=='require'&&c!=='types')]);
+  const choice=(value:unknown,capture:string|undefined,validate:(literal:string)=>boolean):Selection=>{
+    const substitute=(literal:string)=>capture===undefined?literal:literal.replaceAll('*',capture);
+    const result=select(value,mode,accepted,literal=>validate(substitute(literal)),literal=>{
+      // En modo types el array puede probar el siguiente contrato si
+      // falta la declaración local. En runtime nunca hay fallback por IO.
+      const mapped=substitute(literal);
+      if(!mapped.startsWith('./')||!manifest)return true;
+      const target=join(dirname(manifest),mapped.slice(2));
+      const candidate=isCompatibleDeclarationFile(target)?target:declarationForJs(target);
+      return candidate!==undefined&&sourceExists(candidate);
+    });
+    return result.kind==='literal'?{kind:'literal',value:substitute(result.value)}:result;
+  };
   const consulted: string[] = [];
   const manifests = new Map<string, unknown>();
   let manifest: string | null = null;
@@ -177,8 +199,6 @@ function resolveContract(importerFile: string, specifier: string,
       if(implicit) return finish('resolved','implicit-declaration',implicit);
     }
   }
-  if (request.kind === 'delegated') return finish('deferred', request.reason);
-  if (request.kind === 'local') return sourceExists(request.path) ? finish('resolved', 'explicit-local', request.path) : finish('missing', 'local-not-found');
   function read(path: string): unknown {
     // Solo los errores de sintaxis JSON se clasifican; los errores del host
     // se propagan para no confundir permisos/lectura con paquete ausente.
@@ -189,6 +209,41 @@ function resolveContract(importerFile: string, specifier: string,
     manifests.set(path, parsed);
     return parsed;
   }
+
+  if(request.kind==='delegated'&&request.reason==='package-import'){
+    if(!validImportName(specifier))return finish('invalid-manifest','invalid-package-import');
+    let dir=dirname(importer);
+    for(;;){
+      if(basename(dir)==='node_modules')break;
+      const scope=join(dir,'package.json');
+      if(exists(scope)){manifest=scope;break;}
+      const parent=dirname(dir);if(parent===dir)break;dir=parent;
+    }
+    if(!manifest)return finish('blocked','package-import-no-scope');
+    const data=read(manifest);
+    if(!record(data))return finish('invalid-manifest','invalid-package-scope');
+    if(!Object.hasOwn(data,'imports'))return finish('blocked','package-import-not-defined');
+    if(!record(data.imports)||Object.keys(data.imports).some(key=>!key.startsWith('#')||key==='#'||key.startsWith('#/')))
+      return finish('invalid-manifest','invalid-package-imports');
+    const selected=selectMap(data.imports,specifier,(value,capture)=>choice(value,capture,literal=>
+      validInternalTarget(literal)||classifyCompatibleModule(manifest!,literal).kind==='package'||
+      classifyCompatibleModule(manifest!,literal).kind==='delegated'&&isBuiltin(literal)));
+    if(selected.kind==='blocked'||selected.kind==='unmatched')return finish('blocked','package-import-not-defined');
+    if(selected.kind==='invalid')return finish('invalid-manifest','unsafe-package-import');
+    if(selected.kind!=='literal')return finish('deferred','unsupported-package-import');
+    const literal=selected.value;
+    if(!literal.startsWith('./')){
+      // Un destino de paquete bare se resuelve desde el scope que lo declara,
+      // no desde el directorio de la fuente. Mantener el contrato original.
+      const nested=resolveCompatibleModule(manifest,literal,options);
+      consulted.push(...nested.consulted);
+      return finish(nested.status,nested.status==='resolved'?'package-import-package':nested.reason,nested.target);
+    }
+    const target=join(dirname(manifest),literal.slice(2));
+    return selectedTarget(target,'package-import-entry');
+  }
+  if (request.kind === 'delegated') return finish('deferred', request.reason);
+  if (request.kind === 'local') return sourceExists(request.path) ? finish('resolved', 'explicit-local', request.path) : finish('missing', 'local-not-found');
   // La autorreferencia del paquete tiene prioridad sobre node_modules.
   // Se inspecciona el scope más próximo, sin cruzar su frontera.
   let dir = dirname(importer);
@@ -225,25 +280,52 @@ function resolveContract(importerFile: string, specifier: string,
   if (!record(data)) return finish('invalid-manifest', 'invalid-package-json');
   const exported = Object.hasOwn(data, 'exports') && data.exports !== null;
   let selected: Selection;
-  if (exported) selected = selectExports(data.exports, request.subpath, mode);
-  else if (mode === 'types' && Object.hasOwn(data, 'typesVersions')) return finish('deferred', 'types-versions');
-  else if (request.subpath !== '.') {
-    if(mode==='types') {
-      const candidate=implicitDeclaration(join(dirname(manifest),request.subpath.slice(2)));
-      if(candidate) return finish('resolved','implicit-declaration',candidate);
-    }
-    return finish('deferred', 'legacy-subpath');
-  }
+  if (exported) selected = selectExports(data.exports,request.subpath,(value,capture)=>choice(value,capture,validInternalTarget));
   else {
-    const field = mode === 'runtime' ? 'main' : Object.hasOwn(data, 'types') ? 'types' : Object.hasOwn(data, 'typings') ? 'typings' : 'main';
-    if (!Object.hasOwn(data, field)) {
-      if(mode==='types') {
-        const candidate=join(dirname(manifest),'index.d.ts');
-        if(sourceExists(candidate)) return finish('resolved','implicit-declaration',candidate);
-      }
-      return finish('deferred', 'implicit-entry');
+    if(mode==='types'&&Object.hasOwn(data,'typesVersions')){
+      const versions=data.typesVersions;
+      if(!record(versions))return finish('invalid-manifest','invalid-types-versions');
+      if(Object.keys(versions).length!==1||!Object.hasOwn(versions,'*'))return finish('deferred','types-versions');
+      const map=versions['*'];
+      if(!record(map))return finish('invalid-manifest','invalid-types-versions');
+      const mainField=Object.hasOwn(data,'types')?'types':Object.hasOwn(data,'typings')?'typings':Object.hasOwn(data,'main')?'main':undefined;
+      const main=mainField===undefined?'index':data[mainField];
+      if(typeof main!=='string')return finish('invalid-manifest','invalid-entry');
+      const key=(request.subpath==='.'?main:request.subpath.slice(2)).replace(/^\.\//,'');
+      if(!key.split('/').every(safeSegment))return finish('invalid-manifest','unsafe-types-versions');
+      let mapped=false;
+      const selection=selectMap(map,key,(value,capture)=>{
+        mapped=true;
+        if(!Array.isArray(value)||!value.every(v=>typeof v==='string'))return {kind:'invalid'};
+        for(const candidate of value){
+          const relative=(capture===undefined?candidate:candidate.replaceAll('*',capture)).replace(/^\.\//,'');
+          if(!relative.split('/').every(safeSegment))return {kind:'invalid'};
+          const target=implicitDeclaration(join(dirname(manifest!),relative));
+          if(target)return {kind:'literal',value:target};
+        }
+        return {kind:'unmatched'};
+      });
+      if(selection.kind==='literal')return finish('resolved','types-versions-wildcard',selection.value);
+      if(selection.kind==='invalid')return finish('invalid-manifest','unsafe-types-versions');
+      if(mapped||selection.kind==='deferred')return finish('deferred','types-versions');
+      // Sin patrón aplicable se mantiene la resolución legacy normal.
     }
-    selected = typeof data[field] === 'string' ? { kind: 'literal', value: data[field] } : { kind: 'invalid' };
+    if(request.subpath!=='.') {
+      if(mode==='types') {
+        const candidate=implicitDeclaration(join(dirname(manifest),request.subpath.slice(2)));
+        if(candidate)return finish('resolved','implicit-declaration',candidate);
+      }
+      return finish('deferred','legacy-subpath');
+    }
+    const field=mode==='runtime'?'main':Object.hasOwn(data,'types')?'types':Object.hasOwn(data,'typings')?'typings':'main';
+    if(!Object.hasOwn(data,field)){
+      if(mode==='types'){
+        const candidate=join(dirname(manifest),'index.d.ts');
+        if(sourceExists(candidate))return finish('resolved','implicit-declaration',candidate);
+      }
+      return finish('deferred','implicit-entry');
+    }
+    selected=typeof data[field]==='string'?{kind:'literal',value:data[field]}:{kind:'invalid'};
   }
   if (selected.kind === 'blocked') return finish('blocked', 'not-exported');
   if (selected.kind === 'invalid') return finish('invalid-manifest', 'invalid-entry');
@@ -252,17 +334,21 @@ function resolveContract(importerFile: string, specifier: string,
   const relative = literal.startsWith('./') ? literal.slice(2) : literal;
   if ((exported && !literal.startsWith('./')) || !relative.split('/').every(safeSegment))
     return finish('invalid-manifest', 'unsafe-entry');
-  const target = join(dirname(manifest), relative);
-  if (mode === 'types' && !isCompatibleDeclarationFile(target)) {
-    const candidate = declarationForJs(target);
-    if (candidate) return sourceExists(candidate) ? finish('resolved', 'declaration-substitution', candidate) :
-      finish('deferred', 'implicit-declaration-not-found');
-    if(!exported) {
-      const implicit=implicitDeclaration(target);
-      if(implicit) return finish('resolved','implicit-declaration',implicit);
+  const target=join(dirname(manifest),relative);
+  return selectedTarget(target,'explicit-package-entry',!exported);
+
+  function selectedTarget(target:string,reason:string,allowImplicit=false):CompatibleModuleResolution {
+    if(mode==='types'&&!isCompatibleDeclarationFile(target)){
+      const candidate=declarationForJs(target);
+      if(candidate)return sourceExists(candidate)?finish('resolved','declaration-substitution',candidate):
+        finish('deferred','implicit-declaration-not-found');
+      if(allowImplicit){
+        const implicit=implicitDeclaration(target);
+        if(implicit)return finish('resolved','implicit-declaration',implicit);
+      }
+      return finish('deferred','unsupported-extension');
     }
-    return finish('deferred', 'unsupported-extension');
+    if(mode==='runtime'&&!/\.(?:mjs|js|cjs)$/.test(target))return finish('deferred','unsupported-extension');
+    return sourceExists(target)?finish('resolved',reason,target):finish('missing','entry-not-found');
   }
-  if (mode === 'runtime' && !/\.(?:mjs|js|cjs)$/.test(relative)) return finish('deferred', 'unsupported-extension');
-  return sourceExists(target) ? finish('resolved', 'explicit-package-entry', target) : finish('missing', 'entry-not-found');
 }

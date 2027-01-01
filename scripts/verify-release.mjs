@@ -158,7 +158,8 @@ import { resolve } from 'node:path';
 import { craftscriptVite } from 'craftscript/vite';
 assert.equal(craftscriptVite().name, 'craftscript');
 assert.ok(isCompatibleLibrary('es-core'));
-assert.ok(!isCompatibleLibrary('dom'));
+assert.ok(isCompatibleLibrary('dom'));
+assert.ok(!isCompatibleLibrary('unknown-library'));
 assert.ok(emitCompatibleDeclarations('export const answer=42;', 'api.csc').code.includes('answer: 42'));
 assert.ok(createCompatibleCompiler().emitDeclarations('export function double(n:number):number{return n*2;}', 'api.csc').code.includes('double(n: number): number;'));
 // I.6.A: el paquete instalado expone contratos diferentes de ejecución y tipos.
@@ -1881,6 +1882,21 @@ main();\n`);
   writeFileSync(i6dConsumer,'import {double} from "generated"; const n:number=double(21); console.log(n);');
   assert.deepEqual(JSON.parse(successful(run('check',i6dConsumer,'--types','--external-declarations'),'consumo declarativo instalado')).diagnostics,[]);
   assert.equal(successful(run('run',i6dConsumer),'runtime de paquete generado').trim(),'42');
+
+  // I.6.E: contratos Node y DOM sin instalación de @types ni lectura de JS.
+  const i6eDir=join(workspace,'compatible-i6e'),i6eMain=join(i6eDir,'main.csc'),i6eBad=join(i6eDir,'bad.csc');
+  mkdirSync(i6eDir,{recursive:true});
+  writeFileSync(join(i6eDir,'craftscript.json'),'{"profile":"compatible"}');
+  writeFileSync(join(i6eDir,'package.json'),'{"type":"module","imports":{"#data":{"browser":"./browser.mjs","default":"./normal.mjs"}}}');
+  writeFileSync(join(i6eDir,'browser.d.mts'),'export const answer:42;');
+  writeFileSync(join(i6eDir,'normal.d.mts'),'export const answer:string;');
+  writeFileSync(i6eMain,'import {join} from "node:path"; import {answer} from "#data"; const n:42=answer; const s:string=join("a","b"); console.log(s);');
+  writeFileSync(i6eBad,'import {join} from "node:path"; const bad:number=join("a"); document.createElement(1);');
+  const i6eChecked=JSON.parse(successful(run('check',i6eMain,'--types','--lib','node','--external-declarations','--condition','browser'),'bibliotecas y alias instalados'));
+  assert.deepEqual(i6eChecked.diagnostics,[]);
+  const i6eNegative=run('check',i6eBad,'--types','--lib','node','--lib','dom');
+  assert.equal(i6eNegative.status,1);
+  assert.equal(JSON.parse(i6eNegative.stdout).diagnostics.length,2);
 
   return { i5qMain, i5qNegative, i5pMain, i5pBlocked, binderMain, legacyMain, namespaceMain, main, bad, badDefault, badCallback, badNullish, badAssign, badFlow, badConditional, blocked, blockedDiagnostic, lspMain, lspDependency, typesMain, structuralMain, callbackMain, interfaceMain, genericMain, advancedMain, assertionMain, typeModuleMain, declarationsMain, overloadMain, enumMain };
 }

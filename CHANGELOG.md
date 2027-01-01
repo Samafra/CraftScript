@@ -7,6 +7,8 @@ local de distribución del bloque H. No está publicada en npm ni Marketplace.
 
 ### Añadido
 
+- I.6.E: bibliotecas originales parciales es-core, es-collections, es-async, host, dom y node; contratos de path/fs/os optativos sin cargar JS, imports # exactos/patrones, arrays de exports/imports, condiciones adicionales y typesVersions wildcard. Contraste Node/TypeScript de resolución; sin paridad completa de librerías o NodeNext.
+
 - I.6.D: emisión propia conservadora de contratos .d.mts ESM, API emitCompatibleDeclarations y build --declaration; firmas, dependencias privadas, genéricos, sobrecargas, clases, enums constantes, reubicación de imports de tipo y validación de salidas. Consumo cruzado TypeScript/CraftScript/Node sin dependencia runtime de TypeScript.
 
 - I.6.C: patrones de exports, candidatos declarativos implícitos, fallback @types, biblioteca original parcial es-core y declaraciones globales optativas con prioridad local, diagnósticos de ambigüedad y CLI --lib/--lib-declaration. Sin emisión de contratos ni ejecución externa.

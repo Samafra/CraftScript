@@ -46,7 +46,8 @@ Opciones:
   --semantic-project Emite enlace semántico JSON (check compatible, grafo local)
   --types            Emite modelo y diagnósticos de tipos JSON (check compatible)
   --external-declarations  Carga contratos .d.ts explícitos (--semantic-project o --types)
-  --lib es-core       Selecciona biblioteca global parcial incorporada
+  --condition <nombre>  Condición adicional de contratos (--external-declarations)
+  --lib <nombre>      Bibliotecas parciales: es-core, es-collections, es-async, host, dom, node
   --lib-declaration <ruta>  Añade biblioteca global .d.* (repetible)
   --strict-local     Diagnostica nombres no ligados (--references, --semantic-project o --types)
   -h, --help         Muestra esta ayuda
@@ -173,6 +174,7 @@ function main(): void {
   let showTypes = false;
   let strictLocal = false;
   let externalDeclarations = false;
+  const conditions:string[]=[];
   const libraries:CompatibleLibrary[]=[];
   const globalDeclarations:string[]=[];
   let includeMap = true;
@@ -208,6 +210,10 @@ function main(): void {
         if(!isCompatibleLibrary(next)) {console.error('Biblioteca compatible desconocida: '+next);process.exit(1);}
         libraries.push(next);
       } else globalDeclarations.push(next);
+    } else if(arg==='--condition'&&command==='check'){
+      const next=args[++i];
+      if(!next||next.startsWith('-')||!/^[_a-zA-Z][\w.-]*$/.test(next)||['require','types','module-sync','node-addons'].includes(next)){console.error("Error: condición adicional no válida.");process.exit(1);}
+      conditions.push(next);
     } else if (arg === '--external-declarations' && command === 'check') {
       externalDeclarations = true;
     } else if (arg === '--strict-local' && command === 'check') {
@@ -264,6 +270,7 @@ function main(): void {
     console.error("Error: '--types' es incompatible con '--symbols', '--references', '--semantic-project', '--ast' y '--diagnostics-json'.");
     process.exit(1);
   }
+  if(conditions.length&&!externalDeclarations){console.error("Error: '--condition' requiere '--external-declarations'.");process.exit(1);}
   if ((externalDeclarations||libraries.length||globalDeclarations.length) && !showSemanticProject && !showTypes) {
     console.error("Error: '--external-declarations', '--lib' y '--lib-declaration' requieren '--semantic-project' o '--types'.");
     process.exit(1);
@@ -277,7 +284,7 @@ function main(): void {
     const config = loadProjectConfig(filePath, { configFile });
     if (config.profile === 'compatible') {
       process.exitCode = runCompatibleCommand({ command, filePath, config, configFile, outOption,
-        diagnosticsJson, showAst, showSymbols, showReferences, showSemanticProject, showTypes, strictLocal, externalDeclarations, libraries, globalDeclarations, includeMap, declarations });
+        diagnosticsJson, showAst, showSymbols, showReferences, showSemanticProject, showTypes, strictLocal, externalDeclarations, conditions, libraries, globalDeclarations, includeMap, declarations });
       return;
     }
     if(declarations) {console.error("Error: '--declaration' requiere el perfil compatible.");process.exitCode=1;return;}

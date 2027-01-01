@@ -91,6 +91,8 @@ export interface SemanticDiagnostic extends CompilerDiagnostic {
 export interface SemanticProjectOptions extends ReferenceOptions {
   /** Opt-in: contratos .d.ts/.d.mts/.d.cts sin incorporarlos al runtime. */
   readonly externalDeclarations?: boolean;
+  /** Condiciones ESM adicionales para contratos externos (p. ej. browser). */
+  readonly conditions?: readonly string[];
   /** Contratos globales incorporados, sin selección automática del entorno. */
   readonly libraries?: readonly CompatibleLibrary[];
   /** Archivos globales .d.* explícitos; rutas relativas al cwd, no al importador. */

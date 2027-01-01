@@ -2210,8 +2210,8 @@ motivo, consultas de existencia y un estado inmutable: resolved, missing,
 blocked, deferred o invalid-manifest. Resolved identifica un contrato
 explícito existente, no garantiza que el módulo pueda ejecutarse ni que
 sus declaraciones sean válidas. Las condiciones dependientes del runtime,
-arrays, imports # y typesVersions sin exports se difieren. Los patrones
-y @types se amplían en I.6.C. El host es inyectable y no hay
+arrays, imports # y typesVersions sin exports se difieren inicialmente.
+Los patrones y @types se amplían en I.6.C; I.6.E amplía arrays y aliases. El host es inyectable y no hay
 caché persistente ni acceso a red. No se altera la emisión, el CLI, Vite,
 LSP ni la delegación de dependencias externas del checker histórico.
 
@@ -2271,8 +2271,8 @@ explícitamente: sin imports/exports de nivel superior, con prioridad
 de símbolos locales y diagnóstico de ambigüedad entre archivos.
 No se emiten ni ejecutan los contratos. No hay descubrimiento
 automático, fusión global entre archivos, librerías DOM/Node completas,
-referencias triples, typesVersions, aliases de workspace, imports #,
-arrays de exports ni backend CommonJS.
+referencias triples, aliases de workspace ni backend CommonJS. Los
+arrays de exports, imports # y typesVersions se amplían en I.6.E.
 
 ### Emisión de declaraciones e interoperabilidad ESM (I.6.D)
 
@@ -2313,6 +2313,47 @@ ampliaciones ambientales y CommonJS se difieren. No hay mapas de
 declaraciones, declaración-only ni comprobación completa de tipos
 durante build; usa el checker optativo. Generar un contrato no certifica
 por sí solo que todas las anotaciones coincidan con el runtime.
+
+### Bibliotecas estándar y resolución avanzada (I.6.E)
+
+```bash
+craftc check src/main.csc --types --lib es-core --lib es-collections --lib dom
+craftc check src/server.csc --types --lib node
+craftc check src/main.csc --types --external-declarations --condition browser
+```
+
+Bibliotecas originales **parciales y optativas**:
+- es-core: Math, JSON, funciones numéricas, Date, Error y utilidades estáticas.
+- es-collections: Map y Set (constructores vacíos, operaciones básicas).
+- es-async: Promise y PromiseLike (contratos básicos; las relaciones
+  genéricas recursivas pueden diferirse).
+- host: console; dom y node la incorporan una sola vez automáticamente.
+- dom: Document, Element, Event, Location y fetch/Response básicos;
+  incorpora es-async. No implementa toda la Web API.
+- node: process y módulos node:path, node:fs, node:os (también sus
+  nombres sin prefijo); contratos ESM básicos de imports nombrados,
+  default y namespace. No se carga JS, ni se consultan archivos de
+  biblioteca en el host. La opción no instala dependencias.
+
+En modo types se consultan contratos de imports # del package.json más
+próximo, exactos o con un comodín, relativos seguros o paquetes bare.
+Arrays de exports/imports diferencian Node runtime (no salta archivos
+ausentes; null dentro de una lista permite la alternativa siguiente)
+de types (puede probar la declaración local siguiente; null bloquea).
+Las condiciones adicionales se seleccionan por el orden del manifiesto
+con `conditions:['browser']` (API del resolver y proyecto semántico)
+o `--condition browser` (CLI con --external-declarations).
+typesVersions admite el mapa único "*" sin conflicto de versiones,
+con coincidencias exactas/patrón y alternativas de declaraciones.
+No se simulan rangos de versión TypeScript.
+
+**Límites:** sin paridad completa ES/DOM/Node, selección automática de
+librerías, módulos Node no declarados, fusión global entre archivos,
+referencias triples, aliases de workspace/tsconfig paths, condiciones
+versionadas o dependientes del runtime, cadenas #→# y backend CommonJS.
+La selección de condiciones no modifica el runtime real de Node/Vite.
+Las relaciones genéricas no resueltas y APIs no representadas se
+registran como pendientes de conformidad, no como soporte completo.
 
 ## Configuración de proyectos y diagnósticos (I.1.B)
 

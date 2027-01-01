@@ -54,7 +54,7 @@ it('I.6.C: biblioteca global optativa, tipos y aislamiento de emisión',()=>{
   const {compiler,reads}=virtual({
     'main.csc':'const n:number=Math.floor(42.8);\nconst t:number=parseInt("42");\nconst bad:string=Math.abs(-1);\nparseInt(1);',
   });
-  assert.ok(isCompatibleLibrary('es-core'));assert.ok(!isCompatibleLibrary('dom'));
+  assert.ok(isCompatibleLibrary('es-core'));assert.ok(!isCompatibleLibrary('unknown-library'));
   const result=compiler.checkTypesProject(entry,undefined,{libraries:['es-core'],strictLocal:true});
   assert.deepEqual(result.diagnostics.map(d=>d.line),[3,4],JSON.stringify(result.diagnostics));
   assert.equal(result.modules.length,2);
